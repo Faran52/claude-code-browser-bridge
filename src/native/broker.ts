@@ -1,13 +1,10 @@
-// The native messaging host. Firefox spawns it only for the extension ID named in the manifest's
-// `allowed_extensions`, so reaching it *is* proof of identity — which is why it can hand over the
-// connection details with no pairing code. It answers once and disconnects: a long-lived port
-// would die with the event page anyway.
+// Firefox spawns this only for the extension ID in allowed_extensions, so reaching it is proof of identity.
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_PORT } from '@shared/protocol';
+import { DEFAULT_PORT } from '@protocol';
 
 import { decode, encode } from './framing';
 
@@ -23,12 +20,17 @@ const read = (name: string): string | null => {
   }
 };
 
+const storedPort = (): number => {
+  const port = Number(read('port'));
+  return Number.isInteger(port) && port > 0 ? port : DEFAULT_PORT;
+};
+
 const reply = (): void => {
   const token = read('token');
   process.stdout.write(encode(
     token === null
-      ? { error: 'no token yet — start a Claude Code session so the server can mint one', ok: false }
-      : { ok: true, port: Number(read('port') ?? DEFAULT_PORT), token },
+      ? { error: 'no token yet. Start a Claude Code session so the server can mint one', ok: false }
+      : { ok: true, port: storedPort(), token },
   ));
 };
 
@@ -39,7 +41,7 @@ process.stdin.on('data', (chunk: Buffer) => {
   try {
     const { messages, rest } = decode(pending);
     pending = rest;
-    // The content does not matter — there is only one thing to ask for.
+    // The content does not matter: there is only one thing to ask for.
     messages.forEach(() => {
       reply();
     });

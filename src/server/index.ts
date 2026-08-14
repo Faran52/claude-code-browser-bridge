@@ -8,24 +8,28 @@ import {
   COMMAND_TIMEOUT_MS,
   DEFAULT_HOST,
   DEFAULT_PORT,
+} from '@protocol';
+import {
   TOOL_DESCRIPTIONS,
   TOOL_NAMES,
   TOOL_SCHEMAS,
-} from '@shared';
+} from '@tools';
 
+import { Credential, stateDir } from './credential';
+import { runDemo } from './demo';
+import { createFacade, toContent } from './facade';
 import { createHttpServer } from './httpServer';
-import { Pairing, stateDir } from './pairing';
 import { CommandQueue } from './queue';
-import { setup } from './setup';
+import { ensureHostInstalled, setup } from './setup';
 
-import type { Result } from '@shared';
-
-// Entry point. Claude Code spawns this over stdio; the extension dials in over loopback HTTP.
-// stdout belongs to the MCP stdio transport, so every diagnostic goes to stderr.
+// Claude Code spawns this over stdio, so stdout is the transport and every diagnostic goes to stderr.
 
 if (process.argv.includes('--setup')) {
   process.exit(setup());
 }
+
+// Before anything that can fail: registering the MCP server should be the only step a user takes.
+ensureHostInstalled();
 
 const requestedPort = process.env.CLAUDE_FIREFOX_PORT;
 const port = requestedPort === undefined || requestedPort === '' ? DEFAULT_PORT : Number(requestedPort);
@@ -34,31 +38,30 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
   process.exit(1);
 }
 const commandTimeoutMs = Number(process.env.CLAUDE_FIREFOX_TIMEOUT_MS ?? COMMAND_TIMEOUT_MS);
+if (!Number.isInteger(commandTimeoutMs) || commandTimeoutMs <= 0) {
+  console.error('[claude-firefox] CLAUDE_FIREFOX_TIMEOUT_MS must be a positive whole number of milliseconds.');
+  process.exit(1);
+}
 const queue = new CommandQueue();
-const pairing = new Pairing();
-const http = createHttpServer({ pairing, port, queue });
+const credential = new Credential();
+const http = createHttpServer({ credential, port, queue });
 const mcp = new McpServer({ name: 'claude-firefox', version: '0.1.0' });
 
-const toContent = (result: Result): { content: { text: string; type: 'text' }[]; isError?: boolean } => {
-  if (!result.ok) {
-    return {
-      content: [{ text: `${result.error.code}: ${result.error.message}`, type: 'text' }],
-      isError: true,
-    };
-  }
-  const text = typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2);
-  return { content: [{ text, type: 'text' }] };
-};
+const facade = createFacade(queue, commandTimeoutMs);
 
 for (const name of TOOL_NAMES) {
   mcp.registerTool(
     name,
     { description: TOOL_DESCRIPTIONS[name], inputSchema: TOOL_SCHEMAS[name].shape },
     async (args: unknown) => {
-      return toContent(await queue.submit(name, args, commandTimeoutMs));
+      return toContent(await facade.run(name, args));
     },
   );
 }
+
+const isAddressInUse = (error: unknown): boolean => {
+  return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE';
+};
 
 const shutdown = (): void => {
   void (async () => {
@@ -79,10 +82,9 @@ try {
   await http.listen();
 }
 catch (error) {
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code === 'EADDRINUSE') {
+  if (isAddressInUse(error)) {
     console.error(
-      `[claude-firefox] Port ${String(port)} is already in use — another instance is probably running.\n`
+      `[claude-firefox] Port ${String(port)} is already in use. Another instance is probably running.\n`
       + '  Only one server can own the browser connection. Close the other one, or set '
       + 'CLAUDE_FIREFOX_PORT to a free port in both the MCP config and the extension options.',
     );
@@ -91,20 +93,37 @@ catch (error) {
   throw error;
 }
 
-// The bound port, not the requested one: port 0 means "pick one", and the native host has to be
-// told the answer.
+// The bound port, not the requested one: port 0 means "pick one", and the native host has to be told the answer.
 const address = http.server.address();
 const boundPort = typeof address === 'object' && address !== null ? address.port : port;
 
 mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
 writeFileSync(join(stateDir(), 'port'), String(boundPort), { mode: 0o600 });
 
-const code = pairing.issueCode();
 console.error(
   `[claude-firefox] listening on http://${DEFAULT_HOST}:${String(boundPort)}\n`
-  + `[claude-firefox] pairing code: ${code}\n`
-  + '[claude-firefox] enter it from the extension\'s toolbar button to connect this browser.\n'
-  + '[claude-firefox] also readable at ~/.claude-firefox/pairing until it is used.',
+  + '[claude-firefox] the extension picks up the connection from the native host; if it does not,\n'
+  + '[claude-firefox] run: node dist-server/index.js --setup',
 );
+
+// A reviewer has no Claude Code session to drive the browser with, so `--demo` is one.
+if (process.argv.includes('--demo')) {
+  process.exit(await runDemo({
+    connected: () => {
+      return queue.connected;
+    },
+    run: (tool, args) => {
+      return facade.run(tool, args);
+    },
+    say: (line) => {
+      console.error(`[claude-firefox] ${line}`);
+    },
+    sleep: (ms) => {
+      return new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      });
+    },
+  }));
+}
 
 await mcp.connect(new StdioServerTransport());

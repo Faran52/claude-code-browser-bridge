@@ -2,23 +2,22 @@ import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vite';
 
-// Four targets, one config, selected by --mode. They cannot share a build because Firefox refuses
-// ES modules in content scripts, and rollup refuses iife for a code-splitting build — so each
-// classic-script bundle needs its own single-entry pass.
-//
-//   background - iife, one file, loaded via background.scripts
-//   content    - iife, one file, injected into every frame
-//   options    - html entry, ordinary module script on an extension page
-//   server     - node ssr build, deps left external
+// Firefox content scripts need IIFE bundles, and Rollup requires one entry when IIFE code splits.
 const root = fileURLToPath(new URL('.', import.meta.url));
 
+const scriptEntry = (mode: string): string => {
+  if (mode === 'content') {
+    return 'src/extension/content/index.ts';
+  }
+  if (mode === 'page') {
+    return 'src/extension/page/index.ts';
+  }
+  return 'src/extension/background/index.ts';
+};
+
+// Reading tsconfig paths keeps the build, test runner, and type checker aligned.
 const shared = {
-  resolve: {
-    alias: [
-      { find: /^@shared$/, replacement: `${root}src/shared/index.ts` },
-      { find: /^@shared\//, replacement: `${root}src/shared/` },
-    ],
-  },
+  resolve: { tsconfigPaths: true },
 } as const;
 
 export default defineConfig(({ mode }) => {
@@ -37,7 +36,12 @@ export default defineConfig(({ mode }) => {
         target: 'node24',
         rollupOptions: {
           input: isBroker ? 'src/native/broker.ts' : 'src/server/index.ts',
-          output: { entryFileNames: isBroker ? 'broker.js' : 'index.js', format: 'esm' },
+          output: {
+            // npm links `bin` straight at this file, so without a shebang the shell reads ESM as sh.
+            banner: '#!/usr/bin/env node',
+            entryFileNames: isBroker ? 'broker.js' : 'index.js',
+            format: 'esm',
+          },
         },
       },
     };
@@ -46,8 +50,7 @@ export default defineConfig(({ mode }) => {
   if (mode === 'options') {
     return {
       ...shared,
-      // root at the page's own folder so the html emits as dist/options.html rather than
-      // mirroring its source path — the manifest references it at the archive root.
+      // The manifest references options.html at the archive root.
       root: `${root}src/extension/options`,
       publicDir: false,
       // The options page loads from moz-extension://<uuid>/, so asset URLs must stay relative.
@@ -68,10 +71,6 @@ export default defineConfig(({ mode }) => {
     };
   }
 
-  const entry = mode === 'content'
-    ? 'src/extension/content/index.ts'
-    : 'src/extension/background/index.ts';
-
   return {
     ...shared,
     build: {
@@ -79,7 +78,7 @@ export default defineConfig(({ mode }) => {
       // background runs first and owns the wipe; the rest append to it.
       emptyOutDir: mode === 'background',
       rollupOptions: {
-        input: entry,
+        input: scriptEntry(mode),
         output: {
           format: 'iife',
           inlineDynamicImports: true,

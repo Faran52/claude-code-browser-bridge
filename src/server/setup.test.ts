@@ -1,12 +1,11 @@
 // @vitest-environment node
-//
-// This writes real files, so it needs a real filesystem — with `homedir` pointed at a temp dir so
-// it can never touch the developer's own Firefox configuration.
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +18,8 @@ import {
   it,
   vi,
 } from 'vitest';
+
+import { HOST_NAME } from '@protocol';
 
 const os = vi.hoisted(() => {
   return { home: '', platform: 'darwin' };
@@ -39,17 +40,20 @@ vi.mock('node:os', async (importOriginal) => {
 });
 
 const {
+  ensureHostInstalled,
   EXTENSION_ID,
-  HOST_NAME,
+  installHost,
   manifestDir,
   setup,
 } = await import('./setup');
 
 let printed: string[];
+let appData: string | undefined;
 
 beforeEach(() => {
   os.home = mkdtempSync(join(tmpdir(), 'claude-firefox-setup-'));
   os.platform = 'darwin';
+  appData = process.env.APPDATA;
   printed = [];
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     printed.push(args.map(String).join(' '));
@@ -57,8 +61,28 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (appData === undefined) {
+    delete process.env.APPDATA;
+  }
+  else {
+    process.env.APPDATA = appData;
+  }
   rmSync(os.home, { force: true, recursive: true });
 });
+
+const manifest = (path: string): unknown => {
+  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  return parsed;
+};
+
+const launcherPath = (path: string): string => {
+  const parsed = manifest(path);
+  const launcher: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'path') : undefined;
+  if (typeof launcher !== 'string') {
+    throw new Error('the manifest names no launcher');
+  }
+  return launcher;
+};
 
 describe('manifestDir', () => {
   it('uses the per-user location Firefox reads on macOS', () => {
@@ -70,8 +94,16 @@ describe('manifestDir', () => {
     expect(manifestDir('linux')).toBe(join(os.home, '.mozilla', 'native-messaging-hosts'));
   });
 
-  it('has nowhere to write on Windows, where the location is a registry key', () => {
-    expect(manifestDir('win32')).toBeNull();
+  it('uses the roaming profile on Windows, where Firefox scans no directory at all', () => {
+    process.env.APPDATA = join(os.home, 'Roaming');
+
+    expect(manifestDir('win32')).toBe(join(os.home, 'Roaming', 'claude-firefox'));
+  });
+
+  it('falls back to the standard roaming path when APPDATA is not set', () => {
+    delete process.env.APPDATA;
+
+    expect(manifestDir('win32')).toBe(join(os.home, 'AppData', 'Roaming', 'claude-firefox'));
   });
 
   it('defaults to the platform it is running on', () => {
@@ -83,11 +115,10 @@ describe('manifestDir', () => {
 
 describe('setup', () => {
   const manifestPath = (): string => {
-    return join(manifestDir()!, `${HOST_NAME}.json`);
+    return join(manifestDir(), `${HOST_NAME}.json`);
   };
 
   it('prints the MCP registration rather than running it', () => {
-    // Running it would mean executing a PATH-resolved binary on the user's behalf.
     expect(setup()).toBe(0);
 
     const output = printed.join('\n');
@@ -97,12 +128,9 @@ describe('setup', () => {
   });
 
   it('writes a manifest naming exactly one allowed extension', () => {
-    // That single entry is the whole security argument: Firefox will not spawn the host for
-    // anything else, so no secret travels over a channel another extension could reach.
     setup();
 
-    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf8')) as Record<string, unknown>;
-    expect(manifest).toMatchObject({
+    expect(manifest(manifestPath())).toMatchObject({
       allowed_extensions: [EXTENSION_ID],
       name: HOST_NAME,
       type: 'stdio',
@@ -110,13 +138,10 @@ describe('setup', () => {
   });
 
   it('points the manifest at a launcher with the interpreter path baked in', () => {
-    // Firefox launches native hosts with a minimal environment, so `#!/usr/bin/env node` may not
-    // resolve; only an absolute path is dependable.
     setup();
 
-    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { path: string };
-    const launcher = readFileSync(manifest.path, 'utf8');
-    expect(manifest.path).toBe(join(os.home, '.claude-firefox', 'broker.sh'));
+    const launcher = readFileSync(launcherPath(manifestPath()), 'utf8');
+    expect(launcherPath(manifestPath())).toBe(join(os.home, '.claude-firefox', 'broker.sh'));
     expect(launcher).toContain(`exec ${JSON.stringify(process.execPath)}`);
     expect(launcher).toContain('broker.js');
     expect(launcher.startsWith('#!/bin/sh\n')).toBe(true);
@@ -142,16 +167,87 @@ describe('setup', () => {
     expect(JSON.parse(readFileSync(manifestPath(), 'utf8'))).toMatchObject({ name: HOST_NAME });
   });
 
-  it('skips the host on Windows and says the pairing code still works', () => {
-    os.platform = 'win32';
+  it('says nothing about a registry on a platform that has none', () => {
+    setup();
 
+    expect(printed.join('\n')).not.toContain('reg add');
+  });
+});
+
+describe('setup on Windows', () => {
+  beforeEach(() => {
+    os.platform = 'win32';
+    process.env.APPDATA = join(os.home, 'Roaming');
+  });
+
+  const manifestPath = (): string => {
+    return join(os.home, 'Roaming', 'claude-firefox', `${HOST_NAME}.json`);
+  };
+
+  it('writes the manifest under the roaming profile, since there is no directory to scan', () => {
     expect(setup()).toBe(0);
 
-    const output = printed.join('\n');
-    expect(output).toContain('Silent pairing is not set up on this platform');
-    expect(output).toContain('six-digit pairing code works regardless');
+    expect(manifest(manifestPath())).toMatchObject({
+      allowed_extensions: [EXTENSION_ID],
+      name: HOST_NAME,
+      type: 'stdio',
+    });
+  });
+
+  it('points the manifest at a .bat launcher with the interpreter path baked in', () => {
+    setup();
+
+    expect(launcherPath(manifestPath())).toBe(join(os.home, 'Roaming', 'claude-firefox', 'broker.bat'));
+
+    const launcher = readFileSync(launcherPath(manifestPath()), 'utf8');
+    expect(launcher.startsWith('@echo off\r\n')).toBe(true);
+    expect(launcher).toContain(`"${process.execPath}"`);
+    expect(launcher).toContain('broker.js');
+    expect(launcher).not.toContain('\\\\');
+  });
+
+  it('prints the registry command for the user to run rather than running it', () => {
+    setup();
+
+    expect(printed.join('\n')).toContain(
+      `reg add "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}" `
+      + `/ve /t REG_SZ /d "${manifestPath()}" /f`,
+    );
+  });
+
+  it('leaves the POSIX launcher unwritten', () => {
+    setup();
+
     expect(() => {
-      return statSync(join(os.home, '.claude-firefox'));
+      return statSync(join(os.home, '.claude-firefox', 'broker.sh'));
     }).toThrow();
+  });
+});
+
+describe('ensureHostInstalled', () => {
+  it('installs the host without being asked, which is what removes the setup step', () => {
+    ensureHostInstalled();
+
+    expect(existsSync(join(manifestDir(), `${HOST_NAME}.json`))).toBe(true);
+  });
+
+  it('rewrites a stale launcher rather than trusting the one already there', () => {
+    installHost('darwin');
+    const launcher = join(os.home, '.claude-firefox', 'broker.sh');
+    writeFileSync(launcher, '#!/bin/sh\nexec /nonexistent/node stale.js\n');
+
+    installHost('darwin');
+
+    expect(readFileSync(launcher, 'utf8')).toContain(process.execPath);
+  });
+
+  it('complains on stderr rather than refusing to start the server', () => {
+    os.home = join(os.home, 'not-a-directory');
+    writeFileSync(os.home, 'this is a file');
+
+    expect(() => {
+      ensureHostInstalled();
+    }).not.toThrow();
+    expect(printed.join(' ')).toContain('Could not install the native messaging host');
   });
 });

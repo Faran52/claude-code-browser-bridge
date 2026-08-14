@@ -28,15 +28,30 @@ delays a command, it never drops one.
 Claude Code ──stdio(MCP)──> server (Node/TS)
                               │  GET  /events   SSE, commands out
                               │  POST /result   results in
-                              │  POST /pair     one-time pairing
                               ▼
-                     extension (MV3 event page)
-                       EventSource + fetch + 20s alarm
+              extension (MV3 event page) ──connectNative──> native host
+                       EventSource + fetch + 20s alarm       reads ~/.claude-firefox/token
                               │ tabs.sendMessage
                               ▼
                         content script
                     a11y refs, actions, observers, indicator
+                              │ window.postMessage
+                              ▲
+                     page-world script (page.js)
+                    console, fetch and XHR in the page's own realm
 ```
+
+That last hop exists because Firefox gives a content script Xray vision onto the page: `console` and
+`XMLHttpRequest` in that scope are the sandbox's own, and `window.fetch = …` there only makes an
+expando the page never sees. So capture is split. The content script reads resource timings through
+`PerformanceObserver` — the page's timeline, and `buffered: true` replays what loaded before
+injection — while a web-accessible script running in the page's realm supplies the console output
+plus the methods and status codes timings do not carry. Anything can postMessage to a page, so each
+message is checked for `event.source === window`, the namespaced tag, and its field types before it
+is believed.
+
+The token never passes through a UI. The extension asks a native messaging host for it, and Firefox
+spawns that host only for the extension ID named in the host manifest's `allowed_extensions`.
 
 ## Install
 
@@ -45,46 +60,47 @@ pnpm install
 pnpm build
 ```
 
-Register it with Claude Code and install the native messaging host:
+Install the native messaging host — the extension's only source of a token — and print the MCP
+registration:
 
 ```sh
 node dist-server/index.js --setup
 ```
 
-That prints the `claude mcp add` command with paths filled in, and writes a native messaging
-manifest so the extension can pair itself.
+Run the `claude mcp add` line it prints. **On Windows it also prints a `reg add` line**: Firefox
+finds native hosts through `HKCU\Software\Mozilla\NativeMessagingHosts` rather than a directory, and
+`--setup` will not write to your registry for you. The manifest and its `.bat` launcher go to
+`%APPDATA%\claude-firefox\`; the registry value points at the manifest.
 
 Load `dist/` in Firefox (`about:debugging` → This Firefox → Load Temporary Add-on → `manifest.json`,
-or `pnpm start`).
+or `pnpm start`), then start a Claude Code session.
 
-Then pairing happens by itself. On first run the extension asks the native host for its
-connection details and stores them; there is nothing to type.
+That is the whole setup. The extension asks the native host for the port and token on its first run
+and stores them; there is nothing to type, and no code anywhere. The token persists, so a server
+restart does not need re-connecting.
 
-**If the host is not installed** (Windows, or you skipped `--setup`), the six-digit fallback
-applies: the server prints a code to its MCP log and to `~/.claude-firefox/pairing`, and you enter
-it from the toolbar button. The code does not expire — five wrong guesses rotate it and shut
-pairing for 30 seconds, which is what bounds a brute force over the 10^6 space (~48 days for even
-odds).
+If the popup still says it is not set up, it names which of the two steps is outstanding: the host
+is not installed (`--setup` never ran, or on Windows the registry key is missing), or it is
+installed but no Claude Code session has minted a token yet.
 
-Either way the token persists, so a server restart does not need re-pairing.
+The port lives under **Advanced** in the popup, shown rather than set: the server names it when it
+pairs. Change it with `CLAUDE_FIREFOX_PORT` on the server and pair again.
 
-Port lives under **Advanced** in the popup; set `CLAUDE_FIREFOX_PORT` on the server to match.
-
-### What the pairing code is actually for
+### What the token is actually for
 
 The token lets its holder impersonate the browser: attach to `/events`, take the command stream,
 and `POST /result` with fabricated page content, steering the agent with lies about what is on
-screen. What the secret defends against is narrow:
+screen. What it defends against is narrow:
 
 | Attacker                       | Stopped by                                                                         |
 |--------------------------------|------------------------------------------------------------------------------------|
 | A web page                     | The `Origin` check. Pages cannot forge it, and get no CORS headers back either way |
 | A local process running as you | **Nothing here.** It reads `~/.claude-firefox/token` directly                      |
-| Another installed extension    | The native host's `allowed_extensions`, or the code where the host is absent       |
+| Another installed extension    | The native host's `allowed_extensions` — Firefox will not spawn the host for it     |
 
-`/pair` additionally *requires* an extension origin, so a script cannot ask for a credential at all.
-The native host is the strongest guarantee because Firefox enforces it: the manifest names one
-extension ID and the host will not spawn for any other.
+That last row is why there is one way in and not two. The manifest names exactly one extension ID,
+and the enforcement is the browser's, not ours. A second path — anything a user could copy into
+another extension's UI — would be weaker than the guarantee it sat beside, so it was removed.
 
 ## Site access
 
@@ -104,26 +120,43 @@ a bundled schema file, so the shape is:
 
 ## Tools
 
-Twenty, and `browser_snapshot` is the one to start with — it returns the page as an accessibility
-tree with stable refs:
+Nineteen, and they carry Claude-in-Chrome's names and parameter spellings so the habits Claude
+already has work here unchanged. `read_page` is the one to start with: it returns the page as an
+accessibility tree with stable refs.
 
 ```
-- document "Sign in"
-  - main [ref=e4]
-    - heading "Sign in" level=1 [ref=e5]
-    - textbox "Email" [ref=e6]
-    - button "Continue" [ref=e7] disabled
+main [ref_1]
+ heading "Sign in" [ref_2]
+ textbox "Email" [ref_3] type="email" placeholder="you@example.com"
+ button "Continue" [ref_4] disabled
 ```
 
-Every element-addressing tool takes that `ref`. A ref whose node has gone returns `STALE_REF`, so
-the model re-snapshots rather than acting on whatever now sits in that position.
+Every element-addressing tool takes that `ref`, or a coordinate in the pixels of the last
+screenshot. A ref whose node has gone returns `STALE_REF`, so the model re-reads the page rather
+than acting on whatever now sits in that position.
 
-**Read** `browser_snapshot` `browser_screenshot` `browser_page_info`
-**Act** `browser_click` `browser_type` `browser_press_key` `browser_hover` `browser_select_option` `browser_scroll` `browser_set_value`
-**Navigate** `browser_navigate` `browser_reload` `browser_tabs` `browser_tab_new` `browser_tab_close` `browser_tab_select`
-**Wait** `browser_wait_for`
-**Observe** `browser_console` `browser_network`
-**Escape hatch** `browser_evaluate`
+**Read** `read_page` `get_page_text` `find` `page_info`
+**Act** `computer` `form_input`
+**Navigate** `navigate` `reload` `resize_window`
+**Tabs** `tabs_context_mcp` `tabs_create_mcp` `tabs_close_mcp`
+**Wait** `wait_for`
+**Observe** `read_console_messages` `read_network_requests`
+**Files** `file_upload` `upload_image`
+**Batch** `browser_batch`
+**Record** `gif_creator`
+
+`computer` is the coordinate-driven one: thirteen actions — `screenshot`, `left_click`,
+`right_click`, `double_click`, `triple_click`, `left_click_drag`, `hover`, `scroll`, `scroll_to`,
+`zoom`, `type`, `key`, `wait` — addressed by `ref` or by `coordinate` in screenshot pixels, which
+the extension maps back to CSS pixels per tab.
+
+There is deliberately **no way to execute code in a page**. See [Known limitations](#known-limitations).
+
+## Privacy
+
+The add-on sends page content and tab URLs to a local server on `127.0.0.1` and nowhere else, only
+for origins you allowed. It redacts password, credit-card and one-time-code fields before describing
+a page. There is no telemetry, account, backend or remote runtime code.
 
 ## Development
 
@@ -135,18 +168,29 @@ pnpm start   # load dist/ in a scratch Firefox profile
 Tests run the real server as a subprocess and speak real MCP over stdio against a real SSE stream —
 everything between Claude Code and the browser is exercised, with only Firefox simulated.
 
+The current build has no recorded successful run against a real Firefox. Before release, manually
+check native messaging and pairing, the permission prompt inside the toolbar click, event-page
+suspension and wakeup, synthetic input on real sites, and screenshot coordinates on a retina display.
+`web-ext lint` validates the package statically; it does not load the extension.
+
 ## Known limitations
 
-- **`browser_evaluate` uses the `Function` constructor**, which AMO flags as `DANGEROUS_EVAL`. That
-  is the tool's entire purpose; the gate is the per-origin permission check, not the absence of
-  eval. Drop the tool if you want a clean automated review.
-- **The name invokes two trademarks.** AMO rejects add-ons implying affiliation, so a listing would
-  need a different display name. Local install and self-hosting are unaffected.
+- **No code execution in a page.** There is no `javascript_tool` and no `eval` anywhere. AMO's
+  remote-code policy forbids running model-supplied strings, and no framing makes that acceptable.
+  `read_page`, `get_page_text` and `find` cover what it was used for.
+- **`find` scores locally.** Chrome sends the tree to a small model to rank matches; there is no
+  Anthropic client here, so this is token overlap over role and accessible name, with interactive
+  elements boosted. Same output format, weaker ranking.
+- **`read_console_messages` starts at `document_idle`.** Nothing logged before the content script
+  runs is recoverable — there is no buffered replay for console the way `PerformanceObserver`
+  provides one for requests. Early *requests* do show up, without their method or status.
 - **One server at a time.** Fixed port; a second instance exits on `EADDRINUSE` with a clear message.
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.
-- **No Playwright e2e yet.** The browser half is verified by loading it and by `web-ext lint`.
+- **The name invokes two trademarks.** AMO rejects add-ons implying affiliation, so a listing may
+  need a different display name. Local install and self-hosting are unaffected.
+- **No browser e2e yet.** Firefox-specific behavior still requires the manual checks above.
 
 ## Licence
 MIT.

@@ -1,163 +1,336 @@
 import {
   CommandFailure,
   fail,
-  isToolName,
+  messageOf,
   ok,
-  TOOL_SCHEMAS,
-  TOOL_TARGET,
-} from '@shared';
+} from '@protocol';
+import { parseCommand } from '@tools';
 
-import { assertAllowed, decide } from './permissions';
-import { capture } from './screenshot';
-import { resolveTab, sendToContent } from './tabs';
+import { captureFrame, gifCreator } from './gif';
+import {
+  capture,
+  forgetViewport,
+  recall,
+  toCss,
+} from './screenshot';
+import {
+  assertAllowed,
+  assertInGroup,
+  context,
+  createTab,
+  forget,
+  members,
+  resolveAllowedTab,
+  resolveTab,
+  sendToContent,
+} from './tabs';
 
 import type {
   Command,
+  Part,
   Result,
-  ToolArgs,
-  ToolName,
-} from '@shared';
+} from '@protocol';
+import type {
+  BackgroundTool,
+  ParsedCommand,
+  WireArgs,
+} from '@tools';
 
-/** zod has already checked these args; the cast names the shape it proved. */
-const as = <N extends ToolName>(args: unknown): ToolArgs<N> => {
-  return args as ToolArgs<N>;
-};
+type BackgroundCommand = Extract<ParsedCommand, { tool: Exclude<BackgroundTool, 'computer'> }>;
 
-/** Turns a wire command into a result. An unexpected throw still becomes a structured error. */
+interface Landed {
+  tabId: number;
+  url: string | undefined;
+}
+
+// History lands wherever it lands, so an unapproved destination is withheld rather than reported.
+interface LandedWithheld {
+  tabId: number;
+  withheld: true;
+}
+
+type Navigated = Landed | LandedWithheld;
+
+interface TabIdentity {
+  active: boolean | undefined;
+  id: number;
+  windowId: number | undefined;
+}
+
+interface TabSeen extends TabIdentity {
+  title: string | undefined;
+  url: string | undefined;
+}
+
+// url and title are page content, so they are withheld unless that origin was approved.
+interface TabWithheld extends TabIdentity {
+  withheld: true;
+}
+
+type TabSummary = TabSeen | TabWithheld;
+
+// Turns a wire command into a result. An unexpected throw still becomes a structured error.
 export const dispatch = async (command: Command): Promise<Result> => {
   try {
-    if (!isToolName(command.tool)) {
-      throw new CommandFailure('INVALID_ARGS', `Unknown tool "${command.tool}".`);
+    const parsed = parseCommand(command.tool, command.args);
+    if (!parsed.ok) {
+      throw new CommandFailure('INVALID_ARGS', parsed.issues);
     }
 
-    const parsed = TOOL_SCHEMAS[command.tool].safeParse(command.args ?? {});
-    if (!parsed.success) {
-      throw new CommandFailure('INVALID_ARGS', parsed.error.issues.map((i) => {
-        return i.message;
-      }).join('; '));
-    }
-
-    const args: unknown = parsed.data;
-    const tabId = (args as { tabId?: number }).tabId;
-
-    const data = TOOL_TARGET[command.tool] === 'content'
-      ? await sendToContent(tabId, { args, kind: 'command', tool: command.tool })
-      : await runInBackground(command.tool, args, tabId);
-
-    return ok(command.id, data);
+    return ok(command.id, await route(parsed.command));
   }
   catch (error) {
     if (error instanceof CommandFailure) {
       return fail(command.id, error.code, error.message);
     }
-    return fail(command.id, 'SCRIPT_ERROR', error instanceof Error ? error.message : String(error));
+    return fail(command.id, 'SCRIPT_ERROR', messageOf(error));
   }
 };
 
-const runInBackground = async (
-  tool: ToolName,
-  args: unknown,
-  tabId: number | undefined,
-): Promise<unknown> => {
-  switch (tool) {
-    case 'browser_navigate': {
-      const { url, waitUntil } = as<'browser_navigate'>(args);
-      const tab = await resolveTab(tabId);
-      await assertAllowed(url);
-      await browser.tabs.update(tab.id, { url });
-      await waitForLoad(tab.id, waitUntil ?? 'complete');
-      return { tabId: tab.id, url };
+// The exhaustive switch makes a new background tool without a handler a compile error.
+const route = async (command: ParsedCommand): Promise<unknown> => {
+  const tabId = tabOf(command);
+
+  switch (command.tool) {
+    case 'gif_creator':
+    case 'navigate':
+    case 'reload':
+    case 'resize_window':
+    case 'tabs_close_mcp':
+    case 'tabs_context_mcp':
+    case 'tabs_create_mcp': {
+      return await runInBackground(command, tabId);
+    }
+    case 'computer': {
+      if (command.args.action === 'screenshot' || command.args.action === 'zoom') {
+        return await screenshot(command.args, command.args.tabId);
+      }
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+
+  if (command.tool !== 'computer') {
+    return await sendToContent(tabId, { ...command, kind: 'command' });
+  }
+
+  const { tabId: target } = command.args;
+  const forwarded = await mapCoordinates(command.args, target);
+  const data = await sendToContent(target, { args: forwarded, kind: 'command', tool: 'computer' });
+  await captureFrame(target, label(forwarded), forwarded.coordinate);
+  return data;
+};
+
+const tabOf = (command: ParsedCommand): number | undefined => {
+  return 'tabId' in command.args ? command.args.tabId : undefined;
+};
+
+// What a recorded frame is captioned with.
+const label = (args: WireArgs<'computer'>): string => {
+  const verb = args.action.replace(/_/g, ' ');
+  return args.text === undefined ? verb : `${verb}: ${args.text.slice(0, 40)}`;
+};
+
+// Chrome accepts a bare host and fills in the scheme, so a model that types one is not punished.
+const withScheme = (url: string): string => {
+  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
+};
+
+const navigate = async (args: WireArgs<'navigate'>, tabId: number | undefined): Promise<Navigated> => {
+  if (args.url === 'back' || args.url === 'forward') {
+    if (tabId === undefined) {
+      throw new CommandFailure('INVALID_ARGS', 'tabId is required for url:"back"/"forward".');
+    }
+    const tab = await resolveTab(tabId);
+    await assertInGroup(tab.id);
+    await whileLoading(tab.id, async () => {
+      if (args.url === 'back') {
+        await browser.tabs.goBack(tab.id);
+      }
+      else {
+        await browser.tabs.goForward(tab.id);
+      }
+    });
+    await forgetViewport(tab.id);
+
+    // The destination is only known after the step, and history can land on an origin nobody approved.
+    const reached = (await browser.tabs.get(tab.id)).url;
+    const visible = reached !== undefined && await allowed(reached);
+    return { tabId: tab.id, ...visible ? { url: reached } : { withheld: true } };
+  }
+
+  const url = withScheme(args.url);
+  const tab = await resolveTab(tabId);
+  await assertInGroup(tab.id);
+  await assertAllowed(url);
+  await whileLoading(tab.id, () => {
+    return browser.tabs.update(tab.id, { url });
+  });
+  await forgetViewport(tab.id);
+  return { tabId: tab.id, url };
+};
+
+const screenshot = async (args: WireArgs<'computer'>, tabId: number): Promise<Part[]> => {
+  const tab = await resolveAllowedTab(tabId);
+
+  if (args.action === 'zoom' && args.region === undefined) {
+    throw new CommandFailure(
+      'INVALID_ARGS',
+      'Region parameter is required for zoom action and must be [x0, y0, x1, y1]',
+    );
+  }
+  return await capture(tab, {
+    fullPage: args.full_page,
+    region: args.region === undefined ? undefined : await mapRegion(tab.id, args.region),
+  });
+};
+
+// A region names screenshot pixels, so it is mapped to CSS first, exactly as a click is.
+const mapRegion = async (tabId: number, region: number[]): Promise<number[]> => {
+  const map = await recall(tabId);
+  if (map === undefined) {
+    return region;
+  }
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = region;
+  return [...toCss(x0, y0, map), ...toCss(x1, y1, map)];
+};
+
+// Coordinates arrive in screenshot pixel space; they are translated once here, before the page sees them.
+const mapCoordinates = async (command: WireArgs<'computer'>, tabId: number): Promise<WireArgs<'computer'>> => {
+  if (command.coordinate === undefined && command.start_coordinate === undefined) {
+    return command;
+  }
+
+  const map = await recall(tabId);
+  if (map === undefined) {
+    return command;
+  }
+
+  const translate = (point: number[]): number[] => {
+    const [x = 0, y = 0] = point;
+    return toCss(x, y, map);
+  };
+
+  return {
+    ...command,
+    ...command.coordinate === undefined ? {} : { coordinate: translate(command.coordinate) },
+    ...command.start_coordinate === undefined ? {} : { start_coordinate: translate(command.start_coordinate) },
+  };
+};
+
+const runInBackground = async (command: BackgroundCommand, tabId: number | undefined): Promise<unknown> => {
+  switch (command.tool) {
+    case 'navigate': {
+      return await navigate(command.args, tabId);
     }
 
-    case 'browser_reload': {
-      const { bypassCache } = as<'browser_reload'>(args);
-      const tab = await resolveTab(tabId);
-      if (tab.url === undefined) {
-        throw new CommandFailure('TAB_GONE', 'Tab has no URL.');
-      }
-      await assertAllowed(tab.url);
-      await browser.tabs.reload(tab.id, { bypassCache: bypassCache === true });
-      await waitForLoad(tab.id, 'complete');
+    case 'reload': {
+      const { bypassCache } = command.args;
+      const tab = await resolveAllowedTab(tabId);
+      await whileLoading(tab.id, () => {
+        return browser.tabs.reload(tab.id, { bypassCache: bypassCache === true });
+      });
       return { reloaded: tab.id };
     }
 
-    case 'browser_screenshot': {
-      const { fullPage } = as<'browser_screenshot'>(args);
+    case 'resize_window': {
+      const { height, width } = command.args;
       const tab = await resolveTab(tabId);
-      if (tab.url === undefined) {
-        throw new CommandFailure('TAB_GONE', 'Tab has no URL.');
+      await assertInGroup(tab.id);
+      if (tab.windowId === undefined) {
+        throw new CommandFailure('TAB_GONE', 'Tab has no window.');
       }
-      await assertAllowed(tab.url);
-      return await capture(tab, fullPage === true);
+      await browser.windows.update(tab.windowId, { height, width });
+      await forgetViewport(tab.id);
+      return { height, width };
     }
 
-    case 'browser_tabs': {
-      const tabs = await browser.tabs.query({});
-      // id and active stay so browser_tab_select still works; url and title are the page's
-      // content and are withheld unless that origin was approved.
-      return await Promise.all(tabs.map(async (t) => {
-        const visible = t.url !== undefined && await decide(t.url) === 'allow';
-        return {
-          active: t.active,
-          id: t.id,
-          windowId: t.windowId,
-          ...visible ? { title: t.title, url: t.url } : { withheld: true },
-        };
-      }));
+    case 'tabs_context_mcp': {
+      const { createIfEmpty } = command.args;
+      const group = await context(createIfEmpty === true);
+      return { ...group, tabs: await describe(group.tabIds) };
     }
 
-    case 'browser_tab_new': {
-      const { active, url } = as<'browser_tab_new'>(args);
-      if (url !== undefined) {
-        await assertAllowed(url);
-      }
-      const created = await browser.tabs.create({
-        active: active !== false,
-        ...(url === undefined ? {} : { url }),
-      });
-      return { id: created.id, url: created.url };
+    case 'tabs_create_mcp': {
+      const created = await createTab();
+      return { tabId: created, tabs: await describe(await members()) };
     }
 
-    case 'browser_tab_close': {
-      const { tabId: target } = as<'browser_tab_close'>(args);
+    case 'gif_creator': {
+      return await gifCreator(command.args);
+    }
+
+    case 'tabs_close_mcp': {
+      const { tabId: target } = command.args;
+      await assertInGroup(target);
       await browser.tabs.remove(target);
+      await forget(target);
+      await forgetViewport(target);
       return { closed: target };
     }
+  }
+};
 
-    case 'browser_tab_select': {
-      const { tabId: target } = as<'browser_tab_select'>(args);
-      const tab = await browser.tabs.update(target, { active: true });
-      await browser.windows.update(tab.windowId ?? browser.windows.WINDOW_ID_CURRENT, { focused: true });
-      return { focused: target };
-    }
+// url and title are page content, so they are withheld unless that origin was approved.
+const describe = async (tabIds: number[]): Promise<TabSummary[]> => {
+  return await Promise.all(tabIds.map(async (id) => {
+    const tab = await browser.tabs.get(id);
+    const visible = tab.url !== undefined && await allowed(tab.url);
+    return {
+      active: tab.active,
+      id,
+      windowId: tab.windowId,
+      ...visible ? { title: tab.title, url: tab.url } : { withheld: true },
+    };
+  }));
+};
 
-    default: {
-      // Only reachable by mis-wiring TOOL_TARGET, which is what this arm exists to catch.
-      throw new CommandFailure('INVALID_ARGS', `${tool} is not a background tool.`);
-    }
+const allowed = async (url: string): Promise<boolean> => {
+  try {
+    await assertAllowed(url);
+    return true;
+  }
+  catch {
+    return false;
   }
 };
 
 const LOAD_TIMEOUT_MS = 20_000;
 
-const waitForLoad = (tabId: number, until: 'complete' | 'interactive'): Promise<void> => {
-  return new Promise((resolve) => {
-    const done = (): void => {
+// The listener goes on before `act`: a cached page reports complete before a later-attached one exists.
+const whileLoading = (tabId: number, act: () => Promise<unknown>): Promise<void> => {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => {
       browser.tabs.onUpdated.removeListener(listener);
       clearTimeout(timer);
-      resolve();
     };
 
     const listener = (changedId: number, change: browser.tabs._OnUpdatedChangeInfo): void => {
-      // 'interactive' never reaches onUpdated as a status, so it settles on the first status tick.
-      if (changedId === tabId && (change.status === 'complete' || until === 'interactive')) {
-        done();
+      if (changedId === tabId && change.status === 'complete') {
+        stop();
+        resolve();
       }
     };
 
-    // Resolving on timeout rather than failing: a page that never finishes loading is still worth
-    // acting on, and the individual tool has its own timeout anyway.
-    const timer = setTimeout(done, LOAD_TIMEOUT_MS);
+    // Resolve rather than fail: a page that never finishes loading is still worth acting on.
+    const timer = setTimeout(() => {
+      stop();
+      resolve();
+    }, LOAD_TIMEOUT_MS);
+
     browser.tabs.onUpdated.addListener(listener);
+
+    // A navigation that never started has nothing to report, and would otherwise hold the listener for the timeout.
+    void (async () => {
+      try {
+        await act();
+      }
+      catch (error) {
+        stop();
+        reject(error instanceof Error ? error : new Error(messageOf(error)));
+      }
+    })();
   });
 };

@@ -1,16 +1,14 @@
-// Firefox 153: an event page doing only HTTP work dies at 30.0s, and only extension events reset
-// the timer — so a repeating alarm is the connection's life support.
+// An event page doing only HTTP work dies at 30s, so a repeating alarm is the connection's life support.
 
 import {
   disconnect,
   ensureConnected,
   resetHostAttempt,
-} from './connection';
+} from './transport';
 
 const KEEPALIVE = 'keepalive';
 
-// 0.34min (~20s), measured to hold the page open indefinitely. Chrome clamps sub-minute alarm
-// periods; Firefox does not.
+// ~20s, measured. Chrome clamps sub-minute alarm periods; Firefox does not.
 const KEEPALIVE_PERIOD_MINUTES = 0.34;
 
 browser.alarms.onAlarm.addListener((alarm) => {
@@ -19,8 +17,7 @@ browser.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-// Wakes the page after a browser restart so the alarm is recreated. Install needs no listener:
-// the page must load for either event to dispatch, and loading runs the bottom of this file.
+// Recreates the alarm after a restart. Install needs no listener: loading the page runs start().
 browser.runtime.onStartup.addListener(() => {
   void start();
 });

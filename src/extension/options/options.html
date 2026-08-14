@@ -1,49 +1,94 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Claude Firefox</title>
-    <link rel="stylesheet" href="./options.css" />
-    <script type="module" src="./options.ts"></script>
-  </head>
-  <body>
-    <main>
-      <p id="status" class="status">Checking…</p>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Claude Firefox</title>
+        <link rel="stylesheet" href="./options.css">
+        <script type="module" src="./options.ts"></script>
+    </head>
+    <body>
+        <main>
+            <p
+                id="status"
+                class="status"
+                role="status"
+            >Checking…</p>
 
-      <!-- Shown only while unpaired. Once paired it never comes back unless you unpair. -->
-      <section id="pairing" hidden>
-        <label for="code">Pairing code</label>
-        <p class="hint">Six digits, printed in the Claude Code MCP log when the server starts.</p>
-        <div class="row">
-          <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
-          <button id="pair" type="button">Pair</button>
-        </div>
-      </section>
+            <section id="setup" hidden>
+                <h2>Setup</h2>
+                <p id="setupLead" class="hint"></p>
+                <div class="command">
+                    <code id="setupCommand">claude mcp add -s user claude-firefox -- npx -y claude-firefox</code>
+                    <button
+                        id="copyCommand"
+                        type="button"
+                        class="secondary"
+                    >Copy</button>
+                </div>
+                <p class="hint">
+                    Needs Node and Claude Code. Nothing else to type; this browser pairs itself once a
+                    session is running.
+                </p>
+            </section>
 
-      <!-- Shown only in the popup, where "this site" means something. -->
-      <section id="current" hidden>
-        <div class="row site">
-          <span id="currentOrigin" class="origin"></span>
-          <button id="allowCurrent" type="button">Allow</button>
-        </div>
-        <p class="hint">Claude Code can only read and drive sites you allow.</p>
-      </section>
+            <section id="current" hidden>
+                <div class="row site">
+                    <span id="currentOrigin" class="origin"></span>
+                    <button id="allowCurrent" type="button">Allow</button>
+                </div>
+                <p class="hint">Claude Code can only read and drive sites you allow.</p>
+            </section>
 
-      <section id="approved" hidden>
-        <h2>Allowed sites</h2>
-        <ul id="origins" class="origins"></ul>
-      </section>
+            <section id="approved" hidden>
+                <h2>Allowed sites</h2>
+                <ul id="origins" class="origins"></ul>
+            </section>
 
-      <details id="advanced">
-        <summary>Advanced</summary>
-        <label for="port">Server port</label>
-        <p class="hint">Only change this if you set <code>CLAUDE_FIREFOX_PORT</code> on the server.</p>
-        <input id="port" type="number" min="1" max="65535" />
-        <p><button id="unpair" type="button" class="secondary">Unpair this browser</button></p>
-      </details>
+            <div class="advanced">
+                <button
+                    id="advancedToggle"
+                    type="button"
+                    class="disclosure"
+                    aria-expanded="false"
+                    aria-controls="advancedPanel"
+                >Advanced</button>
+                <div id="advancedPanel" class="panel">
+                    <div class="panelInner">
+                        <label for="port">Server port</label>
+                        <p class="hint" id="portHint">
+                            The server names this port when it pairs, so it is shown rather than set here. Change
+                            it with <code>CLAUDE_FIREFOX_PORT</code> on the server and pair again.
+                        </p>
+                        <input
+                            id="port"
+                            type="number"
+                            readonly
+                            aria-describedby="portHint"
+                        >
+                        <p
+                            class="hint"
+                            id="unpairHint"
+                            hidden
+                        >
+                            Makes this browser pair again from scratch. Useful if the port changed or it is stuck.
+                        </p>
+                        <p id="unpairRow" hidden>
+                            <button
+                                id="unpair"
+                                type="button"
+                                class="secondary"
+                            >Reset connection</button>
+                        </p>
+                    </div>
+                </div>
+            </div>
 
-      <p id="message" class="hint" role="status"></p>
-    </main>
-  </body>
+            <p
+                id="message"
+                class="hint"
+                role="status"
+            ></p>
+        </main>
+    </body>
 </html>

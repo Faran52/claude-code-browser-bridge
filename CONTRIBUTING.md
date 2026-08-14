@@ -1,0 +1,32 @@
+# Contributing
+
+claude-firefox is a Firefox extension and an MCP server with no backend and no accounts. The
+extension makes no request of its own except to a loopback server the user started, authenticated by
+a token the native messaging host hands it.
+
+## Getting set up
+
+Node 24 and pnpm 11.20 or newer; `corepack enable` picks up the pinned version.
+
+```bash
+pnpm install
+pnpm check                                 # lint, typecheck, production build, tests
+pnpm exec vitest run --coverage            # 100 percent on all four metrics
+pnpm exec web-ext lint --source-dir dist   # add-on validation
+```
+
+`pnpm check` has to pass before a change is ready.
+
+## Building the artifacts
+
+```bash
+pnpm build          # writes dist/ (the extension) and dist-server/ (the MCP server)
+pnpm start          # web-ext run, scratch profile
+```
+
+`dist/` is what becomes the `.xpi`; `dist-server/` is what Claude Code spawns.
+
+## Standards
+
+Code, type and comment rules: [.claude/rules/type-standards.md](.claude/rules/type-standards.md).
+Testing rules: [.claude/rules/testing.md](.claude/rules/testing.md).

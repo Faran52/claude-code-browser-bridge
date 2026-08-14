@@ -7,11 +7,11 @@ import {
   vi,
 } from 'vitest';
 
-import { ok } from '@shared';
+import { ok } from '@protocol';
 
 import { CommandQueue } from './queue';
 
-import type { Command } from '@shared';
+import type { Command } from '@protocol';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -83,8 +83,6 @@ describe('CommandQueue', () => {
   });
 
   it('ignores a detach from a stream that is no longer the one emitting', () => {
-    // On reconnect the new socket is routinely accepted before the old one's close surfaces, and
-    // an unconditional detach would silence the stream that is actually up.
     const queue = new CommandQueue();
     collect(queue);
     const stale = lastEmit;

@@ -1,0 +1,82 @@
+import { CommandFailure } from '@protocol';
+
+import { assertInGroup } from './group';
+import { assertAllowed } from './permissions';
+
+import type { ContentResponse } from '@protocol';
+import type { ContentRequest } from '@tools';
+
+// A tab that has already been proved to have an id, so callers need not re-check.
+export interface IdentifiedTab extends browser.tabs.Tab {
+  id: number;
+}
+
+export interface AllowedTab extends IdentifiedTab {
+  url: string;
+}
+
+export const resolveTab = async (tabId?: number): Promise<IdentifiedTab> => {
+  const tab = tabId === undefined ? await activeTab() : await tabById(tabId);
+  const { id } = tab;
+  if (id === undefined) {
+    throw new CommandFailure('TAB_GONE', 'Tab has no id.');
+  }
+  return { ...tab, id };
+};
+
+export const resolveAllowedTab = async (tabId?: number): Promise<AllowedTab> => {
+  const tab = await resolveTab(tabId);
+  await assertInGroup(tab.id);
+  if (tab.url === undefined) {
+    throw new CommandFailure('TAB_GONE', 'Tab has no URL.');
+  }
+  await assertAllowed(tab.url);
+  return { ...tab, url: tab.url };
+};
+
+const tabById = async (tabId: number): Promise<browser.tabs.Tab> => {
+  try {
+    return await browser.tabs.get(tabId);
+  }
+  catch {
+    throw new CommandFailure('TAB_GONE', `Tab ${String(tabId)} no longer exists.`);
+  }
+};
+
+const activeTab = async (): Promise<browser.tabs.Tab> => {
+  const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (active === undefined) {
+    throw new CommandFailure('TAB_GONE', 'No active tab in the current window.');
+  }
+  return active;
+};
+
+const isContentResponse = (value: unknown): value is ContentResponse => {
+  return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'ok') === 'boolean';
+};
+
+// Forward a command to the page, after checking the tab is ours and its URL one the user approved.
+export const sendToContent = async (tabId: number | undefined, request: ContentRequest): Promise<unknown> => {
+  const tab = await resolveAllowedTab(tabId);
+
+  let response: unknown;
+  try {
+    // Frame 0 explicitly: sendMessage broadcasts, and a sub-frame answers STALE_REF before the top frame finishes.
+    response = await browser.tabs.sendMessage(tab.id, request, { frameId: 0 });
+  }
+  catch {
+    throw new CommandFailure(
+      'SCRIPT_ERROR',
+      `No content script in tab ${String(tab.id)}. Reload the page, or check the URL is not a `
+      + 'restricted one such as about: or addons.mozilla.org.',
+    );
+  }
+
+  if (!isContentResponse(response)) {
+    throw new CommandFailure('SCRIPT_ERROR', 'Content script returned nothing.');
+  }
+  if (!response.ok) {
+    throw new CommandFailure(response.error.code, response.error.message);
+  }
+  return response.data;
+};

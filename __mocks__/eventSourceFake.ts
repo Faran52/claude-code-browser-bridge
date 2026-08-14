@@ -43,11 +43,11 @@ const opened: FakeEventSource[] = [];
 
 export const installEventSourceFake = (): FakeEventSource[] => {
   opened.length = 0;
-  (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
+  Reflect.set(globalThis, 'EventSource', FakeEventSource);
   return opened;
 };
 
 export const uninstallEventSourceFake = (): void => {
   opened.length = 0;
-  delete (globalThis as { EventSource?: unknown }).EventSource;
+  Reflect.deleteProperty(globalThis, 'EventSource');
 };

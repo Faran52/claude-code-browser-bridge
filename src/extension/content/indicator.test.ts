@@ -9,11 +9,6 @@ import {
 
 import type { MockInstance } from 'vitest';
 
-/**
- * The overlay lives in a *closed* shadow root, so there is no `element.shadowRoot` to read it back
- * through. Spying on `attachShadow` and taking the root off the call result is the only handle,
- * and it leaves the real implementation in place.
- */
 let attachShadow: MockInstance<(init: ShadowRootInit) => ShadowRoot>;
 
 const load = async (): Promise<typeof import('./indicator')> => {
@@ -30,8 +25,27 @@ const shadow = (): ShadowRoot => {
 };
 
 const reducedMotion = (matches: boolean): void => {
-  window.matchMedia = vi.fn(() => {
-    return { matches } as MediaQueryList;
+  window.matchMedia = vi.fn((media: string) => {
+    return {
+      addEventListener: () => {
+        return undefined;
+      },
+      addListener: () => {
+        return undefined;
+      },
+      dispatchEvent: () => {
+        return false;
+      },
+      matches,
+      media,
+      onchange: null,
+      removeEventListener: () => {
+        return undefined;
+      },
+      removeListener: () => {
+        return undefined;
+      },
+    };
   });
 };
 
@@ -48,6 +62,10 @@ const elementAt = (rect: Partial<DOMRect>): Element => {
 };
 
 beforeEach(() => {
+  if (document.querySelector('body') === null) {
+    document.replaceChildren(document.createElement('html'));
+    document.documentElement.appendChild(document.createElement('body'));
+  }
   document.body.innerHTML = '';
   for (const stale of document.querySelectorAll('#claude-firefox-indicator')) {
     stale.remove();
@@ -95,28 +113,19 @@ describe('the overlay host', () => {
 
   it('does nothing at all before there is a document to attach to', async () => {
     const target = elementAt({});
-    Object.defineProperty(document, 'documentElement', {
-      configurable: true,
-      get: () => {
-        return null;
-      },
-    });
-    try {
-      const {
-        pointAt,
-        ripple,
-        setBusy,
-      } = await load();
+    document.replaceChildren();
 
-      setBusy(true);
-      ripple(1, 2);
-      await pointAt(target);
+    const {
+      pointAt,
+      ripple,
+      setBusy,
+    } = await load();
 
-      expect(attachShadow).not.toHaveBeenCalled();
-    }
-    finally {
-      Reflect.deleteProperty(document, 'documentElement');
-    }
+    setBusy(true);
+    ripple(1, 2);
+    await pointAt(target);
+
+    expect(attachShadow).not.toHaveBeenCalled();
   });
 });
 

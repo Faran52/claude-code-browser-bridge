@@ -1,5 +1,4 @@
-// Native messaging wire format: a 32-bit native-endian length, then that many bytes of UTF-8 JSON.
-// The protocol says *native* order, and every platform Firefox ships on is little-endian.
+// 32-bit length then that many UTF-8 JSON bytes. The protocol says native order; Firefox ships only little-endian.
 
 export interface Decoded {
   messages: unknown[];
@@ -15,10 +14,7 @@ export const encode = (value: unknown): Buffer => {
   return Buffer.concat([header, body]);
 };
 
-/**
- * Pull every complete message out of a buffer, returning the remainder — stdin arrives in
- * arbitrary chunks, so callers keep `rest` and hand it back with the next one.
- */
+// stdin arrives in arbitrary chunks, so callers hand `rest` back with the next one.
 export const decode = (buffer: Buffer): Decoded => {
   const messages: unknown[] = [];
   let offset = 0;

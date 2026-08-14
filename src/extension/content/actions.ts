@@ -1,94 +1,232 @@
-import { CommandFailure } from '@shared/protocol';
+import { CommandFailure } from '@protocol';
 
 import { isVisible, resolveRef } from './accessibilityTree';
+import { elementAt } from './hitTest';
 import { pointAt, ripple } from './indicator';
 
-interface Targeting {
+export interface Target {
+  point?: number[];
   ref?: string;
-  selector?: string;
 }
 
-/** A ref names the node the model saw; a selector is the escape hatch when it never snapshotted. */
-export const locate = ({ ref, selector }: Targeting): Element => {
-  if (ref !== undefined) {
-    return resolveRef(ref);
+export interface Clicked {
+  clicked: true;
+  x: number;
+  y: number;
+}
+
+export interface Hovered {
+  hovered: true;
+  x: number;
+  y: number;
+}
+
+export interface Dragged {
+  dragged: true;
+}
+
+export interface Typed {
+  typed: number;
+}
+
+export interface Pressed {
+  pressed: string;
+  repeated: number;
+}
+
+export type FormInputResult = { checked: boolean }
+  | { selected: string }
+  | { set: true };
+
+export interface ScrolledTo {
+  scrolled: true;
+  x: number;
+  y: number;
+}
+
+export type ScrollResult = { scrollLeft: number; scrollTop: number }
+  | { scrollX: number; scrollY: number };
+
+interface Placed {
+  element: Element;
+  x: number;
+  y: number;
+}
+
+type ModifierFlag = 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey';
+
+type Direction = 'down' | 'left' | 'right' | 'up';
+
+const centreOf = (element: Element): { x: number; y: number } => {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+};
+
+// A ref is scrolled into view and clicked at its centre, as Chrome does; a coordinate is taken as given.
+export const place = async (target: Target): Promise<Placed> => {
+  if (target.ref !== undefined) {
+    const element = resolveRef(target.ref);
+    element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+    await pointAt(element);
+    return { element, ...centreOf(element) };
   }
-  if (selector !== undefined) {
-    const found = document.querySelector(selector);
-    if (found === null) {
-      throw new CommandFailure('NOT_FOUND', `No element matches ${selector}.`);
+
+  if (target.point !== undefined) {
+    const [x = 0, y = 0] = target.point;
+    return elementAt(document, x, y);
+  }
+
+  throw new CommandFailure('INVALID_ARGS', 'Either ref or coordinate parameter is required for this action.');
+};
+
+const MODIFIER_FLAGS: Record<string, ModifierFlag> = {
+  alt: 'altKey',
+  cmd: 'metaKey',
+  command: 'metaKey',
+  control: 'ctrlKey',
+  ctrl: 'ctrlKey',
+  meta: 'metaKey',
+  shift: 'shiftKey',
+  win: 'metaKey',
+  windows: 'metaKey',
+};
+
+// Chrome spells these as one "+"-joined string, so a model that learnt that spelling still works.
+export const modifierFlags = (modifiers: string | undefined): Partial<Record<ModifierFlag, boolean>> => {
+  const flags: Partial<Record<ModifierFlag, boolean>> = {};
+  for (const part of (modifiers ?? '').toLowerCase().split('+')) {
+    const flag = MODIFIER_FLAGS[part.trim()];
+    if (flag !== undefined) {
+      flags[flag] = true;
     }
-    return found;
   }
-  throw new CommandFailure('INVALID_ARGS', 'Provide either ref or selector.');
+  return flags;
 };
 
-const scrollIntoView = async (element: Element): Promise<void> => {
-  element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
-  await pointAt(element);
+const pause = (ms: number): Promise<void> => {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 };
 
-const modifierFlags = (modifiers: string[] | undefined): Partial<MouseEventInit> => {
-  const set = new Set(modifiers ?? []);
-  return {
-    altKey: set.has('Alt'),
-    ctrlKey: set.has('Control'),
-    metaKey: set.has('Meta'),
-    shiftKey: set.has('Shift'),
-  };
+// Chrome's timing, which hover menus and double-click detectors depend on. Skipped in a hidden tab.
+const SETTLE_MS = 300;
+const PRESS_MS = 12;
+const BETWEEN_CLICKS_MS = 100;
+
+const visible = (): boolean => {
+  return document.visibilityState === 'visible';
 };
 
-export const click = async (args: Targeting & {
+// Only HTML elements take focus; an SVG icon or a MathML node is clicked without one.
+const focus = (element: Element): void => {
+  if (element instanceof HTMLElement) {
+    element.focus();
+  }
+};
+
+const BUTTONS: Record<'left' | 'middle' | 'right', number> = { left: 0, middle: 1, right: 2 };
+
+// The whole arrival sequence. A menu listening for mouseenter never sees a bare mousemove.
+const pointerOnto = (element: Element, base: MouseEventInit): void => {
+  // enter and over differ only in bubbling, which is the reason a menu picks one over the other.
+  const enter = { ...base, bubbles: false };
+  element.dispatchEvent(new PointerEvent('pointerover', { ...base, pointerType: 'mouse' }));
+  element.dispatchEvent(new PointerEvent('pointerenter', { ...enter, pointerType: 'mouse' }));
+  element.dispatchEvent(new MouseEvent('mouseover', base));
+  element.dispatchEvent(new MouseEvent('mouseenter', enter));
+  element.dispatchEvent(new PointerEvent('pointermove', { ...base, pointerType: 'mouse' }));
+  element.dispatchEvent(new MouseEvent('mousemove', base));
+};
+
+export const click = async (args: Target & {
   button?: 'left' | 'middle' | 'right';
   clickCount?: number;
-  modifiers?: string[];
-}): Promise<unknown> => {
-  const element = locate(args);
-  if (!isVisible(element)) {
+  modifiers?: string;
+}): Promise<Clicked> => {
+  const {
+    element,
+    x,
+    y,
+  } = await place(args);
+  if (args.ref !== undefined && !isVisible(element)) {
     throw new CommandFailure('NOT_FOUND', 'Element is present but not visible.');
   }
-  await scrollIntoView(element);
 
-  const rect = element.getBoundingClientRect();
-  const x = rect.left + rect.width / 2;
-  const y = rect.top + rect.height / 2;
-  const button = { left: 0, middle: 1, right: 2 }[args.button ?? 'left'];
-  const base = { bubbles: true, button, cancelable: true, clientX: x, clientY: y, ...modifierFlags(args.modifiers) };
+  const button = BUTTONS[args.button ?? 'left'];
+  const base = {
+    bubbles: true,
+    button,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    ...modifierFlags(args.modifiers),
+  };
 
   ripple(x, y);
-  element.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerType: 'mouse' }));
-  element.dispatchEvent(new MouseEvent('mousedown', base));
-  (element as HTMLElement).focus();
-  element.dispatchEvent(new PointerEvent('pointerup', { ...base, pointerType: 'mouse' }));
-  element.dispatchEvent(new MouseEvent('mouseup', base));
+  pointerOnto(element, base);
+  if (visible()) {
+    await pause(SETTLE_MS);
+  }
 
-  for (let i = 0; i < (args.clickCount ?? 1); i += 1) {
-    element.dispatchEvent(new MouseEvent(button === 2 ? 'contextmenu' : 'click', { ...base, detail: i + 1 }));
+  const count = args.clickCount ?? 1;
+  for (let i = 1; i <= count; i += 1) {
+    element.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerType: 'mouse' }));
+    element.dispatchEvent(new MouseEvent('mousedown', { ...base, detail: i }));
+    focus(element);
+    await pause(PRESS_MS);
+    element.dispatchEvent(new PointerEvent('pointerup', { ...base, pointerType: 'mouse' }));
+    element.dispatchEvent(new MouseEvent('mouseup', { ...base, detail: i }));
+    element.dispatchEvent(new MouseEvent(button === 2 ? 'contextmenu' : 'click', { ...base, detail: i }));
+    if (i < count) {
+      await pause(BETWEEN_CLICKS_MS);
+    }
   }
 
   return { clicked: true, x, y };
 };
 
-export const hover = async (args: Targeting): Promise<unknown> => {
-  const element = locate(args);
-  await scrollIntoView(element);
-  const rect = element.getBoundingClientRect();
-  const base = {
-    bubbles: true,
-    cancelable: true,
-    clientX: rect.left + rect.width / 2,
-    clientY: rect.top + rect.height / 2,
-  };
-  element.dispatchEvent(new PointerEvent('pointerover', { ...base, pointerType: 'mouse' }));
-  element.dispatchEvent(new MouseEvent('mouseover', base));
-  element.dispatchEvent(new MouseEvent('mousemove', base));
-  return { hovered: true };
+export const hover = async (args: Target): Promise<Hovered> => {
+  const {
+    element,
+    x,
+    y,
+  } = await place(args);
+  pointerOnto(element, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  return { hovered: true, x, y };
 };
 
-/**
- * Assign through the prototype's setter: React installs its own `value` descriptor, and writing
- * through that marks the value already-seen, so `onChange` never fires and the field reverts.
- */
+// Five interpolated moves, as Chrome does. A press-then-release at the far end drags nothing.
+const DRAG_STEPS = 5;
+
+export const drag = async (from: number[], to: number[]): Promise<Dragged> => {
+  const [startX = 0, startY = 0] = from;
+  const [endX = 0, endY = 0] = to;
+  const { element } = elementAt(document, startX, startY);
+  const at = (x: number, y: number): MouseEventInit => {
+    return { bubbles: true, cancelable: true, clientX: x, clientY: y };
+  };
+
+  element.dispatchEvent(new MouseEvent('mousemove', at(startX, startY)));
+  element.dispatchEvent(new PointerEvent('pointerdown', { ...at(startX, startY), pointerType: 'mouse' }));
+  element.dispatchEvent(new MouseEvent('mousedown', at(startX, startY)));
+
+  for (let step = 1; step <= DRAG_STEPS; step += 1) {
+    const x = startX + (endX - startX) * (step / DRAG_STEPS);
+    const y = startY + (endY - startY) * (step / DRAG_STEPS);
+    element.dispatchEvent(new PointerEvent('pointermove', { ...at(x, y), pointerType: 'mouse' }));
+    element.dispatchEvent(new MouseEvent('mousemove', at(x, y)));
+    // A frame between moves: drag handlers that batch on rAF see one position otherwise.
+    await pause(16);
+  }
+
+  const target = elementAt(document, endX, endY).element;
+  target.dispatchEvent(new PointerEvent('pointerup', { ...at(endX, endY), pointerType: 'mouse' }));
+  target.dispatchEvent(new MouseEvent('mouseup', at(endX, endY)));
+  return { dragged: true };
+};
+
+// React installs its own value descriptor; writing through it marks the value seen and onChange never fires.
 const setNativeValue = (field: HTMLInputElement | HTMLTextAreaElement, value: string): void => {
   const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
   const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
@@ -107,31 +245,23 @@ const editable = (element: Element): HTMLInputElement | HTMLTextAreaElement => {
   throw new CommandFailure('INVALID_ARGS', `${element.tagName.toLowerCase()} is not a text field.`);
 };
 
-export const type = async (args: Targeting & {
-  clear?: boolean;
-  submit?: boolean;
-  text: string;
-}): Promise<unknown> => {
-  const element = locate(args);
-  await scrollIntoView(element);
+// Chrome's `type` and `key` have no target: they go wherever focus already is.
+const focused = (): Element => {
+  return document.activeElement ?? document.body;
+};
 
-  if ((element as HTMLElement).isContentEditable) {
-    const host = element as HTMLElement;
-    host.focus();
-    if (args.clear === true) {
-      host.textContent = '';
-    }
-    host.textContent = `${host.textContent}${args.text}`;
-    host.dispatchEvent(new InputEvent('input', { bubbles: true }));
+export const type = (args: { text: string }): Typed => {
+  const element = focused();
+
+  if (element instanceof HTMLElement && element.isContentEditable) {
+    element.focus();
+    element.textContent = `${element.textContent}${args.text}`;
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }));
     return { typed: args.text.length };
   }
 
   const field = editable(element);
   field.focus();
-  if (args.clear === true) {
-    setNativeValue(field, '');
-    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
-  }
 
   for (const char of args.text) {
     field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: char }));
@@ -141,53 +271,48 @@ export const type = async (args: Targeting & {
   }
   field.dispatchEvent(new Event('change', { bubbles: true }));
 
-  if (args.submit === true) {
-    // Submit only if nothing cancelled the keydown: every autocomplete and chat box intercepts
-    // Enter, and submitting anyway would fire the action twice.
-    const enter = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' });
-    if (field.dispatchEvent(enter)) {
-      field.form?.requestSubmit();
-    }
-  }
-
   return { typed: args.text.length };
 };
 
-export const pressKey = async (args: Targeting & { key: string; modifiers?: string[] }): Promise<unknown> => {
-  const element = args.ref === undefined && args.selector === undefined
-    ? document.activeElement ?? document.body
-    : locate(args);
-  if (args.ref !== undefined || args.selector !== undefined) {
-    await scrollIntoView(element);
-    (element as HTMLElement).focus();
+// Chrome spells a shortcut "cmd+a" and a sequence "Backspace Delete", so those strings mean the same here.
+const parseKey = (spec: string): { key: string; modifiers: Partial<Record<ModifierFlag, boolean>> } => {
+  const split = spec.lastIndexOf('+');
+  if (split === -1) {
+    return { key: spec, modifiers: {} };
   }
-
-  const init = { bubbles: true, cancelable: true, key: args.key, ...modifierFlags(args.modifiers) };
-  element.dispatchEvent(new KeyboardEvent('keydown', init));
-  element.dispatchEvent(new KeyboardEvent('keyup', init));
-  return { pressed: args.key };
+  return { key: spec.slice(split + 1), modifiers: modifierFlags(spec.slice(0, split)) };
 };
 
-export const setValue = (args: Targeting & { value: string }): unknown => {
-  const field = editable(locate(args));
+export const pressKey = (args: { key: string; repeat?: number }): Pressed => {
+  const element = focused();
+  const keys = args.key.split(/\s+/).filter((entry) => {
+    return entry !== '';
+  });
+
+  for (let round = 0; round < (args.repeat ?? 1); round += 1) {
+    for (const spec of keys) {
+      const { key, modifiers } = parseKey(spec);
+      const init = { bubbles: true, cancelable: true, key, ...modifiers };
+      element.dispatchEvent(new KeyboardEvent('keydown', init));
+      element.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+  }
+
+  return { pressed: args.key, repeated: args.repeat ?? 1 };
+};
+
+const setValue = (field: HTMLInputElement | HTMLTextAreaElement, value: string): void => {
   field.focus();
-  setNativeValue(field, args.value);
+  setNativeValue(field, value);
   field.dispatchEvent(new InputEvent('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
-  return { set: true };
 };
 
-export const selectOption = (args: Targeting & { values: string[] }): unknown => {
-  const element = locate(args);
-  if (!(element instanceof HTMLSelectElement)) {
-    throw new CommandFailure('INVALID_ARGS', 'Element is not a <select>.');
-  }
-
-  const wanted = new Set(args.values);
+const selectOption = (element: HTMLSelectElement, wanted: string): FormInputResult => {
   let matched = 0;
   for (const option of element.options) {
-    // Fall back to the label, because a model reading a snapshot sees labels, not values.
-    const hit = wanted.has(option.value) || wanted.has(option.textContent.trim());
+    // Fall back to the label, because a model reading a tree sees labels, not values.
+    const hit = option.value === wanted || option.textContent.trim() === wanted;
     option.selected = hit;
     if (hit) {
       matched += 1;
@@ -195,41 +320,85 @@ export const selectOption = (args: Targeting & { values: string[] }): unknown =>
   }
 
   if (matched === 0) {
-    throw new CommandFailure('NOT_FOUND', `No option matches ${args.values.join(', ')}.`);
+    throw new CommandFailure('NOT_FOUND', `No option matches ${wanted}.`);
   }
   element.dispatchEvent(new Event('change', { bubbles: true }));
-  return { selected: matched };
+  return { selected: wanted };
 };
 
-export const scroll = (args: Targeting & {
-  deltaY?: number;
-  toBottom?: boolean;
-  x?: number;
-  y?: number;
-}): unknown => {
-  const target = args.ref !== undefined || args.selector !== undefined ? locate(args) : null;
+const CHECKABLE = new Set(['checkbox', 'radio']);
 
-  if (target !== null) {
-    if (args.toBottom === true) {
-      target.scrollTop = target.scrollHeight;
-    }
-    else if (args.deltaY !== undefined) {
-      target.scrollTop += args.deltaY;
-    }
-    else {
-      target.scrollTo({ behavior: 'instant', left: args.x ?? target.scrollLeft, top: args.y ?? target.scrollTop });
-    }
-    return { scrollTop: target.scrollTop };
+// A JSON argument carries the string forms as readily as the real ones, so both mean the same here.
+const isOff = (value: boolean | number | string): boolean => {
+  return value === false || value === 0 || value === '' || value === 'false' || value === '0';
+};
+
+export const formInput = (args: { ref: string; value: boolean | number | string }): FormInputResult => {
+  const element = resolveRef(args.ref);
+
+  if (element instanceof HTMLSelectElement) {
+    return selectOption(element, String(args.value));
   }
 
-  if (args.toBottom === true) {
-    window.scrollTo({ behavior: 'instant', top: document.documentElement.scrollHeight });
+  if (element instanceof HTMLInputElement && CHECKABLE.has(element.type.toLowerCase())) {
+    element.checked = !isOff(args.value);
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    return { checked: element.checked };
   }
-  else if (args.deltaY !== undefined) {
-    window.scrollBy({ behavior: 'instant', top: args.deltaY });
+
+  setValue(editable(element), String(args.value));
+  return { set: true };
+};
+
+export const scrollTo = async (ref: string): Promise<ScrolledTo> => {
+  const { element } = await place({ ref });
+  return { scrolled: true, ...centreOf(element) };
+};
+
+const TICK_PX = 100;
+
+const DIRECTIONS: Record<Direction, [number, number]> = {
+  down: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+  up: [0, -1],
+};
+
+export const scroll = (args: {
+  amount?: number;
+  direction?: Direction;
+  point?: number[];
+}): ScrollResult => {
+  const distance = (args.amount ?? 3) * TICK_PX;
+  const [x, y] = args.point ?? [];
+
+  // A coordinate scroll targets whatever scrollable box sits under the pointer; without one, the page itself scrolls.
+  const container = x === undefined || y === undefined
+    ? null
+    : scrollableFrom(elementAt(document, x, y).element);
+
+  const [stepX, stepY] = DIRECTIONS[args.direction ?? 'down'];
+  const deltaX = stepX * distance;
+  const deltaY = stepY * distance;
+
+  if (container === null) {
+    window.scrollBy({ behavior: 'instant', left: deltaX, top: deltaY });
+    return { scrollX: window.scrollX, scrollY: window.scrollY };
   }
-  else {
-    window.scrollTo({ behavior: 'instant', left: args.x ?? window.scrollX, top: args.y ?? window.scrollY });
+
+  container.scrollLeft += deltaX;
+  container.scrollTop += deltaY;
+  return { scrollLeft: container.scrollLeft, scrollTop: container.scrollTop };
+};
+
+// The nearest ancestor that can actually move, so a scroll over an inner pane does not move the page.
+const scrollableFrom = (element: Element): Element | null => {
+  let node: Element | null = element;
+  while (node !== null && node !== document.body && node !== document.documentElement) {
+    if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+      return node;
+    }
+    node = node.parentElement;
   }
-  return { scrollX: window.scrollX, scrollY: window.scrollY };
+  return null;
 };

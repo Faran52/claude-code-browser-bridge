@@ -1,8 +1,9 @@
 // @vitest-environment node
-//
-// happy-dom enforces the same-origin policy, which would block every fetch to the test server.
-// This file exercises a Node HTTP server, so it wants Node's fetch, not a simulated browser's.
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,16 +17,18 @@ import {
   vi,
 } from 'vitest';
 
+import { isCommand } from '@protocol';
+
+import { Credential } from './credential';
 import { createHttpServer, parseTarget } from './httpServer';
-import { Pairing } from './pairing';
 import { CommandQueue } from './queue';
 
-import type { AddressInfo } from 'node:net';
+import type { Command } from '@protocol';
 
 const EXTENSION_ORIGIN = 'moz-extension://11111111-2222-3333-4444-555555555555';
 
 let dir: string;
-let pairing: Pairing;
+let credential: Credential;
 let queue: CommandQueue;
 let http: ReturnType<typeof createHttpServer>;
 let base: string;
@@ -33,13 +36,12 @@ let token: string;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'claude-firefox-http-'));
-  pairing = new Pairing(dir);
+  credential = new Credential(dir);
   queue = new CommandQueue();
-  // Port 0 so the tests never collide with a real server, or with each other.
-  http = createHttpServer({ pairing, port: 0, queue });
+  http = createHttpServer({ credential, port: 0, queue });
   await http.listen();
-  base = `http://127.0.0.1:${String((http.server.address() as AddressInfo).port)}`;
-  token = pairing.redeem(pairing.issueCode())!;
+  base = `http://127.0.0.1:${String(listeningPort())}`;
+  token = readFileSync(join(dir, 'token'), 'utf8').trim();
 });
 
 afterEach(async () => {
@@ -47,40 +49,13 @@ afterEach(async () => {
   rmSync(dir, { force: true, recursive: true });
 });
 
-// A function, not a const: at module scope `token` is still undefined, so a captured value would
-// send "Bearer undefined" and every authenticated test would pass for the wrong reason.
 const auth = (): Record<string, string> => {
   return { Authorization: `Bearer ${token}` };
 };
 
 describe('auth', () => {
-  it('turns a valid code into a working token', () => {
-    const fresh = new Pairing(mkdtempSync(join(tmpdir(), 'claude-firefox-p-')));
-    expect(fresh.verify(fresh.redeem(fresh.issueCode()))).toBe(true);
-  });
-
-  it('rejects a bad pairing code', async () => {
-    const response = await fetch(`${base}/pair`, {
-      body: JSON.stringify({ code: '999999' }),
-      headers: { 'Content-Type': 'application/json', 'Origin': EXTENSION_ORIGIN },
-      method: 'POST',
-    });
-    expect(response.status).toBe(401);
-  });
-
-  it('refuses to issue a credential to a caller with no extension origin', async () => {
-    // curl, a script, anything that is not a browser extension. The token file is what a local
-    // process would read instead; there is no reason to also hand it a pairing route.
-    const response = await fetch(`${base}/pair`, {
-      body: JSON.stringify({ code: '000000' }),
-      headers: { 'Content-Type': 'application/json' },
-      method: 'POST',
-    });
-    expect(response.status).toBe(403);
-  });
-
-  it('refuses every authenticated route without a token', async () => {
-    for (const path of ['/health', '/events', '/result']) {
+  it('refuses every route without a token, since no unauthenticated one is left', async () => {
+    for (const path of ['/health', '/events', '/result', '/pair']) {
       expect((await fetch(`${base}${path}`)).status).toBe(401);
     }
   });
@@ -93,6 +68,20 @@ describe('auth', () => {
   it('rejects a request claiming a non-extension origin', async () => {
     const response = await fetch(`${base}/health`, { headers: { ...auth(), Origin: 'https://evil.example' } });
     expect(response.status).toBe(403);
+  });
+
+  it('lets an extension origin through', async () => {
+    const response = await fetch(`${base}/health`, { headers: { ...auth(), Origin: EXTENSION_ORIGIN } });
+    expect(response.status).toBe(200);
+  });
+
+  it('has no pairing route to hand a credential out on', async () => {
+    const response = await fetch(`${base}/pair`, {
+      body: JSON.stringify({ code: '000000' }),
+      headers: { ...auth(), 'Content-Type': 'application/json', 'Origin': EXTENSION_ORIGIN },
+      method: 'POST',
+    });
+    expect(response.status).toBe(404);
   });
 });
 
@@ -133,7 +122,6 @@ describe('command round trip', () => {
 
     const pending = queue.submit('browser_tabs', {}, 5000);
 
-    // Read until a data: frame arrives; the stream opens with a retry: hint first.
     let buffer = '';
     let command: { id: string; tool: string }
       | undefined;
@@ -142,7 +130,7 @@ describe('command round trip', () => {
       buffer += decoder.decode(value, { stream: true });
       const match = /^data: (.+)$/m.exec(buffer);
       if (match?.[1] !== undefined) {
-        command = JSON.parse(match[1]) as { id: string; tool: string };
+        command = commandFrom(match[1]);
       }
     }
 
@@ -162,7 +150,6 @@ describe('command round trip', () => {
   });
 });
 
-/** Opens an SSE stream and lets a test pull one command at a time off it. */
 const openEvents = async (headers: Record<string, string> = {}): Promise<{
   close: () => Promise<void>;
   nextCommand: () => Promise<{ id: string; tool: string }>;
@@ -194,7 +181,7 @@ const openEvents = async (headers: Record<string, string> = {}): Promise<{
         const match = /^data: (.+)$/m.exec(buffer.slice(cursor));
         if (match?.[1] !== undefined) {
           cursor += match.index + match[0].length;
-          return JSON.parse(match[1]) as { id: string; tool: string };
+          return commandFrom(match[1]);
         }
         await pump();
       }
@@ -209,15 +196,30 @@ const openEvents = async (headers: Record<string, string> = {}): Promise<{
   };
 };
 
-/** Long enough for a loopback socket close to surface on the server side. */
+const commandFrom = (json: string): Command => {
+  const parsed: unknown = JSON.parse(json);
+  if (!isCommand(parsed)) {
+    throw new Error(`not a command: ${json}`);
+  }
+  return parsed;
+};
+
+const listeningPort = (): number => {
+  const address = http.server.address();
+  if (address === null || typeof address === 'string') {
+    throw new Error('the server is not listening on a port');
+  }
+  return address.port;
+};
+
 const settle = async (): Promise<void> => {
   await new Promise((resolve) => {
     setTimeout(resolve, 50);
   });
 };
 
-const health = async (): Promise<{ connected: boolean; depth: number }> => {
-  return await (await fetch(`${base}/health`, { headers: auth() })).json() as { connected: boolean; depth: number };
+const health = async (): Promise<unknown> => {
+  return await (await fetch(`${base}/health`, { headers: auth() })).json();
 };
 
 const postResult = async (body: unknown): Promise<Response> => {
@@ -228,9 +230,8 @@ const postResult = async (body: unknown): Promise<Response> => {
   });
 };
 
-/** Speaks HTTP by hand, for the requests `fetch` refuses to make. */
 const raw = async (request: string, cutOff = false): Promise<string> => {
-  const socket = connect((http.server.address() as AddressInfo).port, '127.0.0.1');
+  const socket = connect(listeningPort(), '127.0.0.1');
   await new Promise((resolve) => {
     socket.once('connect', resolve);
   });
@@ -252,73 +253,14 @@ const raw = async (request: string, cutOff = false): Promise<string> => {
   return received;
 };
 
-describe('pairing', () => {
-  const pair = async (body: unknown): Promise<Response> => {
-    return await fetch(`${base}/pair`, {
-      body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', 'Origin': EXTENSION_ORIGIN },
-      method: 'POST',
-    });
-  };
-
-  beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {
-      return undefined;
-    });
-  });
-
-  it('exchanges a valid code for the bearer token', async () => {
-    const code = pairing.issueCode();
-
-    const response = await pair({ code });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ token });
-  });
-
-  it('treats a body with no code at all as a wrong guess', async () => {
-    pairing.issueCode();
-
-    expect((await pair({})).status).toBe(401);
-  });
-
-  it('shuts the door for a cooldown after five wrong guesses', async () => {
-    // This, not an expiry clock, is what bounds a brute force over the 10^6 code space.
-    const code = pairing.issueCode();
-    const wrong = code === '000000' ? '111111' : '000000';
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect((await pair({ code: wrong })).status).toBe(401);
-    }
-
-    const locked = await pair({ code: wrong });
-    expect(locked.status).toBe(429);
-    await expect(locked.json()).resolves.toMatchObject({ error: 'too many attempts' });
-  });
-
-  it('rotates the code on lockout, so the one on the user screen is already dead', async () => {
-    const code = pairing.issueCode();
-    const wrong = code === '000000' ? '111111' : '000000';
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      await pair({ code: wrong });
-    }
-
-    expect(pairing.currentCode()).not.toBe(code);
-    expect(pairing.lockedFor()).toBeGreaterThan(0);
-  });
-});
-
 describe('two streams at once', () => {
   it('lets an older stream close without silencing the one that took over', async () => {
-    // On reconnect the new socket is routinely accepted before the old one's close surfaces; an
-    // unconditional detach there leaves commands queued against nothing.
     const first = await openEvents();
     const second = await openEvents();
 
     await first.close();
 
-    expect((await health()).connected).toBe(true);
+    expect(await health()).toMatchObject({ connected: true });
     const pending = queue.submit('browser_tabs', {}, 5000);
     const command = await second.nextCommand();
     expect(command.tool).toBe('browser_tabs');
@@ -332,9 +274,9 @@ describe('two streams at once', () => {
     const stream = await openEvents();
     await stream.close();
 
-    expect((await health()).connected).toBe(false);
+    expect(await health()).toMatchObject({ connected: false });
     const pending = queue.submit('browser_tabs', {}, 5000);
-    expect((await health()).depth).toBe(1);
+    expect(await health()).toMatchObject({ depth: 1 });
 
     const reopened = await openEvents();
     const command = await reopened.nextCommand();
@@ -356,8 +298,7 @@ describe('resume', () => {
     expect(command.tool).toBe('browser_tabs');
     await postResult({ data: [], id: command.id, ok: true });
     await expect(second).resolves.toMatchObject({ ok: true });
-    // The one the client said it had already seen stays queued rather than being run twice.
-    expect((await health()).depth).toBe(1);
+    expect(await health()).toMatchObject({ depth: 1 });
     await stream.close();
 
     queue.drain();
@@ -401,8 +342,6 @@ describe('result validation', () => {
     ['no id', { data: null, ok: true }],
     ['no ok flag', { data: null, id: 'x' }],
   ])('rejects a result with %s', async (_label, body) => {
-    // Unchecked, `ok: false` without an error makes the server read `.code` off undefined and the
-    // model receives a TypeError as its tool output.
     expect((await postResult(body)).status).toBe(400);
   });
 
@@ -410,37 +349,57 @@ describe('result validation', () => {
     expect((await postResult('42')).status).toBe(400);
   });
 
-  it('rejects a body larger than the 8MB cap without reading it all into memory', async () => {
-    const oversized = JSON.stringify({ data: 'x'.repeat(9 * 1024 * 1024), id: 'big', ok: true });
+  it('rejects a body past the cap without reading it all into memory', async () => {
+    const oversized = JSON.stringify({ data: 'x'.repeat(33 * 1024 * 1024), id: 'big', ok: true });
 
     expect((await postResult(oversized)).status).toBe(400);
+  });
+
+  it('accepts a body the size a gif export reaches, which the old cap refused', async () => {
+    const exported = JSON.stringify({ data: 'x'.repeat(12 * 1024 * 1024), id: 'gif', ok: true });
+
+    expect((await postResult(exported)).status).toBe(200);
   });
 });
 
 describe('resilience', () => {
   it('survives a POST the client abandons mid-body', async () => {
-    // Routine here: the event page is suspended by design, so a half-sent result is expected.
     await raw(
       `POST /result HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${token}\r\n`
       + 'Content-Type: application/json\r\nContent-Length: 200\r\n\r\n{"id":"partial"',
       true,
     );
 
-    expect((await health()).connected).toBe(false);
+    expect(await health()).toMatchObject({ connected: false });
   });
 
-  it('survives a command that cannot be serialised onto the stream', async () => {
-    // `emit` runs synchronously inside `queue.attach`, which is after the SSE headers have gone
-    // out — so this is the one path where the failure handler finds `headersSent` already true and
-    // has to end the response rather than try to send a 400 over it.
+  it('survives a command that cannot be serialised, keeping the stream for the next one', async () => {
     const pending = queue.submit('browser_tabs', { unserialisable: 1n }, 500);
+    const stream = await openEvents();
 
-    const response = await fetch(`${base}/events?token=${token}`);
+    await expect(pending).resolves.toMatchObject({ ok: false });
+    await expect(health()).resolves.toMatchObject({ connected: true });
+
+    await stream.close();
+  });
+
+  it('closes the response rather than trying to head it twice when the stream fails after its headers', async () => {
+    class BrokenQueue extends CommandQueue {
+      override attach(): void {
+        throw new Error('the socket went away mid-attach');
+      }
+    }
+
+    const broken = createHttpServer({ credential, port: 0, queue: new BrokenQueue() });
+    await broken.listen();
+    const address = broken.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+
+    const response = await fetch(`http://127.0.0.1:${String(port)}/events?token=${token}`);
     await response.text();
 
     expect(response.status).toBe(200);
-    await expect(health()).resolves.toMatchObject({ depth: 1 });
-    await expect(pending).resolves.toMatchObject({ ok: false });
+    await broken.close();
   });
 
   it('survives a malformed Host header', async () => {
@@ -458,7 +417,6 @@ describe('resilience', () => {
 
 describe('the keepalive frame', () => {
   it('sends a comment frame every fifteen seconds so nothing calls the stream dead', async () => {
-    // Only setInterval is faked: the server's own socket timers must keep running.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       const stream = await openEvents();
@@ -483,55 +441,6 @@ describe('parseTarget', () => {
   });
 
   it('falls back to root when Node hands us no url', () => {
-    // Not reachable over a real socket — Node always sets it — but the type admits it, so the
-    // fallback is exercised here rather than left as a branch nothing can run.
     expect(parseTarget(undefined).pathname).toBe('/');
-  });
-
-  it('ignores a malformed Host header instead of throwing on it', () => {
-    // The base used to come from req.headers.host, so `Host: [` threw before authentication.
-    expect(parseTarget('/health').pathname).toBe('/health');
-  });
-});
-
-describe('pairing failure messages', () => {
-  const logged = async (body: unknown): Promise<string> => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {
-      return undefined;
-    });
-    await fetch(`${base}/pair`, {
-      body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', 'Origin': EXTENSION_ORIGIN },
-      method: 'POST',
-    });
-    const line = spy.mock.calls.map((call) => {
-      return String(call[0]);
-    }).join('\n');
-    spy.mockRestore();
-    return line;
-  };
-
-  it('names the current code when the guess was simply wrong', async () => {
-    const code = pairing.issueCode();
-
-    expect(await logged({ code: code === '000000' ? '111111' : '000000' })).toContain(code);
-  });
-
-  it('says a rotation happened once the attempts run out', async () => {
-    const code = pairing.issueCode();
-    const wrong = code === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 4; i += 1) {
-      pairing.redeem(wrong);
-    }
-
-    const line = await logged({ code: wrong });
-
-    expect(line).toContain('Too many pairing attempts');
-    expect(line).toContain(pairing.currentCode()!);
-  });
-
-  it('says already paired rather than inventing a code that no longer exists', async () => {
-    // The token was already redeemed in beforeEach, so there is no live code.
-    expect(await logged({ code: '123456' })).toContain('already paired');
   });
 });

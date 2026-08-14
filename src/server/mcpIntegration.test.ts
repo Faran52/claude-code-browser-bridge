@@ -1,9 +1,9 @@
 // @vitest-environment node
-//
-// End-to-end through the built server: a real MCP client on stdio, a real SSE stream standing in
-// for the extension, and a real HTTP POST carrying the result back. Everything between Claude Code
-// and the browser is exercised; only Firefox itself is simulated.
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,32 +17,40 @@ import {
   it,
 } from 'vitest';
 
-import { TOOL_NAMES } from '@shared';
+import { isCommand } from '@protocol';
+import { TOOL_NAMES } from '@tools';
 
-const PORT = 8799;
+import type { Command } from '@protocol';
+
+const commandFrom = (json: string): Command => {
+  const parsed: unknown = JSON.parse(json);
+  if (!isCommand(parsed)) {
+    throw new Error(`not a command: ${json}`);
+  }
+  return parsed;
+};
+
 let home: string;
 let client: Client;
+let port: number;
 let transport: StdioClientTransport;
 let token: string;
 
-/** The server writes its token under $HOME, so a scratch HOME keeps the real one untouched. */
-const readToken = async (): Promise<string> => {
-  const { readFileSync } = await import('node:fs');
+const readState = async (name: 'port' | 'token'): Promise<string> => {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
-      const value = readFileSync(join(home, '.claude-firefox', 'token'), 'utf8').trim();
+      const value = readFileSync(join(home, '.claude-firefox', name), 'utf8').trim();
       if (value !== '') {
         return value;
       }
     }
     catch {
-      // Not written yet.
     }
     await new Promise((resolve) => {
       setTimeout(resolve, 100);
     });
   }
-  throw new Error('server never wrote a token');
+  throw new Error(`server never wrote ${name}`);
 };
 
 beforeAll(async () => {
@@ -50,18 +58,17 @@ beforeAll(async () => {
   transport = new StdioClientTransport({
     args: ['dist-server/index.js'],
     command: process.execPath,
-    // A short command timeout: the unreachable-extension test asserts that path, and waiting out
-    // the 30s production default was the whole runtime of the suite.
     env: {
       ...process.env,
-      CLAUDE_FIREFOX_PORT: String(PORT),
+      CLAUDE_FIREFOX_PORT: '0',
       CLAUDE_FIREFOX_TIMEOUT_MS: '1500',
       HOME: home,
     },
   });
   client = new Client({ name: 'test', version: '0' });
   await client.connect(transport);
-  token = await readToken();
+  token = await readState('token');
+  port = Number(await readState('port'));
 }, 30_000);
 
 afterAll(async () => {
@@ -89,7 +96,7 @@ describe('mcp surface', () => {
   });
 
   it('reports a tool call as an error when no extension is connected', async () => {
-    const result = await client.callTool({ arguments: {}, name: 'browser_tabs' });
+    const result = await client.callTool({ arguments: {}, name: 'tabs_context_mcp' });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('EXTENSION_UNREACHABLE');
   });
@@ -97,51 +104,41 @@ describe('mcp surface', () => {
 
 describe('full round trip', () => {
   it('carries an MCP call to the extension and its answer back', async () => {
-    const stream = await fetch(`http://127.0.0.1:${String(PORT)}/events?token=${token}`);
+    const stream = await fetch(`http://127.0.0.1:${String(port)}/events?token=${token}`);
     const reader = stream.body!.getReader();
     const decoder = new TextDecoder();
 
-    const call = client.callTool({ arguments: { maxDepth: 5 }, name: 'browser_snapshot' });
+    const call = client.callTool({ arguments: { depth: 5, tabId: 1 }, name: 'read_page' });
 
     let buffer = '';
-    let command: {
-      args: unknown;
-      id: string;
-      tool: string;
-    }
-    | undefined;
+    let command: Command | undefined;
     while (command === undefined) {
       const { value } = await reader.read();
       buffer += decoder.decode(value, { stream: true });
       const match = /^data: (.+)$/m.exec(buffer);
       if (match?.[1] !== undefined) {
-        command = JSON.parse(match[1]) as {
-          args: unknown;
-          id: string;
-          tool: string;
-        };
+        command = commandFrom(match[1]);
       }
     }
 
-    // The args the model sent survived the trip intact.
-    expect(command.tool).toBe('browser_snapshot');
-    expect(command.args).toMatchObject({ maxDepth: 5 });
+    expect(command.tool).toBe('read_page');
+    expect(command.args).toMatchObject({ depth: 5, tabId: 1 });
 
-    await fetch(`http://127.0.0.1:${String(PORT)}/result`, {
-      body: JSON.stringify({ data: { snapshot: '- document "Test"' }, id: command.id, ok: true }),
+    await fetch(`http://127.0.0.1:${String(port)}/result`, {
+      body: JSON.stringify({ data: { pageContent: 'button "Save"' }, id: command.id, ok: true }),
       headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
       method: 'POST',
     });
 
     const result = await call;
     expect(result.isError).toBeFalsy();
-    expect(JSON.stringify(result.content)).toContain('- document');
+    expect(JSON.stringify(result.content)).toContain('button');
 
     await reader.cancel();
   }, 20_000);
 
   it('rejects a stream opened with the wrong token', async () => {
-    const response = await fetch(`http://127.0.0.1:${String(PORT)}/events?token=nonsense`);
+    const response = await fetch(`http://127.0.0.1:${String(port)}/events?token=nonsense`);
     expect(response.status).toBe(401);
     await response.body?.cancel();
   });

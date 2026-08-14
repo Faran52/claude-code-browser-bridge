@@ -20,7 +20,6 @@ describe('encode', () => {
   });
 
   it('counts bytes rather than characters', () => {
-    // 'é' is two bytes in UTF-8. A length in characters would truncate the frame.
     const frame = encode('é');
     expect(frame.readUInt32LE(0)).toBe(Buffer.byteLength(JSON.stringify('é')));
     expect(decode(frame).messages).toEqual(['é']);

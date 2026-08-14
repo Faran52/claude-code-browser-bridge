@@ -1,10 +1,14 @@
 import {
+  afterAll,
   beforeAll,
   describe,
   expect,
   it,
-  vi,
 } from 'vitest';
+
+import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+
+import { CommandFailure, PAGE_BRIDGE } from '@protocol';
 
 import {
   inFlightCount,
@@ -14,277 +18,342 @@ import {
   readNetwork,
 } from './observers';
 
-/**
- * The buffers are module-level and never reset — that is the point of always-on capture — so these
- * tests read back through the filters rather than assuming an empty log, and the ring-buffer test
- * comes last because it evicts everything before it.
- */
-const upstream = vi.fn((input: unknown) => {
-  return Promise.resolve({ status: 204, url: String(input) } as Response);
-});
+import type { PageEvent } from '@protocol';
 
-const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
+let flush = (entries: PerformanceResourceTiming[]): void => {
+  entries.forEach(() => {
+    return undefined;
+  });
+};
 
-/** What the capture wrapper forwarded to the console underneath it. */
-const passedThrough: string[] = [];
+// PerformanceResourceTiming carries thirty timing fields the log never reads.
+const EMPTY_TIMING = {
+  connectEnd: 0,
+  connectStart: 0,
+  decodedBodySize: 0,
+  deliveryType: '',
+  domainLookupEnd: 0,
+  domainLookupStart: 0,
+  encodedBodySize: 0,
+  fetchStart: 0,
+  finalResponseHeadersStart: 0,
+  firstInterimResponseStart: 0,
+  nextHopProtocol: '',
+  redirectEnd: 0,
+  redirectStart: 0,
+  renderBlockingStatus: 'non-blocking' as const,
+  requestStart: 0,
+  responseEnd: 0,
+  responseStart: 0,
+  responseStatus: 200,
+  secureConnectionStart: 0,
+  serverTiming: [],
+  toJSON: () => {
+    return {};
+  },
+  transferSize: 0,
+  workerStart: 0,
+};
+
+const resource = (name: string, initiatorType: string): PerformanceResourceTiming => {
+  return {
+    ...EMPTY_TIMING,
+    duration: 12.4,
+    entryType: 'resource',
+    initiatorType,
+    name,
+    startTime: 5.6,
+  };
+};
+
+const fromPage = (event: PageEvent): void => {
+  send({ ...event, type: PAGE_BRIDGE }, window);
+};
+
+const send = (data: unknown, source: Window | null): void => {
+  window.dispatchEvent(new MessageEvent('message', { data, source }));
+};
+
+let injected: Element | null = null;
+const injectedInto = document.createElement('div');
 
 beforeAll(() => {
-  // Both are replaced *before* installObservers, so the wrapper's "original" is the silent stand-in
-  // rather than a real socket or a real console. Spying afterwards would replace the wrapper
-  // itself, and nothing would be captured at all.
-  /* eslint-disable no-console -- standing in for the console is what this file is testing. */
-  for (const level of LEVELS) {
-    console[level] = (...args: unknown[]): void => {
-      passedThrough.push(`${level}:${String(args[0])}`);
-    };
+  installBrowserFake();
+
+  document.documentElement.appendChild = <T extends Node>(node: T): T => {
+    if (node instanceof Element) {
+      injected = node;
+      injectedInto.appendChild(node);
+    }
+    return node;
+  };
+
+  class FakeObserver implements PerformanceObserver {
+    static readonly supportedEntryTypes: readonly string[] = ['resource'];
+
+    constructor(callback: PerformanceObserverCallback) {
+      flush = (list) => {
+        callback({
+          getEntries: () => {
+            return list;
+          },
+          getEntriesByName: () => {
+            return list;
+          },
+          getEntriesByType: () => {
+            return list;
+          },
+        }, this);
+      };
+    }
+
+    disconnect(): void {
+      return undefined;
+    }
+
+    observe(): void {
+      return undefined;
+    }
+
+    takeRecords(): PerformanceEntryList {
+      return [];
+    }
   }
-  /* eslint-enable no-console */
-  window.fetch = upstream;
+
+  globalThis.PerformanceObserver = FakeObserver;
+
   installObservers();
 });
 
-const raise = (type: string, props: Record<string, unknown>): void => {
-  window.dispatchEvent(Object.assign(new Event(type), props));
-};
+afterAll(() => {
+  uninstallBrowserFake();
+});
 
-describe('console capture', () => {
-  it('records every level and still calls through to the console underneath', () => {
-    for (const level of LEVELS) {
-      // eslint-disable-next-line no-console -- driving the capture is the point of this test.
-      console[level](`marker-${level}`);
-    }
-
-    const captured = readConsole({ pattern: '^marker-' });
-    expect(captured.map((entry) => {
-      return entry.level;
-    })).toEqual([...LEVELS]);
-    expect(passedThrough).toContain('warn:marker-warn');
+describe('injection', () => {
+  it('loads the page-world script from an extension URL, not inline', () => {
+    expect(injected?.tagName).toBe('SCRIPT');
+    expect(injected?.getAttribute('src')).toBe('moz-extension://claude-firefox/page.js');
+    expect(browser.runtime.getURL).toHaveBeenCalledWith('page.js');
   });
 
-  it('stamps each entry with the time it arrived', () => {
-    const before = Date.now();
+  it('takes the script back out once it has run, so a page cannot read the extension off it', () => {
+    expect(injected?.parentNode).toBe(injectedInto);
 
-    // eslint-disable-next-line no-console -- driving the capture is the point of this test.
-    console.log('timestamped-entry');
+    injected?.dispatchEvent(new Event('load'));
 
-    expect(readConsole({ pattern: 'timestamped-entry' })[0]?.at).toBeGreaterThanOrEqual(before);
+    expect(injected?.parentNode).toBeNull();
+  });
+});
+
+describe('the page bridge', () => {
+  it('merges a console entry the page realm captured', () => {
+    fromPage({ entry: { at: Date.now(), level: 'warn', text: 'bridged-warning' }, kind: 'console' });
+
+    expect(readConsole({ pattern: 'bridged-warning' })).toMatchObject([{ level: 'warn' }]);
   });
 
-  it('joins several arguments, serialising the ones that are not strings', () => {
-    // eslint-disable-next-line no-console -- driving the capture is the point of this test.
-    console.log('joined-args', { a: 1 }, 42, null);
+  it('merges a network entry, keeping the method and status only it knows', () => {
+    fromPage({
+      entry: { at: Date.now(), durationMs: 3, method: 'POST', status: 201, url: '/api/bridged' },
+      kind: 'request-end',
+    });
 
-    expect(readConsole({ pattern: '^joined-args' })[0]?.text).toBe('joined-args {"a":1} 42 null');
+    expect(readNetwork({ urlPattern: '/api/bridged' })).toMatchObject([{ method: 'POST', status: 201 }]);
   });
 
-  it('falls back to String() for a value JSON cannot serialise', () => {
-    const circular: Record<string, unknown> = { tag: 'circular-arg' };
-    circular.self = circular;
+  it('ignores a message posted by anything other than this window', () => {
+    send({ entry: { at: 1, level: 'log', text: 'from-an-iframe' }, kind: 'console', type: PAGE_BRIDGE }, null);
 
-    // eslint-disable-next-line no-console -- driving the capture is the point of this test.
-    console.log('unserialisable', circular);
-
-    expect(readConsole({ pattern: '^unserialisable' })[0]?.text).toBe('unserialisable [object Object]');
+    expect(readConsole({ pattern: 'from-an-iframe' })).toHaveLength(0);
   });
 
-  it('captures an uncaught page error as a console error', () => {
-    raise('error', { message: 'window-level-boom' });
+  it('ignores a message that is not tagged as ours', () => {
+    send({ entry: { at: 1, level: 'log', text: 'untagged' }, kind: 'console', type: 'other-extension' }, window);
+
+    expect(readConsole({ pattern: 'untagged' })).toHaveLength(0);
+  });
+
+  it('ignores a payload that is not an object at all', () => {
+    send('claude-firefox/observer', window);
+    send(null, window);
+
+    expect(readConsole({}).some((entry) => {
+      return entry.text.includes('claude-firefox/observer');
+    })).toBe(false);
+  });
+
+  it('ignores a kind it does not know', () => {
+    send({ entry: { at: 1, level: 'log', text: 'novel-kind' }, kind: 'shutdown', type: PAGE_BRIDGE }, window);
+
+    expect(readConsole({ pattern: 'novel-kind' })).toHaveLength(0);
+  });
+
+  it('drops a forged entry whose fields are the wrong type', () => {
+    send({ entry: { at: 'now', level: 'log', text: 'forged-console' }, kind: 'console', type: PAGE_BRIDGE }, window);
+    send({
+      entry: { at: 1, durationMs: 2, method: 'GET', status: '200', url: '/api/forged' },
+      kind: 'request-end',
+      type: PAGE_BRIDGE,
+    }, window);
+
+    expect(readConsole({ pattern: 'forged-console' })).toHaveLength(0);
+    expect(readNetwork({ urlPattern: '/api/forged' })).toHaveLength(0);
+  });
+});
+
+describe('in-flight accounting', () => {
+  it('counts a request from start to end', () => {
+    fromPage({ kind: 'request-start' });
+    expect(inFlightCount()).toBe(1);
+
+    fromPage({ entry: null, kind: 'request-end' });
+    expect(inFlightCount()).toBe(0);
+  });
+
+  it('stays busy, and keeps the quiet mark, while a second request runs', () => {
+    fromPage({ kind: 'request-start' });
+    fromPage({ kind: 'request-start' });
+    const before = quietSince();
+
+    fromPage({ entry: null, kind: 'request-end' });
+
+    expect(inFlightCount()).toBe(1);
+    expect(quietSince()).toBe(before);
+
+    fromPage({ entry: null, kind: 'request-end' });
+
+    expect(inFlightCount()).toBe(0);
+    expect(quietSince()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('cannot be driven negative by an end nobody started', () => {
+    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({ entry: null, kind: 'request-end' });
+
+    expect(inFlightCount()).toBe(0);
+
+    fromPage({ kind: 'request-start' });
+    expect(inFlightCount()).toBe(1);
+
+    fromPage({ entry: null, kind: 'request-end' });
+    expect(inFlightCount()).toBe(0);
+  });
+});
+
+describe('resource timings', () => {
+  it('records what the page loaded, in epoch time, with no method or status', () => {
+    flush([resource('https://example.test/logo.png', 'img')]);
+
+    expect(readNetwork({ urlPattern: 'logo.png' })).toEqual([{
+      at: Math.round(performance.timeOrigin + 5.6),
+      durationMs: 12,
+      initiatorType: 'img',
+      url: 'https://example.test/logo.png',
+    }]);
+  });
+
+  it('keeps fetch and XHR timings until the page world says it is listening', () => {
+    flush([
+      resource('/api/before-bridge', 'fetch'),
+      resource('/api/xhr-before-bridge', 'xmlhttprequest'),
+    ]);
+
+    expect(readNetwork({ urlPattern: 'before-bridge' })).toHaveLength(2);
+  });
+
+  it('leaves them to the page world once it is, so nothing is logged twice', () => {
+    fromPage({ kind: 'ready' });
+
+    flush([
+      resource('/api/after-bridge', 'fetch'),
+      resource('/api/xhr-after-bridge', 'xmlhttprequest'),
+      resource('/style-after-bridge.css', 'link'),
+    ]);
+
+    expect(readNetwork({ urlPattern: 'after-bridge' })).toMatchObject([{ url: '/style-after-bridge.css' }]);
+  });
+});
+
+describe('page errors, which do reach the content script', () => {
+  it('captures an uncaught error', () => {
+    window.dispatchEvent(Object.assign(new Event('error'), { message: 'window-level-boom' }));
 
     expect(readConsole({ pattern: 'window-level-boom' })).toMatchObject([{ level: 'error' }]);
   });
 
   it('captures an unhandled rejection, naming it as one', () => {
-    raise('unhandledrejection', { reason: 'rejected-for-a-reason' });
+    window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: 'a-reason' }));
 
-    expect(readConsole({ pattern: 'rejected-for-a-reason' })[0]?.text)
-      .toBe('Unhandled rejection: rejected-for-a-reason');
-  });
-
-  it('filters by level', () => {
-    expect(readConsole({ level: 'warn', pattern: '^marker-' })).toHaveLength(1);
-  });
-
-  it('returns everything when no filter is given', () => {
-    expect(readConsole({}).length).toBeGreaterThan(0);
-  });
-
-  it('honours the limit, keeping the most recent', () => {
-    const last = readConsole({ limit: 1, pattern: '^marker-' });
-
-    expect(last).toHaveLength(1);
-    expect(last[0]?.level).toBe('warn');
+    expect(readConsole({ pattern: 'a-reason' })[0]?.text).toBe('Unhandled rejection: a-reason');
   });
 });
 
-describe('fetch capture', () => {
-  it('records the method, status, url and duration', async () => {
-    await window.fetch('/api/orders', { method: 'POST' });
+describe('reading back', () => {
+  it('keeps only errors when asked, and honours the limit, keeping the most recent', () => {
+    for (const level of ['info', 'error', 'info'] as const) {
+      fromPage({ entry: { at: Date.now(), level, text: `filtered-${level}` }, kind: 'console' });
+    }
 
-    expect(readNetwork({ pattern: '/api/orders' })).toMatchObject([
-      { durationMs: expect.any(Number) as number, method: 'POST', status: 204, url: '/api/orders' },
-    ]);
+    expect(readConsole({ onlyErrors: true, pattern: '^filtered-' })).toHaveLength(1);
+    expect(readConsole({ limit: 1, pattern: '^filtered-' })[0]?.level).toBe('info');
+    expect(readConsole({}).length).toBeGreaterThan(2);
   });
 
-  it('assumes GET when the caller names no method', async () => {
-    await window.fetch('/api/plain');
-
-    expect(readNetwork({ pattern: '/api/plain' })[0]?.method).toBe('GET');
-  });
-
-  it('reads the url off a Request object rather than stringifying it', async () => {
-    await window.fetch({ url: '/api/from-request' } as Request);
-
-    expect(readNetwork({ pattern: '/api/from-request' })[0]?.url).toBe('/api/from-request');
-  });
-
-  it('counts a request as in flight only while it is', async () => {
-    let release = (): void => {
-      return undefined;
-    };
-    upstream.mockImplementationOnce(() => {
-      return new Promise<Response>((resolve) => {
-        release = () => {
-          resolve({ status: 200, url: '/api/slow' } as Response);
-        };
-      });
+  it('matches a network url by substring, as Chrome\'s urlPattern does', () => {
+    fromPage({
+      entry: { at: Date.now(), durationMs: 1, method: 'GET', status: 500, url: '/api/failed' },
+      kind: 'request-end',
     });
 
-    const pending = window.fetch('/api/slow');
-    expect(inFlightCount()).toBe(1);
-
-    release();
-    await pending;
-
-    expect(inFlightCount()).toBe(0);
-  });
-
-  it('does not call the network quiet while another request is still running', async () => {
-    let releaseFirst = (): void => {
-      return undefined;
-    };
-    let releaseSecond = (): void => {
-      return undefined;
-    };
-    upstream
-      .mockImplementationOnce(() => {
-        return new Promise<Response>((resolve) => {
-          releaseFirst = () => {
-            resolve({ status: 200, url: '/api/one' } as Response);
-          };
-        });
-      })
-      .mockImplementationOnce(() => {
-        return new Promise<Response>((resolve) => {
-          releaseSecond = () => {
-            resolve({ status: 200, url: '/api/two' } as Response);
-          };
-        });
-      });
-
-    const first = window.fetch('/api/one');
-    const second = window.fetch('/api/two');
-    const before = quietSince();
-
-    releaseFirst();
-    await first;
-
-    expect(inFlightCount()).toBe(1);
-    expect(quietSince()).toBe(before);
-
-    releaseSecond();
-    await second;
-    expect(inFlightCount()).toBe(0);
-  });
-
-  it('marks the network quiet again once the last request settles', async () => {
-    const before = quietSince();
-
-    await window.fetch('/api/quiet');
-
-    expect(quietSince()).toBeGreaterThanOrEqual(before);
-    expect(inFlightCount()).toBe(0);
-  });
-
-  it('stops counting a failed request, and does not log it', async () => {
-    upstream.mockRejectedValueOnce(new Error('offline'));
-
-    await expect(window.fetch('/api/broken')).rejects.toThrow('offline');
-
-    expect(inFlightCount()).toBe(0);
-    expect(readNetwork({ pattern: '/api/broken' })).toHaveLength(0);
-  });
-
-  it('filters by status', async () => {
-    upstream.mockResolvedValueOnce({ status: 500, url: '/api/failed' } as Response);
-    await window.fetch('/api/failed');
-
-    expect(readNetwork({ status: 500 })).toMatchObject([{ url: '/api/failed' }]);
-    expect(readNetwork({ pattern: '/api/failed', status: 204 })).toHaveLength(0);
-  });
-
-  it('honours the limit and returns everything when unfiltered', async () => {
-    await window.fetch('/api/last');
-
-    expect(readNetwork({ limit: 1 })).toMatchObject([{ url: '/api/last' }]);
+    expect(readNetwork({ urlPattern: '/api/failed' })).toMatchObject([{ status: 500 }]);
+    expect(readNetwork({ urlPattern: '.*' })).toHaveLength(0);
+    expect(readNetwork({ limit: 1 })).toMatchObject([{ url: '/api/failed' }]);
     expect(readNetwork({}).length).toBeGreaterThan(1);
   });
-});
 
-describe('XMLHttpRequest capture', () => {
-  it('records a request from open to loadend', () => {
-    const request = new XMLHttpRequest();
+  it('rejects an unparseable console pattern as bad arguments rather than leaking a SyntaxError', () => {
+    const codeOf = (read: () => unknown): unknown => {
+      try {
+        read();
+      }
+      catch (error) {
+        return error instanceof CommandFailure ? error.code : error;
+      }
+      return 'nothing thrown';
+    };
 
-    request.open('PUT', 'https://example.test/api/xhr');
-    expect(inFlightCount()).toBe(1);
-    request.dispatchEvent(new Event('loadend'));
-
-    expect(inFlightCount()).toBe(0);
-    expect(readNetwork({ pattern: 'api/xhr' })).toMatchObject([
-      { method: 'PUT', status: 0, url: 'https://example.test/api/xhr' },
-    ]);
-  });
-
-  it('keeps the extra open() arguments the caller passed through to the real open', () => {
-    const request = new XMLHttpRequest();
-
-    request.open('GET', 'https://example.test/api/async', true);
-    request.dispatchEvent(new Event('loadend'));
-
-    expect(readNetwork({ pattern: 'api/async' })).toHaveLength(1);
-  });
-
-  it('does not call the network quiet while another request is still open', () => {
-    const first = new XMLHttpRequest();
-    const second = new XMLHttpRequest();
-    first.open('GET', 'https://example.test/api/first');
-    second.open('GET', 'https://example.test/api/second');
-    const before = quietSince();
-
-    first.dispatchEvent(new Event('loadend'));
-
-    expect(inFlightCount()).toBe(1);
-    expect(quietSince()).toBe(before);
-
-    second.dispatchEvent(new Event('loadend'));
-    expect(inFlightCount()).toBe(0);
-  });
-
-  it('stringifies a URL object', () => {
-    const request = new XMLHttpRequest();
-
-    request.open('GET', new URL('https://example.test/api/url-object'));
-    request.dispatchEvent(new Event('loadend'));
-
-    expect(readNetwork({ pattern: 'url-object' })[0]?.url).toBe('https://example.test/api/url-object');
+    expect(codeOf(() => {
+      return readConsole({ pattern: '(' });
+    })).toBe('INVALID_ARGS');
+    expect(() => {
+      return readConsole({ pattern: '(' });
+    }).toThrow('( is not a valid regular expression.');
   });
 });
 
-// Last: this evicts every entry the tests above recorded.
+describe('clearing', () => {
+  it('returns what was asked for and only then empties the console buffer', () => {
+    fromPage({ entry: { at: Date.now(), level: 'log', text: 'to-be-cleared' }, kind: 'console' });
+
+    expect(readConsole({ clear: true, pattern: 'to-be-cleared' })).toHaveLength(1);
+    expect(readConsole({})).toHaveLength(0);
+  });
+
+  it('empties the network buffer the same way', () => {
+    fromPage({
+      entry: { at: Date.now(), durationMs: 1, method: 'GET', status: 200, url: '/api/last' },
+      kind: 'request-end',
+    });
+
+    expect(readNetwork({ clear: true, urlPattern: '/api/last' })).toHaveLength(1);
+    expect(readNetwork({})).toHaveLength(0);
+  });
+});
+
 describe('the ring buffer', () => {
   it('keeps the newest 500 entries and drops the rest', () => {
     for (let i = 0; i < 501; i += 1) {
-      // eslint-disable-next-line no-console -- driving the capture is the point of this test.
-      console.log(`flood-${String(i)}`);
+      fromPage({ entry: { at: Date.now(), level: 'log', text: `flood-${String(i)}` }, kind: 'console' });
     }
 
     expect(readConsole({ limit: 500 })).toHaveLength(500);

@@ -1,11 +1,14 @@
-// Shows what the automation is touching: a cursor that travels to the target, a ripple where it
-// lands, an edge glow while a command runs. In a closed shadow root so page CSS cannot reach it,
-// and excluded from snapshots by id.
+// Automation overlay in a closed shadow root, so page CSS cannot reach it.
+
+export interface Concealed {
+  indicator: 'hidden' | 'visible';
+}
 
 const HOST_ID = 'claude-firefox-indicator';
 const TRAVEL_MS = 180;
 
 let root: ShadowRoot | null = null;
+let host: HTMLElement | null = null;
 let cursor: HTMLElement | null = null;
 let glow: HTMLElement | null = null;
 
@@ -17,14 +20,15 @@ const ensure = (): ShadowRoot | null => {
   if (root !== null) {
     return root;
   }
-  if (document.documentElement as Element | null === null) {
+  const html = document.querySelector('html');
+  if (html === null) {
     return null;
   }
 
-  const host = document.createElement('div');
+  host = document.createElement('div');
   host.id = HOST_ID;
   host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
-  document.documentElement.appendChild(host);
+  html.appendChild(host);
 
   root = host.attachShadow({ mode: 'closed' });
 
@@ -74,7 +78,7 @@ export const setBusy = (busy: boolean): void => {
   }
 };
 
-/** Move the cursor onto an element and resolve once it has arrived, so the user sees the travel. */
+// Move the cursor onto an element and resolve once it has arrived, so the user sees the travel.
 export const pointAt = async (element: Element): Promise<void> => {
   const shadow = ensure();
   if (shadow === null || cursor === null) {
@@ -93,6 +97,13 @@ export const pointAt = async (element: Element): Promise<void> => {
       setTimeout(resolve, TRAVEL_MS);
     });
   }
+};
+
+// Hidden before a capture: otherwise the model can aim at the marker showing where it last aimed.
+export const conceal = (visible: boolean): Concealed => {
+  ensure();
+  host?.style.setProperty('visibility', visible ? 'visible' : 'hidden');
+  return { indicator: visible ? 'visible' : 'hidden' };
 };
 
 export const ripple = (x: number, y: number): void => {

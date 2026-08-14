@@ -1,27 +1,36 @@
-// Console and network capture. Always on, into fixed-size ring buffers: a caller that has to
-// remember to start logging before the interesting thing happens has already missed it.
+// Console and network capture into 500-entry ring buffers, always on.
 
-export interface ConsoleEntry {
-  at: number;
-  level: string;
-  text: string;
-}
+import { CommandFailure, PAGE_BRIDGE } from '@protocol';
 
-export interface NetworkEntry {
-  at: number;
-  durationMs: number;
-  method: string;
-  status: number;
-  url: string;
+import type { ConsoleEntry, NetworkEntry } from '@protocol';
+
+interface Envelope {
+  entry: unknown;
+  kind: string;
+  type: string;
 }
 
 const LIMIT = 500;
+
+// Initiators the page-world script reports itself, once it says it is listening.
+const BRIDGED_INITIATORS = new Set(['fetch', 'xmlhttprequest']);
+
+const ENVELOPE_SHAPE = { kind: 'string', type: 'string' };
+const CONSOLE_SHAPE = { at: 'number', level: 'string', text: 'string' };
+const NETWORK_SHAPE = {
+  at: 'number',
+  durationMs: 'number',
+  method: 'string',
+  status: 'number',
+  url: 'string',
+};
 
 const consoleLog: ConsoleEntry[] = [];
 const networkLog: NetworkEntry[] = [];
 
 let inFlight = 0;
 let lastQuiet = Date.now();
+let bridged = false;
 
 export const inFlightCount = (): number => {
   return inFlight;
@@ -38,31 +47,100 @@ const push = <T>(buffer: T[], entry: T): void => {
   }
 };
 
-const asText = (args: unknown[]): string => {
-  return args.map((arg) => {
-    if (typeof arg === 'string') {
-      return arg;
+// Clamped, so a forged or duplicated end cannot drive the count negative and strand a wait.
+const settle = (): void => {
+  inFlight = Math.max(0, inFlight - 1);
+  if (inFlight === 0) {
+    lastQuiet = Date.now();
+  }
+};
+
+const matchesShape = (value: unknown, shape: Record<string, string>): boolean => {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return Object.entries(shape).every(([key, type]) => {
+    return typeof Reflect.get(value, key) === type;
+  });
+};
+
+const isEnvelope = (value: unknown): value is Envelope => {
+  return matchesShape(value, ENVELOPE_SHAPE);
+};
+
+const isNetworkEntry = (value: unknown): value is NetworkEntry => {
+  return matchesShape(value, NETWORK_SHAPE);
+};
+
+const isConsoleEntry = (value: unknown): value is ConsoleEntry => {
+  return matchesShape(value, CONSOLE_SHAPE);
+};
+
+// A resource entry is the only kind the observer subscribes to, but the list is typed as any entry.
+const isResource = (entry: PerformanceEntry): entry is PerformanceResourceTiming => {
+  return entry.entryType === 'resource';
+};
+
+// The page can postMessage anything and the model reads it as fact: same window, right tag, right shape.
+const onBridgeMessage = (event: MessageEvent<unknown>): void => {
+  if (event.source !== window) {
+    return;
+  }
+  if (!isEnvelope(event.data)) {
+    return;
+  }
+
+  const {
+    entry,
+    kind,
+    type,
+  } = event.data;
+
+  if (type !== PAGE_BRIDGE) {
+    return;
+  }
+  if (kind === 'ready') {
+    bridged = true;
+    return;
+  }
+  if (kind === 'request-start') {
+    inFlight += 1;
+    return;
+  }
+  if (kind === 'request-end') {
+    settle();
+    if (isNetworkEntry(entry)) {
+      push(networkLog, entry);
     }
-    try {
-      return JSON.stringify(arg);
+    return;
+  }
+  if (kind === 'console' && isConsoleEntry(entry)) {
+    push(consoleLog, entry);
+  }
+};
+
+// The page's own timings; buffered: true replays pre-injection ones. Completion only, so in-flight comes from the page.
+const observeResources = (): void => {
+  const observer = new PerformanceObserver((list) => {
+    for (const resource of list.getEntries().filter(isResource)) {
+      // ponytail: the two overlap only for a fetch spanning the bridge coming up, which is dropped.
+      if (bridged && BRIDGED_INITIATORS.has(resource.initiatorType)) {
+        continue;
+      }
+      push(networkLog, {
+        at: Math.round(performance.timeOrigin + resource.startTime),
+        durationMs: Math.round(resource.duration),
+        initiatorType: resource.initiatorType,
+        url: resource.name,
+      });
     }
-    catch {
-      return String(arg);
-    }
-  }).join(' ');
+  });
+
+  observer.observe({ buffered: true, type: 'resource' });
 };
 
 export const installObservers = (): void => {
-  for (const level of ['debug', 'error', 'info', 'log', 'warn'] as const) {
-    /* eslint-disable no-console -- capturing console output is this module's entire job. */
-    const original = console[level].bind(console);
-    console[level] = (...args: unknown[]): void => {
-      push(consoleLog, { at: Date.now(), level, text: asText(args) });
-      original(...args);
-    };
-    /* eslint-enable no-console */
-  }
-
+  // Error events reach the sandbox, which shares the page's window. Console and the network globals do not.
   window.addEventListener('error', (event) => {
     push(consoleLog, { at: Date.now(), level: 'error', text: event.message });
   });
@@ -71,86 +149,83 @@ export const installObservers = (): void => {
     push(consoleLog, { at: Date.now(), level: 'error', text: `Unhandled rejection: ${String(event.reason)}` });
   });
 
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const started = Date.now();
-    inFlight += 1;
-    try {
-      const response = await originalFetch(input, init);
-      push(networkLog, {
-        at: started,
-        durationMs: Date.now() - started,
-        method: init?.method ?? 'GET',
-        status: response.status,
-        url: typeof input === 'string' ? input : (input as Request).url,
-      });
-      return response;
-    }
-    finally {
-      inFlight -= 1;
-      if (inFlight === 0) {
-        lastQuiet = Date.now();
-      }
-    }
-  };
+  window.addEventListener('message', onBridgeMessage);
 
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- reattached via .call below.
-  const originalOpen = XMLHttpRequest.prototype.open;
+  observeResources();
 
-  XMLHttpRequest.prototype.open = function patchedOpen(
-    this: XMLHttpRequest,
-    method: string,
-    url: string | URL,
-    ...rest: unknown[]
-  ) {
-    const started = Date.now();
-    inFlight += 1;
-    this.addEventListener('loadend', () => {
-      push(networkLog, {
-        at: started,
-        durationMs: Date.now() - started,
-        method,
-        status: this.status,
-        url: String(url),
-      });
-      inFlight -= 1;
-      if (inFlight === 0) {
-        lastQuiet = Date.now();
-      }
-    });
+  // A file, not an inline script: the page's CSP governs its realm, and an inline block is the first thing blocked.
+  const script = document.createElement('script');
+  script.src = browser.runtime.getURL('page.js');
+  // Taken back out once it has run: an element left behind lets any page read the extension's url and detect it.
+  script.addEventListener('load', () => {
+    script.remove();
+  });
+  document.documentElement.appendChild(script);
+};
 
-    originalOpen.call(this, method, url, ...rest as [boolean, string?, string?]);
+// Compiled once per call rather than once per entry, and a bad pattern is the caller's mistake.
+const matcher = (pattern: string | undefined): ((text: string) => boolean) => {
+  if (pattern === undefined) {
+    return () => {
+      return true;
+    };
+  }
+
+  let expression: RegExp;
+  try {
+    expression = new RegExp(pattern);
+  }
+  catch {
+    throw new CommandFailure('INVALID_ARGS', `${pattern} is not a valid regular expression.`);
+  }
+
+  return (text) => {
+    return expression.test(text);
   };
 };
+
+const ERROR_LEVELS = new Set(['error']);
 
 export const readConsole = (
   options: {
-    level?: string;
+    clear?: boolean;
     limit?: number;
+    onlyErrors?: boolean;
     pattern?: string;
   },
 ): ConsoleEntry[] => {
-  return filter(consoleLog, options.limit, (entry) => {
-    if (options.level !== undefined && entry.level !== options.level) {
+  const matches = matcher(options.pattern);
+
+  const kept = filter(consoleLog, options.limit, (entry) => {
+    if (options.onlyErrors === true && !ERROR_LEVELS.has(entry.level)) {
       return false;
     }
-    return options.pattern === undefined || new RegExp(options.pattern).test(entry.text);
+    return matches(entry.text);
   });
+
+  // Cleared after reading, not before: a clear that ran first would discard the very entries the caller asked for.
+  if (options.clear === true) {
+    consoleLog.length = 0;
+  }
+  return kept;
 };
 
+// Chrome's `urlPattern` is a plain substring, not a regular expression.
 export const readNetwork = (
   options: {
+    clear?: boolean;
     limit?: number;
-    pattern?: string;
-    status?: number;
+    urlPattern?: string;
   },
 ): NetworkEntry[] => {
-  return filter(networkLog, options.limit, (entry) => {
-    if (options.status !== undefined && entry.status !== options.status) {
-      return false;
-    }
-    return options.pattern === undefined || new RegExp(options.pattern).test(entry.url);
+  const kept = filter(networkLog, options.limit, (entry) => {
+    return options.urlPattern === undefined || entry.url.includes(options.urlPattern);
   });
+
+  if (options.clear === true) {
+    networkLog.length = 0;
+  }
+  return kept;
 };
 
 const filter = <T>(buffer: T[], limit: number | undefined, keep: (entry: T) => boolean): T[] => {

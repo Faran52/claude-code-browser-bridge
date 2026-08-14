@@ -1,12 +1,12 @@
 import { vi } from 'vitest';
 
-/**
- * An in-memory stand-in for the WebExtension APIs this extension touches.
- *
- * Deliberately a real fake rather than a pile of per-test `vi.fn()`s: storage actually stores, so
- * a test can drive `setOriginPolicy` and then read the decision back through `decide`, which is
- * what makes these tests worth having. Only behaviour the code relies on is modelled.
- */
+import type { ContentResponse } from '@protocol';
+import type { ContentRequest } from '@tools';
+
+export type ContentReply = ContentResponse
+  | ((request: ContentRequest) => unknown)
+  | undefined;
+
 export interface Controls {
   alarms: Map<string, browser.alarms.Alarm>;
   captureResult: string;
@@ -23,7 +23,7 @@ export interface Controls {
    * Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
    * called with the request, for a tool whose answer depends on its arguments.
    */
-  contentReplies: Map<string, unknown>;
+  contentReplies: Map<string, ContentReply>;
   contentThrows: boolean;
   /** `port.disconnect()` throwing models a host that already went away. */
   nativeDisconnectThrows: boolean;
@@ -35,10 +35,40 @@ export interface Controls {
   nativeThrows: boolean;
   session: Map<string, unknown>;
   tabs: browser.tabs.Tab[];
-  sent: { message: unknown; tabId: number }[];
+  sent: { message: ContentRequest; tabId: number }[];
 }
 
-const area = (store: Map<string, unknown>): browser.storage.StorageArea => {
+/**
+ * An in-memory stand-in for the WebExtension APIs this extension touches.
+ *
+ * Deliberately a real fake rather than a pile of per-test `vi.fn()`s: storage actually stores, so
+ * a test can drive `setOriginPolicy` and then read the decision back through `decide`, which is
+ * what makes these tests worth having. Only behaviour the code relies on is modelled.
+ */
+// Fills in the fields the code never reads, so a fixture is a real Tab rather than an assertion.
+export const fakeTab = (props: Partial<browser.tabs.Tab> = {}): browser.tabs.Tab => {
+  return {
+    active: true,
+    attention: false,
+    audible: false,
+    discarded: false,
+    hidden: false,
+    highlighted: false,
+    id: 1,
+    incognito: false,
+    index: 0,
+    isArticle: false,
+    isInReaderMode: false,
+    lastAccessed: 0,
+    pinned: false,
+    url: 'https://example.com/page',
+    windowId: 10,
+    ...props,
+  };
+};
+
+// Only the four calls the code makes; the whole fake is installed untyped, so it need not be a StorageArea.
+const area = (store: Map<string, unknown>) => {
   return {
     get: vi.fn(async (keys?: string | string[] | Record<string, unknown> | null) => {
       if (keys === undefined || keys === null) {
@@ -66,7 +96,7 @@ const area = (store: Map<string, unknown>): browser.storage.StorageArea => {
     clear: vi.fn(async () => {
       store.clear();
     }),
-  } as unknown as browser.storage.StorageArea;
+  };
 };
 
 export const installBrowserFake = (): Controls => {
@@ -95,7 +125,7 @@ export const installBrowserFake = (): Controls => {
     },
     sent: [],
     session: new Map(),
-    tabs: [{ active: true, id: 1, url: 'https://example.com/page', windowId: 10 } as browser.tabs.Tab],
+    tabs: [fakeTab()],
   };
 
   const alarmListeners: ((alarm: browser.alarms.Alarm) => void)[] = [];
@@ -200,6 +230,9 @@ export const installBrowserFake = (): Controls => {
           }),
         };
       }),
+      getURL: vi.fn((path: string) => {
+        return `moz-extension://claude-firefox/${path}`;
+      }),
       onInstalled: { addListener: vi.fn() },
       onMessage: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
@@ -225,7 +258,7 @@ export const installBrowserFake = (): Controls => {
         return controls.captureResult;
       }),
       create: vi.fn(async (props: { active?: boolean; url?: string }) => {
-        const tab = { active: props.active ?? true, id: 99, url: props.url, windowId: 10 } as browser.tabs.Tab;
+        const tab = fakeTab({ active: props.active ?? true, id: 99, url: props.url });
         controls.tabs.push(tab);
         return tab;
       }),
@@ -252,25 +285,38 @@ export const installBrowserFake = (): Controls => {
           return (info.active !== true || tab.active) && wantedWindow;
         });
       }),
+      goBack: vi.fn(async () => {
+        return undefined;
+      }),
+      goForward: vi.fn(async () => {
+        return undefined;
+      }),
       reload: vi.fn(async () => {
         return undefined;
       }),
-      remove: vi.fn(async () => {
-        return undefined;
+      // Actually removes: the tab group prunes ids whose tabs have gone, and a remove that left
+      // the tab in place would make that impossible to exercise.
+      remove: vi.fn(async (id: number) => {
+        const index = controls.tabs.findIndex((candidate) => {
+          return candidate.id === id;
+        });
+        if (index >= 0) {
+          controls.tabs.splice(index, 1);
+        }
       }),
-      sendMessage: vi.fn(async (tabId: number, message: unknown) => {
+      sendMessage: vi.fn(async (tabId: number, message: ContentRequest) => {
         controls.sent.push({ message, tabId });
         if (controls.contentThrows) {
           throw new Error('Could not establish connection');
         }
-        const tool = (message as { tool?: string }).tool ?? '';
+        const { tool } = message;
         // `has`, not `??`: a reply explicitly set to undefined models a content script that
         // answered with nothing, which is a case the router has to handle.
         if (!controls.contentReplies.has(tool)) {
           return { data: null, ok: true };
         }
         const reply = controls.contentReplies.get(tool);
-        return typeof reply === 'function' ? (reply as (request: unknown) => unknown)(message) : reply;
+        return typeof reply === 'function' ? reply(message) : reply;
       }),
       update: vi.fn(async (id: number, props: { active?: boolean; url?: string }) => {
         const tab = controls.tabs.find((candidate) => {
@@ -289,16 +335,27 @@ export const installBrowserFake = (): Controls => {
       }),
     },
 
-    windows: { WINDOW_ID_CURRENT: -2, update: vi.fn(async () => {
-      return {};
-    }) },
+    windows: {
+      WINDOW_ID_CURRENT: -2,
+      create: vi.fn(async () => {
+        const tab = fakeTab({ id: 200, url: 'about:blank', windowId: 20 });
+        controls.tabs.push(tab);
+        return { id: 20, tabs: [tab] };
+      }),
+      update: vi.fn(async () => {
+        return {};
+      }),
+    },
+
+    // No `tabGroups`: Firefox's is recent and may not be there, and enforcement must never depend
+    // on it. A test that wants it assigns one.
   };
 
   // The fake models only what the code calls, so it is not assignable to the full API surface.
-  (globalThis as { browser?: unknown }).browser = fake;
+  Reflect.set(globalThis, 'browser', fake);
   return controls;
 };
 
 export const uninstallBrowserFake = (): void => {
-  delete (globalThis as { browser?: unknown }).browser;
+  Reflect.deleteProperty(globalThis, 'browser');
 };

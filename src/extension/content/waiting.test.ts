@@ -7,15 +7,10 @@ import {
   vi,
 } from 'vitest';
 
+import { CommandFailure } from '@protocol';
+
 import { waitFor } from './waiting';
 
-import type { CommandFailure } from '@shared';
-
-/**
- * `waitFor`'s failure mode is silent: a condition that is accidentally always true returns
- * instantly and the caller acts on a page that never settled. So every condition here is checked
- * both ways — met, and still unmet at the deadline.
- */
 const network = vi.hoisted(() => {
   return { inFlight: 0, quietAt: 0 };
 });
@@ -31,7 +26,6 @@ vi.mock('./observers', () => {
   };
 });
 
-/** happy-dom gives every element a zero rect, so visibility has to be judged another way here. */
 const givePhysicalSize = (): void => {
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
@@ -49,7 +43,6 @@ beforeEach(() => {
   givePhysicalSize();
   document.body.innerHTML = '';
   network.inFlight = 0;
-  // Long quiet by default; a test that wants a busy network says so.
   network.quietAt = Date.now() - 10_000;
 });
 
@@ -66,18 +59,32 @@ const settle = async (args: Parameters<typeof waitFor>[0]): Promise<unknown> => 
   }
 };
 
+const asFailure = (outcome: unknown): CommandFailure => {
+  if (outcome instanceof CommandFailure) {
+    return outcome;
+  }
+  throw new Error(`expected a CommandFailure, got ${String(outcome)}`);
+};
+
 const failureOf = async (pending: Promise<unknown>, ms = 10_000): Promise<CommandFailure> => {
   await vi.advanceTimersByTimeAsync(ms);
-  const outcome = await pending;
-  return outcome as CommandFailure;
+  return asFailure(await pending);
 };
 
 describe('argument validation', () => {
   it('refuses a wait with no condition at all, rather than returning instantly', async () => {
     const outcome = await settle({});
 
-    expect((outcome as CommandFailure).code).toBe('INVALID_ARGS');
-    expect((outcome as CommandFailure).message).toContain('at least one condition');
+    expect(asFailure(outcome).code).toBe('INVALID_ARGS');
+    expect(asFailure(outcome).message).toContain('at least one condition');
+  });
+
+  it('names a malformed selector as bad arguments, whichever condition carries it', async () => {
+    const element = asFailure(await settle({ element: 'div:::' }));
+    const gone = asFailure(await settle({ gone: 'span[[' }));
+
+    expect([element.code, gone.code]).toEqual(['INVALID_ARGS', 'INVALID_ARGS']);
+    expect(element.message).toContain('not a valid CSS selector');
   });
 });
 
@@ -159,7 +166,6 @@ describe('networkIdle', () => {
 
     const pending = settle({ networkIdle: true });
     await vi.advanceTimersByTimeAsync(200);
-    // Still inside the quiet window, so nothing has resolved yet.
     await vi.advanceTimersByTimeAsync(500);
 
     await expect(pending).resolves.toEqual({ waited: true });
@@ -179,7 +185,6 @@ describe('composition', () => {
 
     const failure = await failureOf(settle({ element: '.ready', networkIdle: true }));
 
-    // The element was met throughout; only the unmet condition is named.
     expect(failure.message).toBe('Timed out after 10000ms waiting for network idle.');
   });
 

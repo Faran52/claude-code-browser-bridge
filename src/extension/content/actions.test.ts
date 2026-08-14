@@ -7,562 +7,592 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@shared';
+import { CommandFailure } from '@protocol';
 
-import { resetRefs, snapshot } from './accessibilityTree';
+import { refFor, resetRefs } from './accessibilityTree';
 import {
   click,
+  drag,
+  formInput,
   hover,
-  locate,
+  modifierFlags,
+  place,
   pressKey,
   scroll,
-  selectOption,
-  setValue,
+  scrollTo,
   type,
 } from './actions';
-
-const RECT = { bottom: 60, height: 40, left: 10, right: 110, top: 20, width: 100, x: 10, y: 20 };
-const CENTRE = { x: RECT.left + RECT.width / 2, y: RECT.top + RECT.height / 2 };
 
 const render = (html: string): void => {
   document.body.innerHTML = html;
 };
 
+const refOf = (selector: string): string => {
+  return refFor(document.querySelector(selector)!);
+};
+
+const boxAt = (element: Element, left: number, top: number, size = 20): void => {
+  element.getBoundingClientRect = () => {
+    return { bottom: top + size, height: size, left, right: left + size, top, width: size,
+      x: left, y: top, toJSON: () => {
+        return {};
+      } };
+  };
+};
+
+const placeAt = (hits: Map<string, Element>): void => {
+  document.elementFromPoint = (x: number, y: number): Element | null => {
+    return hits.get(`${String(x)},${String(y)}`) ?? null;
+  };
+};
+
+const record = (element: Element, names: string[]): string[] => {
+  const seen: string[] = [];
+  for (const name of names) {
+    element.addEventListener(name, () => {
+      seen.push(name);
+    });
+  }
+  return seen;
+};
+
 beforeEach(() => {
   resetRefs();
-  render('');
-  // happy-dom gives every element a zero rect, and `isVisible` reads it.
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
-    const hidden = this.ownerDocument.defaultView?.getComputedStyle(this).display === 'none';
-    return hidden
-      ? { bottom: 0, height: 0, left: 0, right: 0, top: 0, width: 0, x: 0, y: 0, toJSON: () => {
-          return {};
-        } }
-      : { ...RECT, toJSON: () => {
-          return {};
-        } };
+    const style = this.ownerDocument.defaultView?.getComputedStyle(this);
+    const box = style?.display === 'none' ? 0 : 20;
+    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+      toJSON: () => {
+        return {};
+      } };
   };
-  // The indicator's cursor animation is 180ms of dead wall-clock in every action test otherwise.
-  window.matchMedia = vi.fn(() => {
-    return { matches: true } as MediaQueryList;
-  });
+  Element.prototype.scrollIntoView = (): void => {
+    return undefined;
+  };
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-/** `.focus()` dispatches these itself; the tests that care assert on the focus call directly. */
-const FOCUS_EVENTS = new Set(['blur', 'focus', 'focusin', 'focusout']);
+describe('modifierFlags', () => {
+  it('parses Chrome\'s "+"-joined spelling', () => {
+    expect(modifierFlags('ctrl+shift')).toEqual({ ctrlKey: true, shiftKey: true });
+    expect(modifierFlags('cmd')).toEqual({ metaKey: true });
+    expect(modifierFlags('Alt')).toEqual({ altKey: true });
+  });
 
-/**
- * Records everything dispatched at an element, in order, while still letting it dispatch.
- *
- * Deduplicated by event identity: happy-dom re-enters `dispatchEvent` once per propagation phase,
- * so a single logical dispatch arrives three times with the same object.
- */
-const recorder = (element: Element): Event[] => {
-  const seen: Event[] = [];
-  const original = element.dispatchEvent.bind(element);
-  vi.spyOn(element, 'dispatchEvent').mockImplementation((event: Event) => {
-    if (!seen.includes(event) && !FOCUS_EVENTS.has(event.type)) {
-      seen.push(event);
+  it('treats every name for the platform key as the same key', () => {
+    for (const name of ['meta', 'command', 'win', 'windows']) {
+      expect(modifierFlags(name)).toEqual({ metaKey: true });
     }
-    return original(event);
-  });
-  return seen;
-};
-
-const typesOf = (events: Event[]): string[] => {
-  return events.map((event) => {
-    return event.type;
-  });
-};
-
-const codeOf = (run: () => unknown): string => {
-  try {
-    run();
-  }
-  catch (error) {
-    return (error as CommandFailure).code;
-  }
-  throw new Error('expected a CommandFailure');
-};
-
-const asyncCodeOf = async (run: Promise<unknown>): Promise<string> => {
-  try {
-    await run;
-  }
-  catch (error) {
-    return (error as CommandFailure).code;
-  }
-  throw new Error('expected a CommandFailure');
-};
-
-describe('locate', () => {
-  it('resolves a ref minted by a snapshot', () => {
-    render('<button>Go</button>');
-    const ref = /\[ref=(e\d+)]/.exec(snapshot(document))![1]!;
-
-    expect(locate({ ref })).toBe(document.querySelector('button'));
   });
 
-  it('falls back to a CSS selector', () => {
-    render('<button id="go">Go</button>');
+  it('ignores nonsense and an absent value', () => {
+    expect(modifierFlags('banana')).toEqual({});
+    expect(modifierFlags(undefined)).toEqual({});
+  });
+});
 
-    expect(locate({ selector: '#go' })).toBe(document.querySelector('#go'));
+describe('place', () => {
+  it('resolves a ref to the centre of its box', async () => {
+    render('<button>Save</button>');
+    boxAt(document.querySelector('button')!, 100, 50);
+
+    await expect(place({ ref: refOf('button') })).resolves.toMatchObject({ x: 110, y: 60 });
   });
 
-  it('reports NOT_FOUND for a selector that matches nothing', () => {
-    expect(codeOf(() => {
-      return locate({ selector: '#missing' });
-    })).toBe('NOT_FOUND');
+  it('takes a coordinate at face value', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    placeAt(new Map([['7,9', button]]));
+
+    await expect(place({ point: [7, 9] })).resolves.toEqual({ element: button, x: 7, y: 9 });
   });
 
-  it('reports INVALID_ARGS when given neither', () => {
-    expect(codeOf(() => {
-      return locate({});
-    })).toBe('INVALID_ARGS');
+  it('refuses to guess with neither', async () => {
+    await expect(place({})).rejects.toThrow(CommandFailure);
   });
 });
 
 describe('click', () => {
-  it('fires the pointer, mouse and click sequence in order', async () => {
-    render('<button id="go">Go</button>');
-    const button = document.querySelector('#go')!;
-    const seen = recorder(button);
+  it('fires the full pointer and mouse sequence', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    const seen = record(button, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
 
-    const result = await click({ selector: '#go' });
+    await click({ ref: refOf('button') });
 
-    expect(typesOf(seen)).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
-    expect(result).toEqual({ clicked: true, ...CENTRE });
+    expect(seen).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
   });
 
-  it('focuses between pressing and releasing, so a blur handler sees the press', async () => {
-    render('<button id="go">Go</button>');
-    const button = document.querySelector<HTMLElement>('#go')!;
-    const seen = recorder(button);
-    let focusedAfter = -1;
-    vi.spyOn(button, 'focus').mockImplementation(() => {
-      focusedAfter = seen.length;
+  it('clicks at a coordinate, on whatever is under it', async () => {
+    render('<a href="#">Link</a>');
+    const link = document.querySelector('a')!;
+    placeAt(new Map([['40,60', link]]));
+    const seen = record(link, ['click']);
+
+    const result = await click({ point: [40, 60] });
+
+    expect(seen).toEqual(['click']);
+    expect(result).toMatchObject({ x: 40, y: 60 });
+  });
+
+  it('clicks an SVG node, which takes no focus', async () => {
+    render('<svg><circle r="4"></circle></svg>');
+    const circle = document.querySelector('circle')!;
+    placeAt(new Map([['5,5', circle]]));
+    const seen = record(circle, ['click']);
+
+    await click({ point: [5, 5] });
+
+    expect(seen).toEqual(['click']);
+  });
+
+  it('reports the coordinate it clicked at on the event', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    boxAt(button, 200, 300);
+    let point = { x: 0, y: 0 };
+    button.addEventListener('click', (event) => {
+      point = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : point;
     });
 
-    await click({ selector: '#go' });
-
-    expect(typesOf(seen)).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
-    expect(focusedAfter).toBe(2);
+    await click({ ref: refOf('button') });
+    expect(point).toEqual({ x: 210, y: 310 });
   });
 
-  it('sends the click at the centre of the element, with bubbling and cancellable set', async () => {
-    render('<button id="go">Go</button>');
-    const seen = recorder(document.querySelector('#go')!);
+  it('carries modifiers onto the event', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    let event: MouseEvent | undefined;
+    button.addEventListener('click', (received) => {
+      event = received;
+    });
 
-    await click({ selector: '#go' });
+    await click({ modifiers: 'ctrl+shift', ref: refOf('button') });
 
-    const down = seen[0] as PointerEvent;
-    expect({ x: down.clientX, y: down.clientY }).toEqual(CENTRE);
-    expect(down.bubbles).toBe(true);
-    expect(down.cancelable).toBe(true);
-    expect(down.pointerType).toBe('mouse');
+    expect(event?.ctrlKey).toBe(true);
+    expect(event?.shiftKey).toBe(true);
   });
 
-  it('carries the modifier flags the caller asked for', async () => {
-    render('<button id="go">Go</button>');
-    const seen = recorder(document.querySelector('#go')!);
+  it('sends contextmenu rather than click for a right button', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    const seen = record(button, ['click', 'contextmenu']);
 
-    await click({ modifiers: ['Alt', 'Meta'], selector: '#go' });
+    await click({ button: 'right', ref: refOf('button') });
 
-    const down = seen[0] as MouseEvent;
-    expect({ alt: down.altKey, ctrl: down.ctrlKey, meta: down.metaKey, shift: down.shiftKey })
-      .toEqual({ alt: true, ctrl: false, meta: true, shift: false });
+    expect(seen).toEqual(['contextmenu']);
   });
 
-  it('numbers repeated clicks so a double click reads as one', async () => {
-    render('<button id="go">Go</button>');
-    const seen = recorder(document.querySelector('#go')!);
+  it('repeats and numbers a multiple click', async () => {
+    render('<button>Save</button>');
+    const button = document.querySelector('button')!;
+    const details: number[] = [];
+    button.addEventListener('click', (event) => {
+      if (event instanceof MouseEvent) {
+        details.push(event.detail);
+      }
+    });
 
-    await click({ clickCount: 2, selector: '#go' });
+    await click({ clickCount: 3, ref: refOf('button') });
 
-    const clicks = seen.filter((event) => {
-      return event.type === 'click';
-    }) as MouseEvent[];
-    expect(clicks.map((event) => {
-      return event.detail;
-    })).toEqual([1, 2]);
+    expect(details).toEqual([1, 2, 3]);
   });
 
-  it('sends contextmenu rather than click for the right button', async () => {
-    render('<button id="go">Go</button>');
-    const seen = recorder(document.querySelector('#go')!);
+  it('focuses the element it presses', async () => {
+    render('<input>');
+    await click({ ref: refOf('input') });
 
-    await click({ button: 'right', selector: '#go' });
-
-    expect(typesOf(seen).at(-1)).toBe('contextmenu');
-    expect((seen[0] as MouseEvent).button).toBe(2);
+    expect(document.activeElement).toBe(document.querySelector('input'));
   });
 
-  it('uses button 1 for the middle button', async () => {
-    render('<button id="go">Go</button>');
-    const seen = recorder(document.querySelector('#go')!);
-
-    await click({ button: 'middle', selector: '#go' });
-
-    expect((seen[0] as MouseEvent).button).toBe(1);
+  it('refuses a ref whose element is not visible', async () => {
+    render('<button style="display:none">Hidden</button>');
+    await expect(click({ ref: refOf('button') })).rejects.toThrow('not visible');
   });
 
-  it('refuses to click an element that is present but not visible', async () => {
-    render('<button id="go" style="display:none">Go</button>');
+  it('does not apply the visibility check to a coordinate, which came from a picture', async () => {
+    render('<button style="display:none">Odd</button>');
+    const button = document.querySelector('button')!;
+    placeAt(new Map([['1,1', button]]));
 
-    await expect(asyncCodeOf(click({ selector: '#go' }))).resolves.toBe('NOT_FOUND');
+    await expect(click({ point: [1, 1] })).resolves.toMatchObject({ clicked: true });
+  });
+
+  it('settles after moving when someone is watching', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    render('<button>Save</button>');
+    const seen = record(document.querySelector('button')!, ['mousemove', 'click']);
+
+    const pending = click({ ref: refOf('button') });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(seen).toEqual(['mousemove']);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
+    expect(seen).toEqual(['mousemove', 'click']);
   });
 });
 
 describe('hover', () => {
-  it('fires pointerover, mouseover and mousemove at the centre', async () => {
+  it('moves the pointer over an element without pressing', async () => {
     render('<div id="menu">Menu</div>');
-    const seen = recorder(document.querySelector('#menu')!);
+    const menu = document.querySelector('#menu')!;
+    const seen = record(menu, ['pointerover', 'mouseover', 'mousemove', 'click']);
 
-    await expect(hover({ selector: '#menu' })).resolves.toEqual({ hovered: true });
-    expect(typesOf(seen)).toEqual(['pointerover', 'mouseover', 'mousemove']);
-    expect((seen[2] as MouseEvent).clientX).toBe(CENTRE.x);
+    await hover({ ref: refOf('#menu') });
+
+    expect(seen).toEqual(['pointerover', 'mouseover', 'mousemove']);
+  });
+
+  it('fires the enter events a menu opens on, which do not bubble and so are not mouseover', async () => {
+    render('<div id="menu">Menu</div>');
+    const menu = document.querySelector('#menu')!;
+    const seen = record(menu, ['pointerenter', 'mouseenter']);
+
+    await hover({ ref: refOf('#menu') });
+
+    expect(seen).toEqual(['pointerenter', 'mouseenter']);
+  });
+
+  it('arrives on an element the same way before a click, so a hover menu is open by then', async () => {
+    render('<button id="target">Go</button>');
+    const target = document.querySelector('#target')!;
+    const seen = record(target, ['mouseenter', 'click']);
+
+    await click({ ref: refOf('#target') });
+
+    expect(seen).toEqual(['mouseenter', 'click']);
+  });
+});
+
+describe('drag', () => {
+  it('interpolates moves between press and release', async () => {
+    render('<div id="handle">Handle</div>');
+    const handle = document.querySelector('#handle')!;
+    placeAt(new Map([['0,0', handle], ['100,0', handle]]));
+
+    const moves: number[] = [];
+    handle.addEventListener('mousemove', (event) => {
+      if (event instanceof MouseEvent) {
+        moves.push(event.clientX);
+      }
+    });
+    const seen = record(handle, ['mousedown', 'mouseup']);
+
+    await drag([0, 0], [100, 0]);
+
+    expect(moves).toEqual([0, 20, 40, 60, 80, 100]);
+    expect(seen).toEqual(['mousedown', 'mouseup']);
+  });
+
+  it('releases on whatever is under the end point', async () => {
+    render('<div id="from">A</div><div id="to">B</div>');
+    const from = document.querySelector('#from')!;
+    const to = document.querySelector('#to')!;
+    placeAt(new Map([['0,0', from], ['50,50', to]]));
+    const released = record(to, ['mouseup']);
+
+    await drag([0, 0], [50, 50]);
+    expect(released).toEqual(['mouseup']);
   });
 });
 
 describe('type', () => {
-  it('fires keydown, input and keyup per character and one change at the end', async () => {
-    render('<input id="f">');
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    const seen = recorder(field);
+  it('types into whichever element has focus', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.focus();
 
-    const result = await type({ selector: '#f', text: 'hi' });
+    type({ text: 'hello' });
 
-    expect(typesOf(seen)).toEqual(['keydown', 'input', 'keyup', 'keydown', 'input', 'keyup', 'change']);
-    expect(field.value).toBe('hi');
-    expect(result).toEqual({ typed: 2 });
+    expect(input.value).toBe('hello');
   });
 
-  it('describes each keystroke as an insertText input event carrying the character', async () => {
-    render('<input id="f">');
-    const seen = recorder(document.querySelector('#f')!);
-
-    await type({ selector: '#f', text: 'a' });
-
-    const input = seen[1] as InputEvent;
-    expect({ data: input.data, inputType: input.inputType }).toEqual({ data: 'a', inputType: 'insertText' });
-    expect((seen[0] as KeyboardEvent).key).toBe('a');
-  });
-
-  it('clears with a deleteContentBackward input event before typing', async () => {
-    render('<input id="f" value="old">');
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    const seen = recorder(field);
-
-    await type({ clear: true, selector: '#f', text: 'new' });
-
-    expect((seen[0] as InputEvent).inputType).toBe('deleteContentBackward');
-    expect(field.value).toBe('new');
-  });
-
-  it('appends to the existing value when not clearing', async () => {
-    render('<input id="f" value="ab">');
-
-    await type({ selector: '#f', text: 'c' });
-
-    expect(document.querySelector<HTMLInputElement>('#f')!.value).toBe('abc');
-  });
-
-  it('handles a contenteditable host with a single input event', async () => {
-    render('<div id="e" contenteditable="true">start</div>');
-    const host = document.querySelector<HTMLElement>('#e')!;
-    const seen = recorder(host);
-
-    const result = await type({ selector: '#e', text: '!' });
-
-    expect(typesOf(seen)).toEqual(['input']);
-    expect(host.textContent).toBe('start!');
-    expect(result).toEqual({ typed: 1 });
-  });
-
-  it('clears a contenteditable host first when asked', async () => {
-    render('<div id="e" contenteditable="true">start</div>');
-
-    await type({ clear: true, selector: '#e', text: 'fresh' });
-
-    expect(document.querySelector('#e')!.textContent).toBe('fresh');
-  });
-
-  it('refuses a target that is not a text field', async () => {
-    render('<div id="d">not a field</div>');
-
-    await expect(asyncCodeOf(type({ selector: '#d', text: 'x' }))).resolves.toBe('INVALID_ARGS');
-  });
-
-  it('submits the form when nothing intercepted the Enter keydown', async () => {
-    render('<form id="form"><input id="f"></form>');
-    const form = document.querySelector<HTMLFormElement>('#form')!;
-    const submit = vi.spyOn(form, 'requestSubmit').mockImplementation(() => {
-      return undefined;
+  it('fires an input event per character, which is what React listens for', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    let inputs = 0;
+    input.addEventListener('input', () => {
+      inputs += 1;
     });
+    input.focus();
 
-    await type({ selector: '#f', submit: true, text: 'q' });
-
-    expect(submit).toHaveBeenCalledOnce();
+    type({ text: 'abc' });
+    expect(inputs).toBe(3);
   });
 
-  it('does NOT submit when the Enter keydown was cancelled', async () => {
-    // Every autocomplete and chat box intercepts Enter; submitting anyway fires the action twice.
-    render('<form id="form"><input id="f"></form>');
-    const form = document.querySelector<HTMLFormElement>('#form')!;
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    const submit = vi.spyOn(form, 'requestSubmit').mockImplementation(() => {
-      return undefined;
-    });
-    field.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-      }
-    });
+  it('appends to what the field already holds', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.value = 'old';
+    input.focus();
 
-    await type({ selector: '#f', submit: true, text: 'q' });
-
-    expect(submit).not.toHaveBeenCalled();
+    type({ text: '-new' });
+    expect(input.value).toBe('old-new');
   });
 
-  it('does not throw when there is no form to submit', async () => {
-    render('<input id="f">');
+  it('writes into a contenteditable host', () => {
+    render('<div id="editor" contenteditable="true" tabindex="0"></div>');
+    const editor = document.querySelector<HTMLElement>('#editor')!;
+    Object.defineProperty(editor, 'isContentEditable', { value: true });
+    editor.focus();
 
-    await expect(type({ selector: '#f', submit: true, text: 'q' })).resolves.toEqual({ typed: 1 });
-  });
-});
-
-describe('setValue', () => {
-  it('assigns through the prototype setter, not an instance one', () => {
-    // React installs its own `value` descriptor on the node for change tracking. Writing through
-    // it marks the value already-seen, so onChange never fires and the field reverts.
-    render('<input id="f">');
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    const tracker = vi.fn();
-    let tracked = '';
-    // React's own descriptor, in miniature: it shadows the node's `value` with its own store, and
-    // an assignment that goes through it is recorded as already-seen so onChange never fires.
-    Object.defineProperty(field, 'value', {
-      configurable: true,
-      get: (): string => {
-        return tracked;
-      },
-      set: (next: string): void => {
-        tracker(next);
-        tracked = next;
-      },
-    });
-    const seen = recorder(field);
-
-    expect(setValue({ selector: '#f', value: 'hello' })).toEqual({ set: true });
-
-    expect(tracker).not.toHaveBeenCalled();
-    // With the tracker's descriptor out of the way, the node's real value is the one that took.
-    Reflect.deleteProperty(field, 'value');
-    expect(field.value).toBe('hello');
-    expect(typesOf(seen)).toEqual(['input', 'change']);
-  });
-
-  it('falls back to a plain assignment when the prototype exposes no setter', () => {
-    render('<textarea id="t"></textarea>');
-    const original = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!;
-    Object.defineProperty(HTMLTextAreaElement.prototype, 'value', {
-      configurable: true,
-      value: '',
-      writable: true,
-    });
-    try {
-      setValue({ selector: '#t', value: 'plain' });
-
-      expect(document.querySelector<HTMLTextAreaElement>('#t')!.value).toBe('plain');
-    }
-    finally {
-      Object.defineProperty(HTMLTextAreaElement.prototype, 'value', original);
-    }
-  });
-
-  it('refuses a target that is not a text field', () => {
-    render('<div id="d"></div>');
-
-    expect(codeOf(() => {
-      return setValue({ selector: '#d', value: 'x' });
-    })).toBe('INVALID_ARGS');
+    type({ text: 'rich' });
+    expect(editor.textContent).toBe('rich');
   });
 });
 
 describe('pressKey', () => {
-  it('presses on the focused element when given no target', async () => {
-    render('<input id="f">');
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    field.focus();
-    const seen = recorder(field);
+  it('sends a key to the focused element', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.focus();
+    const keys: string[] = [];
+    input.addEventListener('keydown', (event) => {
+      keys.push((event).key);
+    });
 
-    await expect(pressKey({ key: 'Escape' })).resolves.toEqual({ pressed: 'Escape' });
-    expect(typesOf(seen)).toEqual(['keydown', 'keyup']);
+    pressKey({ key: 'Enter' });
+    expect(keys).toEqual(['Enter']);
   });
 
-  it('falls back to the body when nothing at all is focused', async () => {
-    const seen = recorder(document.body);
-    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => {
-      return null;
-    } });
-    try {
-      await pressKey({ key: 'Escape' });
-    }
-    finally {
-      Reflect.deleteProperty(document, 'activeElement');
-    }
+  it('sends a space-separated sequence in order', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.focus();
+    const keys: string[] = [];
+    input.addEventListener('keydown', (event) => {
+      keys.push((event).key);
+    });
 
-    expect(typesOf(seen)).toEqual(['keydown', 'keyup']);
+    pressKey({ key: 'Backspace Backspace Delete' });
+    expect(keys).toEqual(['Backspace', 'Backspace', 'Delete']);
   });
 
-  it('focuses the named element first and carries modifiers', async () => {
-    render('<input id="f">');
-    const field = document.querySelector<HTMLInputElement>('#f')!;
-    const focus = vi.spyOn(field, 'focus');
-    const seen = recorder(field);
+  it('splits a shortcut into its key and its modifiers', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.focus();
+    let event: KeyboardEvent | undefined;
+    input.addEventListener('keydown', (received) => {
+      event = received;
+    });
 
-    await pressKey({ key: 'a', modifiers: ['Control', 'Shift'], selector: '#f' });
+    pressKey({ key: 'cmd+a' });
 
-    expect(focus).toHaveBeenCalled();
-    const down = seen[0] as KeyboardEvent;
-    expect({ ctrl: down.ctrlKey, key: down.key, shift: down.shiftKey })
-      .toEqual({ ctrl: true, key: 'a', shift: true });
+    expect(event?.key).toBe('a');
+    expect(event?.metaKey).toBe(true);
   });
 
-  it('accepts a ref as the target', async () => {
-    render('<button id="go">Go</button>');
-    const ref = /\[ref=(e\d+)]/.exec(snapshot(document))![1]!;
-    const seen = recorder(document.querySelector('#go')!);
+  it('repeats the sequence', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    input.focus();
+    let downs = 0;
+    input.addEventListener('keydown', () => {
+      downs += 1;
+    });
 
-    await pressKey({ key: 'Enter', ref });
+    const result = pressKey({ key: 'ArrowDown', repeat: 4 });
 
-    expect(typesOf(seen)).toEqual(['keydown', 'keyup']);
+    expect(downs).toBe(4);
+    expect(result).toMatchObject({ repeated: 4 });
   });
 });
 
-describe('selectOption', () => {
-  it('selects by value', () => {
-    render('<select id="s"><option value="a">Apple</option><option value="b">Banana</option></select>');
-    const select = document.querySelector<HTMLSelectElement>('#s')!;
-    const seen = recorder(select);
+describe('formInput', () => {
+  it('sets a text field and tells the page', () => {
+    render('<input>');
+    const input = document.querySelector('input')!;
+    const seen = record(input, ['input', 'change']);
 
-    expect(selectOption({ selector: '#s', values: ['b'] })).toEqual({ selected: 1 });
-    expect(select.options[1]!.selected).toBe(true);
-    expect(typesOf(seen)).toEqual(['change']);
+    expect(formInput({ ref: refOf('input'), value: 'typed' })).toEqual({ set: true });
+    expect(input.value).toBe('typed');
+    expect(seen).toEqual(['input', 'change']);
   });
 
-  it('falls back to the label, because a snapshot shows labels rather than values', () => {
-    render('<select id="s"><option value="a">Apple</option><option value="b">Banana</option></select>');
+  it('stringifies a number', () => {
+    render('<input>');
+    formInput({ ref: refOf('input'), value: 42 });
 
-    expect(selectOption({ selector: '#s', values: ['Banana'] })).toEqual({ selected: 1 });
+    expect((document.querySelector('input')!).value).toBe('42');
   });
 
-  it('selects several at once', () => {
-    render('<select id="s" multiple><option value="a">A</option><option value="b">B</option></select>');
+  it('ticks and unticks a checkbox from a boolean', () => {
+    render('<input type="checkbox">');
+    const box = document.querySelector('input')!;
+    const ref = refOf('input');
 
-    expect(selectOption({ selector: '#s', values: ['a', 'b'] })).toEqual({ selected: 2 });
+    expect(formInput({ ref, value: true })).toEqual({ checked: true });
+    expect(box.checked).toBe(true);
+
+    expect(formInput({ ref, value: false })).toEqual({ checked: false });
+    expect(box.checked).toBe(false);
   });
 
-  it('reports NOT_FOUND when nothing matches', () => {
-    render('<select id="s"><option value="a">Apple</option></select>');
+  it('treats every spelling of off a model is likely to send as off', () => {
+    render('<input type="checkbox" checked>');
+    const ref = refOf('input');
 
-    expect(codeOf(() => {
-      return selectOption({ selector: '#s', values: ['zzz'] });
-    })).toBe('NOT_FOUND');
+    for (const value of ['false', '0', '', 0, false]) {
+      expect(formInput({ ref, value })).toEqual({ checked: false });
+    }
   });
 
-  it('refuses an element that is not a select', () => {
-    render('<div id="d"></div>');
+  it('leaves anything else on, including the strings that only look falsey', () => {
+    render('<input type="checkbox">');
+    const ref = refOf('input');
 
-    expect(codeOf(() => {
-      return selectOption({ selector: '#d', values: ['a'] });
-    })).toBe('INVALID_ARGS');
+    for (const value of ['true', 'no', 1, true]) {
+      expect(formInput({ ref, value })).toEqual({ checked: true });
+    }
+  });
+
+  it('chooses an option by value', () => {
+    render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
+    formInput({ ref: refOf('select'), value: 'b' });
+
+    expect((document.querySelector('select')!).value).toBe('b');
+  });
+
+  it('chooses an option by its label, which is what a tree shows', () => {
+    render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
+    formInput({ ref: refOf('select'), value: 'Banana' });
+
+    expect((document.querySelector('select')!).value).toBe('b');
+  });
+
+  it('refuses an option that is not there', () => {
+    render('<select><option value="a">Apple</option></select>');
+    expect(() => {
+      return formInput({ ref: refOf('select'), value: 'Durian' });
+    }).toThrow('No option matches Durian');
   });
 });
 
 describe('scroll', () => {
-  it('scrolls a named element to the bottom', () => {
-    render('<div id="box"></div>');
-    const box = document.querySelector<HTMLElement>('#box')!;
-    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 900 });
+  it('scrolls the page when given no point', () => {
+    const by = vi.fn();
+    window.scrollBy = by;
 
-    expect(scroll({ selector: '#box', toBottom: true })).toEqual({ scrollTop: 900 });
+    scroll({ direction: 'down' });
+    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 300 });
   });
 
-  it('scrolls a named element by a delta', () => {
-    render('<div id="box"></div>');
-    const box = document.querySelector<HTMLElement>('#box')!;
-    box.scrollTop = 100;
+  it('turns ticks into pixels', () => {
+    const by = vi.fn();
+    window.scrollBy = by;
 
-    expect(scroll({ deltaY: 50, selector: '#box' })).toEqual({ scrollTop: 150 });
+    scroll({ amount: 5, direction: 'up' });
+    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: -500 });
   });
 
-  it('scrolls a named element to an absolute position', () => {
-    render('<div id="box"></div>');
-    const box = document.querySelector<HTMLElement>('#box')!;
-    const scrollTo = vi.spyOn(box, 'scrollTo').mockImplementation(() => {
-      return undefined;
-    });
+  it('scrolls horizontally', () => {
+    const by = vi.fn();
+    window.scrollBy = by;
 
-    scroll({ selector: '#box', x: 5, y: 60 });
+    scroll({ direction: 'right' });
+    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 300, top: 0 });
 
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', left: 5, top: 60 });
+    scroll({ direction: 'left' });
+    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: -300, top: 0 });
   });
 
-  it('keeps the current position for an axis the caller left out', () => {
-    render('<div id="box"></div>');
-    const box = document.querySelector<HTMLElement>('#box')!;
-    box.scrollTop = 42;
-    const scrollTo = vi.spyOn(box, 'scrollTo').mockImplementation(() => {
-      return undefined;
-    });
+  it('scrolls the nearest scrollable box under the point, not the page', () => {
+    render('<div id="pane"><p>tall</p></div>');
+    const pane = document.querySelector('#pane')!;
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 900 });
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 100 });
+    pane.scrollTop = 0;
+    placeAt(new Map([['10,10', document.querySelector('p')!]]));
 
-    scroll({ selector: '#box' });
-
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 42 });
+    expect(scroll({ direction: 'down', point: [10, 10] })).toMatchObject({ scrollTop: 300 });
   });
 
-  it('scrolls the window to the bottom when no element is named', () => {
-    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
-      return undefined;
-    });
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 4000 });
+  it('falls back to the page when nothing under the point can scroll', () => {
+    render('<p>flat</p>');
+    const by = vi.fn();
+    window.scrollBy = by;
+    placeAt(new Map([['10,10', document.querySelector('p')!]]));
 
-    expect(scroll({ toBottom: true })).toEqual({ scrollX: 0, scrollY: 0 });
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 4000 });
+    scroll({ direction: 'down', point: [10, 10] });
+    expect(by).toHaveBeenCalled();
   });
 
-  it('scrolls the window by a delta', () => {
-    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {
-      return undefined;
-    });
-
-    scroll({ deltaY: -200 });
-
-    expect(scrollBy).toHaveBeenCalledWith({ behavior: 'instant', top: -200 });
-  });
-
-  it('leaves the window where it is when neither axis is named', () => {
-    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
-      return undefined;
-    });
+  it('defaults to scrolling down when given no direction', () => {
+    const by = vi.fn();
+    window.scrollBy = by;
 
     scroll({});
+    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 300 });
+  });
+});
 
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', left: window.scrollX, top: window.scrollY });
+describe('scrollTo', () => {
+  it('brings a ref into view and reports where it landed', async () => {
+    render('<button>Far away</button>');
+    const button = document.querySelector('button')!;
+    boxAt(button, 10, 20);
+    const into = vi.fn();
+    button.scrollIntoView = into;
+
+    await expect(scrollTo(refOf('button'))).resolves.toEqual({ scrolled: true, x: 20, y: 30 });
+    expect(into).toHaveBeenCalled();
+  });
+});
+
+describe('a field with no value setter on its prototype', () => {
+  it('is written to directly rather than being left unchanged', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'value');
+
+    try {
+      render('<input>');
+      const input = document.querySelector('input')!;
+
+      formInput({ ref: refOf('input'), value: 'assigned' });
+      expect(input.value).toBe('assigned');
+    }
+    finally {
+      Object.defineProperty(HTMLInputElement.prototype, 'value', original!);
+    }
+  });
+});
+
+describe('the remaining corners', () => {
+  it('types into a textarea, whose value setter lives on its own prototype', () => {
+    render('<textarea></textarea>');
+    const area = document.querySelector('textarea')!;
+    area.focus();
+
+    type({ text: 'a note' });
+    expect(area.value).toBe('a note');
   });
 
-  it('scrolls the window to an absolute position', () => {
-    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
-      return undefined;
-    });
+  it('falls back to the body when nothing at all has focus', () => {
+    render('<p>no fields here</p>');
+    Object.defineProperty(document, 'activeElement', { configurable: true, value: null });
 
-    scroll({ x: 0, y: 300 });
+    try {
+      expect(() => {
+        return type({ text: 'x' });
+      }).toThrow('is not a text field');
+    }
+    finally {
+      Reflect.deleteProperty(document, 'activeElement');
+    }
+  });
 
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 300 });
+  it('defaults an unrecognised mouse button to the left one', async () => {
+    render('<button>Save</button>');
+    const seen = record(document.querySelector('button')!, ['click']);
+
+    await click({ button: 'middle', ref: refOf('button') });
+    expect(seen).toEqual(['click']);
   });
 });

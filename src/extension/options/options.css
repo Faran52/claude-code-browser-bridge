@@ -1,3 +1,7 @@
+html {
+  scrollbar-gutter: stable;
+}
+
 :root {
   color-scheme: light dark;
   --fg: #1a1a18;
@@ -28,7 +32,6 @@ body {
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-/* Wide enough to be comfortable as a popup, capped so the options tab does not sprawl. */
 main {
   min-width: 19rem;
   max-width: 26rem;
@@ -98,9 +101,13 @@ input {
   font: inherit;
 }
 
+input[readonly] {
+  color: var(--muted);
+  cursor: default;
+}
+
 input:focus-visible,
-button:focus-visible,
-summary:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -111,7 +118,7 @@ button {
   border: 1px solid transparent;
   border-radius: 6px;
   background: var(--accent);
-  color: #fff;
+  color: #1a1a18;
   font: inherit;
   font-weight: 500;
   cursor: pointer;
@@ -161,22 +168,92 @@ button.secondary {
   color: var(--muted);
 }
 
-details {
+.advanced {
   margin-top: 0.9rem;
   padding-top: 0.9rem;
   border-top: 1px solid var(--line);
 }
 
-summary {
-  font-size: 0.79rem;
+.disclosure {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--muted);
-  cursor: pointer;
+  font-size: 0.79rem;
+  font-weight: 400;
 }
 
-details > *:not(summary) {
-  margin-top: 0.5rem;
+.disclosure::before {
+  content: "";
+  border-top: 0.3rem solid transparent;
+  border-bottom: 0.3rem solid transparent;
+  border-left: 0.36rem solid currentcolor;
+  transition: rotate 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.disclosure[aria-expanded="true"]::before {
+  rotate: 90deg;
+}
+
+.panel {
+  height: 0;
+  overflow: hidden;
+  contain: layout;
+  transition: height 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.panelInner {
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 180ms;
+}
+
+.panel.open .panelInner {
+  visibility: visible;
+}
+
+.panelInner > *:first-child {
+  margin-top: 0.6rem;
 }
 
 code {
   font-size: 0.92em;
+}
+
+.command {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.command button {
+  align-self: center;
+}
+
+p[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel,
+  .panelInner,
+  .disclosure::before {
+    transition: none;
+  }
 }

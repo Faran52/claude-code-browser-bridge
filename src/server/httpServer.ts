@@ -1,30 +1,35 @@
 import { createServer } from 'node:http';
 
-import { DEFAULT_HOST, DEFAULT_PORT } from '@shared';
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  isResult,
+} from '@protocol';
 
-import type { Command, Result } from '@shared';
+import type { Command } from '@protocol';
 import type {
   IncomingMessage,
   Server,
   ServerResponse,
 } from 'node:http';
-import type { Pairing } from './pairing';
+import type { Credential } from './credential';
 import type { CommandQueue } from './queue';
 
 interface Options {
+  credential: Credential;
   host?: string;
-  pairing: Pairing;
   port?: number;
   queue: CommandQueue;
 }
 
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// A gif_creator export is the largest legitimate body by far: forty 800px frames, base64.
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 const EXTENSION_ORIGIN = 'moz-extension://';
 
 export const createHttpServer = ({
+  credential,
   host = DEFAULT_HOST,
-  pairing,
   port = DEFAULT_PORT,
   queue,
 }: Options): {
@@ -33,11 +38,10 @@ export const createHttpServer = ({
   server: Server;
 } => {
   const server = createServer((req, res) => {
-    // A client dropping mid-body rejects the body iterator, and that is routine here — the event
-    // page is suspended by design. Unhandled it would end the process.
+    // A client dropping mid-body rejects the iterator, which is routine: the event page suspends by design.
     void (async () => {
       try {
-        await route(req, res, pairing, queue);
+        await route(req, res, credential, queue);
       }
       catch {
         if (res.headersSent) {
@@ -78,31 +82,20 @@ export const createHttpServer = ({
 const route = async (
   req: IncomingMessage,
   res: ServerResponse,
-  pairing: Pairing,
+  credential: Credential,
   queue: CommandQueue,
 ): Promise<void> => {
   const url = parseTarget(req.url);
 
-  // A page cannot forge Origin, so a wrong one is conclusive. An *absent* one is not: `<img src>`
-  // and non-browser clients send none, and those are already covered by the token.
+  // A page cannot forge Origin, so a wrong one is conclusive. An absent one is not, and the token covers it.
   const origin = req.headers.origin;
   if (typeof origin === 'string' && !origin.startsWith(EXTENSION_ORIGIN)) {
     send(res, 403, { error: 'forbidden origin' });
     return;
   }
 
-  // The one route reachable without a token, so also the one where an absent Origin is not good
-  // enough: only a browser extension has any business asking for a credential.
-  if (req.method === 'POST' && url.pathname === '/pair') {
-    if (!origin?.startsWith(EXTENSION_ORIGIN)) {
-      send(res, 403, { error: 'pairing requires an extension origin' });
-      return;
-    }
-    await handlePair(req, res, pairing);
-    return;
-  }
-
-  if (!pairing.verify(bearerFrom(req, url))) {
+  // Every route needs the token: it is handed out by the native messaging host and nowhere else.
+  if (!credential.verify(bearerFrom(req, url))) {
     send(res, 401, { error: 'unauthorized' });
     return;
   }
@@ -110,62 +103,16 @@ const route = async (
   await handleAuthed(req, res, url, queue);
 };
 
-/** EventSource has no header API, so the stream authenticates by query parameter. Loopback-only
- * bounds the exposure: no proxy, referrer or access log to leak it to. */
+// EventSource has no header API, so the stream authenticates by query parameter; loopback bounds the exposure.
 const bearerFrom = (req: IncomingMessage, url: URL): string | null => {
   return url.pathname === '/events'
     ? url.searchParams.get('token')
     : (req.headers.authorization ?? '').replace(/^Bearer /i, '');
 };
 
-/**
- * Node always sets `url` on a server request; the type says otherwise because it is shared with the
- * client side. Exported so that impossible-but-typed case is reachable from a test rather than
- * sitting there as a branch nothing can execute.
- *
- * The base is fixed because only the path and query are used, and deriving it from the Host header
- * let a malformed one throw before the request was even authenticated.
- */
+// Node always sets url on a server request; the type says otherwise because it is shared with the client.
 export const parseTarget = (rawUrl: string | undefined): URL => {
   return new URL(rawUrl ?? '/', 'http://localhost');
-};
-
-/**
- * Three distinct states, all of them reachable, and the old message conflated two: a request
- * arriving after pairing already succeeded was reported as a wrong code pointing at a code that no
- * longer exists.
- */
-const pairingFailure = (pairing: Pairing): string => {
-  const current = pairing.currentCode();
-  if (current === null) {
-    return '[claude-firefox] Pairing request, but this server is already paired. '
-      + 'Restart it to pair a different browser.';
-  }
-  if (pairing.lockedFor() > 0) {
-    return `[claude-firefox] Too many pairing attempts. New code: ${current} (retry in 30s)`;
-  }
-  return `[claude-firefox] Wrong pairing code. Current code: ${current}`;
-};
-
-const handlePair = async (req: IncomingMessage, res: ServerResponse, pairing: Pairing): Promise<void> => {
-  const locked = pairing.lockedFor();
-  if (locked > 0) {
-    send(res, 429, { error: 'too many attempts', retryInMs: locked });
-    return;
-  }
-
-  const body = await readJson(req);
-  const token = pairing.redeem(typeof body?.code === 'string' ? body.code : '');
-
-  if (token === null) {
-    // Reprint: the usual reason for a wrong code is a stale one on screen.
-    console.error(pairingFailure(pairing));
-    send(res, 401, { error: 'invalid code' });
-    return;
-  }
-
-  console.error('[claude-firefox] Browser paired.');
-  send(res, 200, { token });
 };
 
 const handleAuthed = async (
@@ -207,7 +154,7 @@ const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQue
   res.write('retry: 1000\n\n');
 
   const lastEventId = Number.parseInt(String(req.headers['last-event-id'] ?? ''), 10);
-  // Held by identity so only this stream can detach — see CommandQueue.detach.
+  // Held by identity so only this stream can detach. See CommandQueue.detach.
   const emit = (seq: number, command: Command): void => {
     res.write(`id: ${String(seq)}\ndata: ${JSON.stringify(command)}\n\n`);
   };
@@ -216,8 +163,7 @@ const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQue
     res.write(': ping\n\n');
   }, 15_000);
 
-  // Both registered before attach: attach emits synchronously, and a throw there would otherwise
-  // leave the queue bound to a response nobody will ever detach.
+  // Registered before attach: attach emits synchronously, and a throw there would strand the queue.
   req.on('close', () => {
     clearInterval(ping);
     queue.detach(emit);
@@ -235,11 +181,12 @@ const send = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(payload);
 };
 
-const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | null> => {
+const readJson = async (req: IncomingMessage): Promise<unknown> => {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
-    const buf = chunk as Buffer;
+  // IncomingMessage is typed as yielding `any`; the runtime yields Buffers because nothing set an encoding.
+  const body: AsyncIterable<Buffer> = req;
+  for await (const buf of body) {
     size += buf.length;
     if (size > MAX_BODY_BYTES) {
       return null;
@@ -247,24 +194,9 @@ const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> |
     chunks.push(buf);
   }
   try {
-    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return typeof parsed === 'object' && parsed !== null ? parsed as Record<string, unknown> : null;
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   }
   catch {
     return null;
   }
-};
-
-const isResult = (value: Record<string, unknown> | null): value is Result & Record<string, unknown> => {
-  if (value === null || typeof value.id !== 'string' || typeof value.ok !== 'boolean') {
-    return false;
-  }
-  // Unchecked, `ok: false` without an error object makes toContent read `.code` off undefined and
-  // the model receives a TypeError as its tool output.
-  if (value.ok) {
-    return true;
-  }
-  const error = value.error as { code?: unknown; message?: unknown }
-    | undefined;
-  return typeof error?.code === 'string' && typeof error.message === 'string';
 };

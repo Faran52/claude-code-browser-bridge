@@ -1,0 +1,106 @@
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+
+import { CommandFailure } from '@protocol';
+
+import { elementAt } from './hitTest';
+
+const placeAt = (root: Document | ShadowRoot, hits: Map<string, Element>): void => {
+  root.elementFromPoint = (x: number, y: number): Element | null => {
+    return hits.get(`${String(x)},${String(y)}`) ?? null;
+  };
+};
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('elementAt', () => {
+  it('returns what the document reports, with the point unchanged', () => {
+    document.body.innerHTML = '<button id="go">Go</button>';
+    const button = document.querySelector('#go')!;
+    placeAt(document, new Map([['10,20', button]]));
+
+    expect(elementAt(document, 10, 20)).toEqual({ element: button, x: 10, y: 20 });
+  });
+
+  it('fails with the coordinate named when nothing is there', () => {
+    placeAt(document, new Map());
+    expect(() => {
+      return elementAt(document, 5, 6);
+    }).toThrow(CommandFailure);
+    expect(() => {
+      return elementAt(document, 5, 6);
+    }).toThrow('(5, 6)');
+  });
+
+  it('descends into an open shadow root rather than stopping at the host', () => {
+    document.body.innerHTML = '<div id="host"></div>';
+    const host = document.querySelector('#host')!;
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('button');
+    shadow.append(inner);
+
+    placeAt(document, new Map([['30,40', host]]));
+    placeAt(shadow, new Map([['30,40', inner]]));
+
+    expect(elementAt(document, 30, 40).element).toBe(inner);
+  });
+
+  it('stops at the host when the shadow root only reports the host back', () => {
+    document.body.innerHTML = '<div id="host"></div>';
+    const host = document.querySelector('#host')!;
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    placeAt(document, new Map([['1,1', host]]));
+    placeAt(shadow, new Map([['1,1', host]]));
+
+    expect(elementAt(document, 1, 1).element).toBe(host);
+  });
+
+  it('descends into a same-origin iframe, translating into its frame', () => {
+    document.body.innerHTML = '<iframe id="f"></iframe>';
+    const frame = document.querySelector<HTMLIFrameElement>('#f')!;
+    frame.getBoundingClientRect = () => {
+      return { bottom: 0, height: 0, left: 100, right: 0, toJSON: () => {
+        return {};
+      }, top: 50, width: 0, x: 100, y: 50 };
+    };
+
+    const inner = frame.contentDocument!.createElement('a');
+    placeAt(document, new Map([['150,80', frame]]));
+    placeAt(frame.contentDocument!, new Map([['50,30', inner]]));
+
+    expect(elementAt(document, 150, 80)).toEqual({ element: inner, x: 50, y: 30 });
+  });
+
+  it('returns the frame itself when the frame has no document yet', () => {
+    document.body.innerHTML = '<iframe id="f"></iframe>';
+    const frame = document.querySelector<HTMLIFrameElement>('#f')!;
+    Object.defineProperty(frame, 'contentDocument', { get: () => {
+      return null;
+    } });
+
+    placeAt(document, new Map([['7,8', frame]]));
+    expect(elementAt(document, 7, 8).element).toBe(frame);
+  });
+
+  it('returns the frame itself when nothing inside it is at the point', () => {
+    document.body.innerHTML = '<iframe id="f"></iframe>';
+    const frame = document.querySelector<HTMLIFrameElement>('#f')!;
+    frame.getBoundingClientRect = () => {
+      return { bottom: 0, height: 0, left: 0, right: 0, toJSON: () => {
+        return {};
+      }, top: 0, width: 0, x: 0, y: 0 };
+    };
+
+    placeAt(document, new Map([['3,3', frame]]));
+    placeAt(frame.contentDocument!, new Map());
+
+    expect(elementAt(document, 3, 3).element).toBe(frame);
+  });
+});

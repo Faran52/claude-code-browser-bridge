@@ -1,7 +1,11 @@
-import { CommandFailure } from '@shared/protocol';
+import { CommandFailure } from '@protocol';
 
 import { isVisible } from './accessibilityTree';
 import { inFlightCount, quietSince } from './observers';
+
+export interface Waited {
+  waited: true;
+}
 
 export interface WaitArgs {
   element?: string;
@@ -14,15 +18,26 @@ export interface WaitArgs {
 const POLL_MS = 100;
 const NETWORK_QUIET_MS = 500;
 
-/** Conditions compose: element *and* network idle waits for both. */
-export const waitFor = async (args: WaitArgs): Promise<unknown> => {
+// Checked once rather than every poll, and a bad selector is the caller's mistake, not a script error.
+const checked = (selector: string): string => {
+  try {
+    document.querySelector(selector);
+  }
+  catch {
+    throw new CommandFailure('INVALID_ARGS', `${selector} is not a valid CSS selector.`);
+  }
+  return selector;
+};
+
+// Conditions compose: element *and* network idle waits for both.
+export const waitFor = async (args: WaitArgs): Promise<Waited> => {
   const timeoutMs = args.timeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
 
   const conditions: { met: () => boolean; name: string }[] = [];
 
   if (args.element !== undefined) {
-    const selector = args.element;
+    const selector = checked(args.element);
     conditions.push({
       met: () => {
         const found = document.querySelector(selector);
@@ -33,7 +48,7 @@ export const waitFor = async (args: WaitArgs): Promise<unknown> => {
   }
 
   if (args.gone !== undefined) {
-    const selector = args.gone;
+    const selector = checked(args.gone);
     conditions.push({
       met: () => {
         const found = document.querySelector(selector);
@@ -63,7 +78,7 @@ export const waitFor = async (args: WaitArgs): Promise<unknown> => {
   }
 
   if (conditions.length === 0) {
-    throw new CommandFailure('INVALID_ARGS', 'Give browser_wait_for at least one condition.');
+    throw new CommandFailure('INVALID_ARGS', 'Give wait_for at least one condition.');
   }
 
   while (Date.now() < deadline) {

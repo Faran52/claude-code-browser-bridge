@@ -7,39 +7,42 @@ import {
   vi,
 } from 'vitest';
 
-import { TOOL_NAMES, TOOL_TARGET } from '@shared';
+import {
+  fakeTab,
+  installBrowserFake,
+  uninstallBrowserFake,
+} from '@mocks';
 
-import { installBrowserFake, uninstallBrowserFake } from '../../../__mocks__/browserFake';
+import type { Controls } from '@mocks';
+import type { Result } from '@protocol';
 
-import { dispatch } from './router';
+const captured = vi.fn();
 
-import type { Result, ToolName } from '@shared';
-import type { Controls } from '../../../__mocks__/browserFake';
+vi.mock('./screenshot', async (original) => {
+  return {
+    ...await original<typeof import('./screenshot')>(),
+    capture: (...args: unknown[]): unknown => {
+      return captured(...args);
+    },
+  };
+});
+
+const { dispatch } = await import('./router');
+const { recall, rememberViewport } = await import('./screenshot');
 
 let browserFake: Controls;
 
-beforeEach(() => {
-  browserFake = installBrowserFake();
-});
-
-afterEach(() => {
-  uninstallBrowserFake();
-  vi.useRealTimers();
-});
-
-const codeOf = (result: Result): string | null => {
-  return result.ok ? null : result.error.code;
+const run = (tool: string, args: unknown = {}): Promise<Result> => {
+  return dispatch({ args, id: 'c1', tool });
 };
 
-const dataOf = (result: Result): unknown => {
-  return result.ok ? result.data : null;
+const runBare = (tool: string): Promise<Result> => {
+  return dispatch({ args: undefined, id: 'c1', tool });
 };
 
-/** Resolves once `waitForLoad` has attached, so the update it is waiting on cannot be fired early. */
-const listening = async (): Promise<void> => {
-  await vi.waitFor(() => {
-    expect(browserFake.tabUpdatedListeners()).toBe(1);
-  });
+const errorOf = async (result: Promise<Result>): Promise<string> => {
+  const settled = await result;
+  return settled.ok ? 'no error' : settled.error.code;
 };
 
 const allow = (origin: string): void => {
@@ -47,357 +50,450 @@ const allow = (origin: string): void => {
   browserFake.local.set('originPolicy', { [origin]: 'allow' });
 };
 
-/** Args that satisfy each tool's schema, so a rejection can only come from the permission gate. */
-const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
-  browser_click: {},
-  browser_console: {},
-  browser_evaluate: { script: '1' },
-  browser_hover: {},
-  browser_navigate: { url: 'https://example.com/next' },
-  browser_network: {},
-  browser_page_info: {},
-  browser_press_key: { key: 'a' },
-  browser_reload: {},
-  browser_screenshot: {},
-  browser_scroll: {},
-  browser_select_option: { values: ['a'] },
-  browser_set_value: { value: 'x' },
-  browser_snapshot: {},
-  browser_tab_close: { tabId: 1 },
-  browser_tab_new: { url: 'https://example.com/new' },
-  browser_tab_select: { tabId: 1 },
-  browser_tabs: {},
-  browser_type: { text: 'x' },
-  browser_wait_for: {},
+const inGroup = (...ids: number[]): void => {
+  browserFake.session.set('groupTabs', ids);
 };
 
-/**
- * Which tools reach a page, and therefore must not run before `assertAllowed` has.
- *
- * `browser_tab_close` and `browser_tab_select` address a tab by id and read nothing out of it, so
- * they are deliberately outside the gate. `browser_tabs` is *not* deliberate — see the test below.
- */
-const GATED: Record<ToolName, boolean> = {
-  browser_click: true,
-  browser_console: true,
-  browser_evaluate: true,
-  browser_hover: true,
-  browser_navigate: true,
-  browser_network: true,
-  browser_page_info: true,
-  browser_press_key: true,
-  browser_reload: true,
-  browser_screenshot: true,
-  browser_scroll: true,
-  browser_select_option: true,
-  browser_set_value: true,
-  browser_snapshot: true,
-  browser_tab_close: false,
-  browser_tab_new: true,
-  browser_tab_select: false,
-  browser_tabs: false,
-  browser_type: true,
-  browser_wait_for: true,
+const whenListening = async (): Promise<void> => {
+  for (let tick = 0; tick < 200 && browserFake.tabUpdatedListeners() === 0; tick += 1) {
+    await Promise.resolve();
+  }
 };
 
-describe('permission gating', () => {
-  it.each(TOOL_NAMES.filter((tool) => {
-    return GATED[tool];
-  }))('%s refuses to run against an origin that was never approved', async (tool) => {
-    const result = await dispatch({ args: VALID_ARGS[tool], id: 'p1', tool });
+beforeEach(() => {
+  browserFake = installBrowserFake();
+  captured.mockReset();
+  captured.mockResolvedValue([{ base64: 'aaa', kind: 'image', mimeType: 'image/jpeg' }]);
+  allow('https://example.com');
+  inGroup(1);
+});
 
-    expect(codeOf(result)).toBe('PERMISSION_REQUIRED');
-    expect(browserFake.sent).toHaveLength(0);
-  });
-
-  it('gates every tool that reaches a page, so the table above is exhaustive', () => {
-    // A new tool added to TOOL_SCHEMAS without a row here fails the type check, not this assertion;
-    // this one catches a tool being quietly moved out of the gate.
-    const ungated = TOOL_NAMES.filter((tool) => {
-      return !GATED[tool];
-    });
-    expect(ungated).toEqual(['browser_tab_close', 'browser_tab_select', 'browser_tabs']);
-  });
-
-  it('checks the permission of the tab it is about to act on, not the active one', async () => {
-    allow('https://example.com');
-    browserFake.tabs.push({ active: false, id: 2, url: 'https://secret.test/', windowId: 10 } as browser.tabs.Tab);
-
-    const result = await dispatch({ args: { tabId: 2 }, id: 'p2', tool: 'browser_snapshot' });
-
-    expect(codeOf(result)).toBe('PERMISSION_REQUIRED');
-    expect(browserFake.sent).toHaveLength(0);
-  });
-
-  it('refuses navigation to an unapproved destination even from an approved page', async () => {
-    allow('https://example.com');
-
-    const result = await dispatch({ args: { url: 'https://elsewhere.test/' }, id: 'p3', tool: 'browser_navigate' });
-
-    expect(codeOf(result)).toBe('PERMISSION_REQUIRED');
-    expect(browser.tabs.update).not.toHaveBeenCalled();
-  });
-
-  it('refuses a new tab pointed at an unapproved URL', async () => {
-    const result = await dispatch({ args: { url: 'https://elsewhere.test/' }, id: 'p4', tool: 'browser_tab_new' });
-
-    expect(codeOf(result)).toBe('PERMISSION_REQUIRED');
-    expect(browser.tabs.create).not.toHaveBeenCalled();
-  });
-
-  it('reports the administrator block distinctly from a missing approval', async () => {
-    browserFake.managed.set('blockedUrlPatterns', ['example.com']);
-    browserFake.granted.add('https://example.com/*');
-    browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
-
-    const result = await dispatch({ args: {}, id: 'p5', tool: 'browser_snapshot' });
-
-    expect(result.ok).toBe(false);
-    expect(result.ok ? '' : result.error.message).toContain('administrator policy');
-  });
-
-  // browser_tabs is the one page-reading tool that never went through assertAllowed, so a model
-  // granted no origins could still read the whole browsing surface. These pin the gate.
-  it('withholds url and title for a tab whose origin was never approved', async () => {
-    browserFake.tabs = [
-      { active: true, id: 1, title: 'Statement', url: 'https://bank.test/account', windowId: 10 } as browser.tabs.Tab,
-    ];
-
-    const result = await dispatch({ args: {}, id: 'p6', tool: 'browser_tabs' });
-
-    expect(JSON.stringify(dataOf(result))).not.toContain('bank.test');
-    expect(dataOf(result)).toEqual([{ active: true, id: 1, windowId: 10, withheld: true }]);
-  });
-
-  it('lists url and title once the origin is approved', async () => {
-    browserFake.tabs = [
-      { active: true, id: 1, title: 'Statement', url: 'https://bank.test/account', windowId: 10 } as browser.tabs.Tab,
-    ];
-    browserFake.local.set('originPolicy', { 'https://bank.test': 'allow' });
-
-    const result = await dispatch({ args: {}, id: 'p7', tool: 'browser_tabs' });
-
-    expect(dataOf(result)).toEqual([
-      { active: true, id: 1, title: 'Statement', url: 'https://bank.test/account', windowId: 10 },
-    ]);
-  });
-
-  it('keeps ids visible so a withheld tab can still be selected', async () => {
-    browserFake.tabs = [
-      { active: false, id: 7, title: 'Secret', url: 'https://private.test/x', windowId: 10 } as browser.tabs.Tab,
-    ];
-
-    const result = await dispatch({ args: {}, id: 'p8', tool: 'browser_tabs' });
-
-    expect(dataOf(result)).toEqual([{ active: false, id: 7, windowId: 10, withheld: true }]);
-  });
+afterEach(() => {
+  uninstallBrowserFake();
 });
 
 describe('dispatch', () => {
-  it('rejects a tool name that does not exist', async () => {
-    const result = await dispatch({ args: {}, id: 'd1', tool: 'browser_teleport' });
-
-    expect(codeOf(result)).toBe('INVALID_ARGS');
-    expect(result.ok ? '' : result.error.message).toContain('browser_teleport');
+  it('refuses a tool it does not know', async () => {
+    await expect(errorOf(run('teleport'))).resolves.toBe('INVALID_ARGS');
   });
 
-  it('rejects args that fail the tool schema', async () => {
-    const result = await dispatch({ args: { url: 'not a url' }, id: 'd2', tool: 'browser_navigate' });
-
-    expect(codeOf(result)).toBe('INVALID_ARGS');
+  it('refuses args that do not match the schema', async () => {
+    await expect(errorOf(run('read_page', { depth: 'deep', tabId: 1 }))).resolves.toBe('INVALID_ARGS');
   });
 
   it('treats absent args as an empty object', async () => {
-    allow('https://example.com');
-
-    const result = await dispatch({ args: undefined, id: 'd3', tool: 'browser_snapshot' });
-
-    expect(result.ok).toBe(true);
+    await expect(errorOf(runBare('tabs_context_mcp'))).resolves.toBe('no error');
   });
 
   it('forwards a content tool to the page and unwraps its reply', async () => {
-    allow('https://example.com');
-    browserFake.contentReplies.set('browser_snapshot', { data: { snapshot: '- document' }, ok: true });
+    browserFake.contentReplies.set('read_page', { data: { pageContent: 'button' }, ok: true });
 
-    const result = await dispatch({ args: {}, id: 'd4', tool: 'browser_snapshot' });
+    const result = await run('read_page', { tabId: 1 });
 
-    expect(dataOf(result)).toEqual({ snapshot: '- document' });
-    expect(browserFake.sent[0]?.message).toEqual({ args: {}, kind: 'command', tool: 'browser_snapshot' });
+    expect(result).toMatchObject({ data: { pageContent: 'button' }, ok: true });
+    expect(browserFake.sent[0]?.message).toMatchObject({ tool: 'read_page' });
   });
 
   it('turns an unexpected throw into SCRIPT_ERROR rather than dropping the command', async () => {
-    allow('https://example.com');
-    vi.mocked(browser.tabs.query).mockRejectedValueOnce(new Error('browser exploded'));
+    vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce(new Error('boom'));
 
-    const result = await dispatch({ args: {}, id: 'd5', tool: 'browser_tabs' });
-
-    expect(codeOf(result)).toBe('SCRIPT_ERROR');
-    expect(result.ok ? '' : result.error.message).toBe('browser exploded');
+    await expect(errorOf(run('tabs_context_mcp'))).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('stringifies a thrown non-Error', async () => {
-    vi.mocked(browser.tabs.query).mockImplementationOnce(() => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- a rejected non-Error is the case.
-      throw 'nope';
+    vi.spyOn(browser.storage.session, 'get').mockImplementationOnce(() => {
+      throw 'a bare string';
     });
 
-    const result = await dispatch({ args: {}, id: 'd6', tool: 'browser_tabs' });
-
-    expect(codeOf(result)).toBe('SCRIPT_ERROR');
-    expect(result.ok ? '' : result.error.message).toBe('nope');
-  });
-
-  it('refuses a content tool that was routed to the background', async () => {
-    // Only reachable by mis-wiring TOOL_TARGET, which is exactly what this arm exists to catch.
-    const original = TOOL_TARGET.browser_click;
-    TOOL_TARGET.browser_click = 'background';
-    try {
-      const result = await dispatch({ args: {}, id: 'd7', tool: 'browser_click' });
-
-      expect(codeOf(result)).toBe('INVALID_ARGS');
-      expect(result.ok ? '' : result.error.message).toContain('not a background tool');
-    }
-    finally {
-      TOOL_TARGET.browser_click = original;
-    }
+    const result = await run('tabs_context_mcp');
+    expect(result.ok ? '' : result.error.message).toBe('a bare string');
   });
 });
 
-describe('browser_navigate', () => {
-  beforeEach(() => {
-    allow('https://example.com');
+describe('the two gates', () => {
+  it('refuses a tab outside this session\'s group', async () => {
+    inGroup(999);
+    await expect(errorOf(run('read_page', { tabId: 1 }))).resolves.toBe('NOT_IN_GROUP');
   });
 
-  it('navigates and resolves once the tab reports complete', async () => {
-    const pending = dispatch({ args: { url: 'https://example.com/next' }, id: 'n1', tool: 'browser_navigate' });
-    await listening();
+  it('refuses a tab whose origin was never approved', async () => {
+    browserFake.local.set('originPolicy', {});
+    browserFake.granted.clear();
 
-    // A different tab finishing loading must not settle this wait.
-    browserFake.fireTabUpdated(2, { status: 'complete' });
-    browserFake.fireTabUpdated(1, { status: 'loading' });
+    await expect(errorOf(run('read_page', { tabId: 1 }))).resolves.toBe('PERMISSION_REQUIRED');
+  });
+
+  it('refuses navigation to an unapproved destination even from an approved page', async () => {
+    await expect(errorOf(run('navigate', { tabId: 1, url: 'https://elsewhere.test/' })))
+      .resolves.toBe('PERMISSION_REQUIRED');
+  });
+});
+
+describe('computer', () => {
+  it('sends a click to the page', async () => {
+    await run('computer', { action: 'left_click', coordinate: [10, 20], tabId: 1 });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({
+      args: { action: 'left_click', coordinate: [10, 20] },
+      tool: 'computer',
+    });
+  });
+
+  it('maps a coordinate out of screenshot space before the page sees it', async () => {
+    await rememberViewport(1, {
+      screenshotHeight: 400,
+      screenshotWidth: 600,
+      viewportHeight: 800,
+      viewportWidth: 1200,
+    });
+
+    await run('computer', { action: 'left_click', coordinate: [100, 50], tabId: 1 });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { coordinate: [200, 100] } });
+  });
+
+  it('maps both ends of a drag', async () => {
+    await rememberViewport(1, {
+      screenshotHeight: 400,
+      screenshotWidth: 600,
+      viewportHeight: 800,
+      viewportWidth: 1200,
+    });
+
+    await run('computer', {
+      action: 'left_click_drag',
+      coordinate: [50, 50],
+      start_coordinate: [10, 10],
+      tabId: 1,
+    });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({
+      args: { coordinate: [100, 100], start_coordinate: [20, 20] },
+    });
+  });
+
+  it('passes a coordinate through untouched when no screenshot has been taken', async () => {
+    await run('computer', { action: 'left_click', coordinate: [10, 20], tabId: 1 });
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { coordinate: [10, 20] } });
+  });
+
+  it('leaves a ref-addressed action alone, since it never came from a picture', async () => {
+    await rememberViewport(1, {
+      screenshotHeight: 400,
+      screenshotWidth: 600,
+      viewportHeight: 800,
+      viewportWidth: 1200,
+    });
+
+    await run('computer', { action: 'left_click', ref: 'ref_3', tabId: 1 });
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { ref: 'ref_3' } });
+  });
+
+  it('takes a screenshot in the background, not the page', async () => {
+    const result = await run('computer', { action: 'screenshot', tabId: 1 });
+
+    expect(captured).toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: true });
+    expect(browserFake.sent).toHaveLength(0);
+  });
+
+  it('passes full_page through to the capture', async () => {
+    await run('computer', { action: 'screenshot', full_page: true, tabId: 1 });
+    expect(captured.mock.calls[0]?.[1]).toMatchObject({ fullPage: true });
+  });
+
+  it('requires a region for a zoom', async () => {
+    await expect(errorOf(run('computer', { action: 'zoom', tabId: 1 }))).resolves.toBe('INVALID_ARGS');
+  });
+
+  it('maps a zoom region out of screenshot space too', async () => {
+    await rememberViewport(1, {
+      screenshotHeight: 400,
+      screenshotWidth: 600,
+      viewportHeight: 800,
+      viewportWidth: 1200,
+    });
+
+    await run('computer', { action: 'zoom', region: [10, 10, 50, 50], tabId: 1 });
+    expect(captured.mock.calls[0]?.[1]).toMatchObject({ region: [20, 20, 100, 100] });
+  });
+
+  it('leaves a zoom region alone when there is no mapping to apply', async () => {
+    await run('computer', { action: 'zoom', region: [1, 2, 3, 4], tabId: 1 });
+    expect(captured.mock.calls[0]?.[1]).toMatchObject({ region: [1, 2, 3, 4] });
+  });
+});
+
+describe('navigate', () => {
+  it('navigates and resolves once the tab reports complete', async () => {
+    allow('https://example.com');
+    const pending = run('navigate', { tabId: 1, url: 'https://example.com/next' });
+    await whenListening();
     browserFake.fireTabUpdated(1, { status: 'complete' });
 
-    await expect(pending).resolves.toMatchObject({ data: { tabId: 1, url: 'https://example.com/next' }, ok: true });
-    // Settling must detach: a listener left behind would fire for every later navigation.
+    await expect(pending).resolves.toMatchObject({ data: { url: 'https://example.com/next' }, ok: true });
     expect(browserFake.tabUpdatedListeners()).toBe(0);
   });
 
-  it('settles on the first status tick when waitUntil is interactive', async () => {
-    const pending = dispatch({
-      args: { url: 'https://example.com/next', waitUntil: 'interactive' },
-      id: 'n2',
-      tool: 'browser_navigate',
-    });
-    await listening();
-    browserFake.fireTabUpdated(1, { status: 'loading' });
-
-    await expect(pending).resolves.toMatchObject({ ok: true });
-  });
-
-  it('gives up waiting after 20s rather than hanging the command', async () => {
-    vi.useFakeTimers();
-    const pending = dispatch({ args: { url: 'https://example.com/next' }, id: 'n3', tool: 'browser_navigate' });
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(20_000);
-
-    await expect(pending).resolves.toMatchObject({ ok: true });
-  });
-
-  it('reports TAB_GONE for a tab with no id', async () => {
-    browserFake.tabs = [{ active: true, url: 'https://example.com/page', windowId: 10 } as browser.tabs.Tab];
-
-    const result = await dispatch({ args: { url: 'https://example.com/next' }, id: 'n4', tool: 'browser_navigate' });
-
-    expect(codeOf(result)).toBe('TAB_GONE');
-  });
-});
-
-describe('browser_reload', () => {
-  it('reloads the tab and honours bypassCache', async () => {
-    allow('https://example.com');
-    const pending = dispatch({ args: { bypassCache: true }, id: 'r1', tool: 'browser_reload' });
-    await listening();
+  it('fills in a missing scheme rather than refusing a bare host', async () => {
+    const pending = run('navigate', { tabId: 1, url: 'example.com/page' });
+    await whenListening();
     browserFake.fireTabUpdated(1, { status: 'complete' });
 
-    await expect(pending).resolves.toMatchObject({ data: { reloaded: 1 }, ok: true });
-    expect(browser.tabs.reload).toHaveBeenCalledWith(1, { bypassCache: true });
+    await expect(pending).resolves.toMatchObject({ data: { url: 'https://example.com/page' } });
   });
 
-  it('defaults bypassCache to false', async () => {
-    allow('https://example.com');
-    const pending = dispatch({ args: {}, id: 'r2', tool: 'browser_reload' });
-    await listening();
+  it('goes back through history', async () => {
+    const back = vi.spyOn(browser.tabs, 'goBack');
+    const pending = run('navigate', { tabId: 1, url: 'back' });
+    await whenListening();
     browserFake.fireTabUpdated(1, { status: 'complete' });
     await pending;
 
-    expect(browser.tabs.reload).toHaveBeenCalledWith(1, { bypassCache: false });
+    expect(back).toHaveBeenCalledWith(1);
   });
 
-  it('reports TAB_GONE for a tab with no URL', async () => {
-    browserFake.tabs = [{ active: true, id: 1, windowId: 10 } as browser.tabs.Tab];
+  it('withholds the url history landed on when nobody approved that origin', async () => {
+    browserFake.tabs = [fakeTab({ url: 'https://mail.internal/thread/9182?share=ab12cd' })];
+    const pending = run('navigate', { tabId: 1, url: 'back' });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
 
-    expect(codeOf(await dispatch({ args: {}, id: 'r3', tool: 'browser_reload' }))).toBe('TAB_GONE');
+    await expect(pending).resolves.toMatchObject({ data: { withheld: true }, ok: true });
+  });
+
+  it('reports the url history landed on once that origin is approved', async () => {
+    allow('https://example.com');
+    const pending = run('navigate', { tabId: 1, url: 'back' });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+
+    await expect(pending).resolves.toMatchObject({ data: { url: 'https://example.com/page' }, ok: true });
+  });
+
+  it('goes forward through history', async () => {
+    const forward = vi.spyOn(browser.tabs, 'goForward');
+    const pending = run('navigate', { tabId: 1, url: 'forward' });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    await pending;
+
+    expect(forward).toHaveBeenCalledWith(1);
+  });
+
+  it('refuses to move through history without being told which tab', async () => {
+    await expect(errorOf(run('navigate', { url: 'back' }))).resolves.toBe('INVALID_ARGS');
+  });
+
+  it('gives up waiting rather than hanging on a page that never finishes', async () => {
+    vi.useFakeTimers();
+    const pending = run('navigate', { tabId: 1, url: 'https://example.com/slow' });
+    await vi.advanceTimersByTimeAsync(21_000);
+
+    await expect(pending).resolves.toMatchObject({ ok: true });
+    vi.useRealTimers();
   });
 });
 
-describe('browser_screenshot', () => {
-  it('captures the visible tab', async () => {
-    allow('https://example.com');
+describe('reload', () => {
+  it('reloads the tab and honours bypassCache', async () => {
+    const reload = vi.spyOn(browser.tabs, 'reload');
+    const pending = run('reload', { bypassCache: true, tabId: 1 });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    await pending;
 
-    const result = await dispatch({ args: {}, id: 's1', tool: 'browser_screenshot' });
+    expect(reload).toHaveBeenCalledWith(1, { bypassCache: true });
+  });
 
-    expect(dataOf(result)).toEqual({ dataUrl: 'data:image/png;base64,AAAA' });
+  it('defaults bypassCache to false', async () => {
+    const reload = vi.spyOn(browser.tabs, 'reload');
+    const pending = run('reload', { tabId: 1 });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    await pending;
+
+    expect(reload).toHaveBeenCalledWith(1, { bypassCache: false });
+  });
+
+  it('reports a navigation that never started, and lets go of the load listener', async () => {
+    vi.spyOn(browser.tabs, 'reload').mockRejectedValue(new Error('tab is gone'));
+
+    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('SCRIPT_ERROR');
+    expect(browserFake.tabUpdatedListeners()).toBe(0);
+  });
+
+  it('reports one that failed with something that was never an Error', async () => {
+    vi.spyOn(browser.tabs, 'reload').mockRejectedValue('tab is gone');
+
+    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('SCRIPT_ERROR');
+  });
+
+  it('hears a load that finished before the call that started it returned', async () => {
+    vi.spyOn(browser.tabs, 'reload').mockImplementation(() => {
+      browserFake.fireTabUpdated(1, { status: 'complete' });
+      return Promise.resolve();
+    });
+
+    await expect(run('reload', { tabId: 1 })).resolves.toMatchObject({ ok: true });
+    expect(browserFake.tabUpdatedListeners()).toBe(0);
   });
 
   it('reports TAB_GONE for a tab with no URL', async () => {
-    browserFake.tabs = [{ active: true, id: 1, windowId: 10 } as browser.tabs.Tab];
-
-    expect(codeOf(await dispatch({ args: {}, id: 's2', tool: 'browser_screenshot' }))).toBe('TAB_GONE');
+    browserFake.tabs = [fakeTab({ url: undefined })];
+    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('TAB_GONE');
   });
 });
 
-describe('tab tools', () => {
-  it('opens a blank tab when no url is given', async () => {
-    const result = await dispatch({ args: { active: false }, id: 't1', tool: 'browser_tab_new' });
+describe('resize_window', () => {
+  it('resizes the window holding the tab', async () => {
+    const update = vi.spyOn(browser.windows, 'update');
+    await run('resize_window', { height: 900, tabId: 1, width: 1400 });
 
-    expect(browser.tabs.create).toHaveBeenCalledWith({ active: false });
-    expect(dataOf(result)).toEqual({ id: 99, url: undefined });
+    expect(update).toHaveBeenCalledWith(10, { height: 900, width: 1400 });
   });
 
-  it('opens an approved url and defaults active to true', async () => {
-    allow('https://example.com');
+  it('reports TAB_GONE for a tab with no window', async () => {
+    browserFake.tabs = [fakeTab({ active: true, id: 1, url: 'https://example.com/', windowId: undefined })];
+    await expect(errorOf(run('resize_window', { height: 900, tabId: 1, width: 1400 }))).resolves.toBe('TAB_GONE');
+  });
+});
 
-    const result = await dispatch({ args: { url: 'https://example.com/new' }, id: 't2', tool: 'browser_tab_new' });
-
-    expect(browser.tabs.create).toHaveBeenCalledWith({ active: true, url: 'https://example.com/new' });
-    expect(dataOf(result)).toMatchObject({ id: 99 });
+describe('the tab group', () => {
+  it('reports the tabs already in the group', async () => {
+    const result = await run('tabs_context_mcp');
+    expect(result).toMatchObject({ data: { created: false, tabIds: [1] }, ok: true });
   });
 
-  it('closes a tab', async () => {
-    const result = await dispatch({ args: { tabId: 1 }, id: 't3', tool: 'browser_tab_close' });
-
-    expect(browser.tabs.remove).toHaveBeenCalledWith(1);
-    expect(dataOf(result)).toEqual({ closed: 1 });
+  it('lists url and title for an approved origin', async () => {
+    const result = await run('tabs_context_mcp');
+    expect(result).toMatchObject({ data: { tabs: [{ id: 1, url: 'https://example.com/page' }] }, ok: true });
   });
 
-  it('focuses a tab and its window', async () => {
-    const result = await dispatch({ args: { tabId: 1 }, id: 't4', tool: 'browser_tab_select' });
+  it('withholds url and title for an origin that was never approved', async () => {
+    browserFake.local.set('originPolicy', {});
+    browserFake.granted.clear();
 
-    expect(browser.windows.update).toHaveBeenCalledWith(10, { focused: true });
-    expect(dataOf(result)).toEqual({ focused: 1 });
+    const result = await run('tabs_context_mcp');
+
+    expect(result).toMatchObject({ data: { tabs: [{ id: 1, withheld: true }] }, ok: true });
+    expect(JSON.stringify(result)).not.toContain('example.com');
   });
 
-  it('falls back to the current window when the tab reports none', async () => {
-    browserFake.tabs = [{ active: true, id: 1, url: 'https://example.com/page' } as browser.tabs.Tab];
+  it('opens a tab and adds it to the group', async () => {
+    const result = await run('tabs_create_mcp');
 
-    await dispatch({ args: { tabId: 1 }, id: 't5', tool: 'browser_tab_select' });
-
-    expect(browser.windows.update).toHaveBeenCalledWith(browser.windows.WINDOW_ID_CURRENT, { focused: true });
+    expect(result).toMatchObject({ data: { tabId: 99 }, ok: true });
+    expect(browserFake.session.get('groupTabs')).toContain(99);
   });
 
-  it('lists open tabs', async () => {
-    const result = await dispatch({ args: {}, id: 't6', tool: 'browser_tabs' });
+  it('closes a tab in the group and forgets it', async () => {
+    await run('tabs_close_mcp', { tabId: 1 });
 
-    expect(dataOf(result)).toMatchObject([{ active: true, id: 1 }]);
+    expect(browserFake.session.get('groupTabs')).toEqual([]);
+  });
+
+  it('refuses to close a tab that is not ours', async () => {
+    browserFake.tabs.push(fakeTab({ active: false, id: 5, url: 'https://example.com/', windowId: 10 }));
+
+    await expect(errorOf(run('tabs_close_mcp', { tabId: 5 }))).resolves.toBe('NOT_IN_GROUP');
+    expect(browserFake.tabs).toHaveLength(2);
+  });
+});
+
+describe('gif_creator', () => {
+  it('runs in the background, where the frames are', async () => {
+    const result = await run('gif_creator', { action: 'start_recording', tabId: 1 });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(browserFake.session.get('gifSession')).toMatchObject({ recording: true });
+  });
+
+  it('records a frame after an action while recording', async () => {
+    await run('gif_creator', { action: 'start_recording', tabId: 1 });
+    await run('computer', { action: 'left_click', coordinate: [5, 6], tabId: 1 });
+
+    expect(browserFake.session.get('gifSession')).toMatchObject({ frames: [{ label: 'left click' }] });
+  });
+
+  it('records nothing when not recording', async () => {
+    await run('computer', { action: 'left_click', coordinate: [5, 6], tabId: 1 });
+    expect(browserFake.session.get('gifSession')).toBeUndefined();
+  });
+});
+
+describe('the last few refusals', () => {
+  it('reports a tab with no URL when asked to photograph it', async () => {
+    browserFake.tabs = [fakeTab({ url: undefined })];
+    await expect(errorOf(run('computer', { action: 'screenshot', tabId: 1 }))).resolves.toBe('TAB_GONE');
+  });
+});
+
+describe('the last of the branches', () => {
+  it('captions a recorded frame with the text that was typed', async () => {
+    await run('gif_creator', { action: 'start_recording', tabId: 1 });
+    await run('computer', { action: 'type', tabId: 1, text: 'hello world' });
+
+    expect(browserFake.session.get('gifSession')).toMatchObject({ frames: [{ label: 'type: hello world' }] });
+  });
+
+  it('maps a drag that names only where it started', async () => {
+    await rememberViewport(1, {
+      screenshotHeight: 400,
+      screenshotWidth: 600,
+      viewportHeight: 800,
+      viewportWidth: 1200,
+    });
+
+    await run('computer', { action: 'left_click_drag', start_coordinate: [10, 10], tabId: 1 });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { start_coordinate: [20, 20] } });
+  });
+
+  it('ignores a load report for a different tab', async () => {
+    const pending = run('navigate', { tabId: 1, url: 'https://example.com/next' });
+    await whenListening();
+
+    browserFake.fireTabUpdated(999, { status: 'complete' });
+    expect(browserFake.tabUpdatedListeners()).toBe(1);
+
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    await expect(pending).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe('the coordinate mapping lifetime', () => {
+  const map = {
+    screenshotHeight: 400,
+    screenshotWidth: 600,
+    viewportHeight: 800,
+    viewportWidth: 1200,
+  };
+
+  it('is discarded when the window is resized, since the viewport it described is gone', async () => {
+    await rememberViewport(1, map);
+
+    await run('resize_window', { height: 900, tabId: 1, width: 1400 });
+
+    expect(await recall(1)).toBeUndefined();
+  });
+
+  it('is discarded when the tab navigates', async () => {
+    await rememberViewport(1, map);
+
+    const pending = run('navigate', { tabId: 1, url: 'https://example.com/next' });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    await pending;
+
+    expect(await recall(1)).toBeUndefined();
+  });
+
+  it('is discarded when the tab closes', async () => {
+    await rememberViewport(1, map);
+
+    await run('tabs_close_mcp', { tabId: 1 });
+
+    expect(await recall(1)).toBeUndefined();
   });
 });

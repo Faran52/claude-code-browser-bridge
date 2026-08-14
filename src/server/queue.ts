@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-import { COMMAND_TIMEOUT_MS, fail } from '@shared';
+import { COMMAND_TIMEOUT_MS, fail } from '@protocol';
 
-import type { Command, Result } from '@shared';
+import type { Command, Result } from '@protocol';
 
 interface Waiting {
   command: Command;
@@ -13,16 +13,13 @@ interface Waiting {
 
 export type Emit = (seq: number, command: Command) => void;
 
-/**
- * Holds commands between the MCP call that created them and the extension that runs them. Bounded
- * by the tool timeout rather than by size, so it needs no eviction policy.
- */
+// Bounded by the tool timeout rather than by size, so it needs no eviction policy.
 export class CommandQueue {
   private seq = 0;
   private readonly waiting = new Map<string, Waiting>();
   private emit: Emit | null = null;
 
-  /** True while an extension holds the SSE stream open. */
+  // True while an extension holds the SSE stream open.
   get connected(): boolean {
     return this.emit !== null;
   }
@@ -31,7 +28,7 @@ export class CommandQueue {
     return this.waiting.size;
   }
 
-  /** Never rejects: a failure is a `Result` with `ok: false`, so callers have one shape. */
+  // Never rejects: a failure is a `Result` with `ok: false`, so callers have one shape.
   submit(tool: string, args: unknown, timeoutMs = COMMAND_TIMEOUT_MS): Promise<Result> {
     this.seq += 1;
     const seq = this.seq;
@@ -41,16 +38,26 @@ export class CommandQueue {
       const timer = setTimeout(() => {
         this.waiting.delete(command.id);
         resolve(this.emit === null
-          ? fail(command.id, 'EXTENSION_UNREACHABLE', 'No extension is connected. Is Firefox open and paired?')
+          ? fail(command.id, 'EXTENSION_UNREACHABLE', 'No extension is connected. Is Firefox open with it loaded?')
           : fail(command.id, 'TIMEOUT', `${tool} did not answer within ${String(timeoutMs)}ms.`));
       }, timeoutMs);
 
       this.waiting.set(command.id, { command, seq, settle: resolve, timer });
-      this.emit?.(seq, command);
+      this.send(seq, command);
     });
   }
 
-  /** Deliver a result from the extension. Returns false for an id we are no longer waiting on. */
+  // Neither a command that will not serialise nor a stream already gone may reject the caller.
+  private send(seq: number, command: Command): void {
+    try {
+      this.emit?.(seq, command);
+    }
+    catch {
+      // The waiting entry stays, so its timeout answers the caller and a reconnect replays it.
+    }
+  }
+
+  // Deliver a result from the extension. Returns false for an id we are no longer waiting on.
   settle(result: Result): boolean {
     const entry = this.waiting.get(result.id);
     if (entry === undefined) {
@@ -62,28 +69,25 @@ export class CommandQueue {
     return true;
   }
 
-  /** Replays anything still waiting past `lastEventId`, which is SSE's own resume mechanism. */
+  // Replays anything still waiting past `lastEventId`, which is SSE's own resume mechanism.
   attach(emit: Emit, lastEventId = 0): void {
     this.emit = emit;
     // Map preserves insertion order and seq increments once per insert, so it is already sorted.
     for (const { command, seq } of this.waiting.values()) {
       if (seq > lastEventId) {
-        emit(seq, command);
+        this.send(seq, command);
       }
     }
   }
 
-  /**
-   * Only the stream currently emitting may detach: on reconnect the new socket is routinely
-   * accepted before the old one's `close` surfaces, and an unconditional detach would silence it.
-   */
+  // Only the emitting stream may detach: a reconnect is accepted before the old socket's close arrives.
   detach(emit: Emit): void {
     if (this.emit === emit) {
       this.emit = null;
     }
   }
 
-  /** Fail everything outstanding. Used on shutdown so no MCP call hangs past the process. */
+  // Fail everything outstanding. Used on shutdown so no MCP call hangs past the process.
   drain(): void {
     for (const entry of this.waiting.values()) {
       clearTimeout(entry.timer);
