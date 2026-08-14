@@ -1,0 +1,16 @@
+claude-firefox
+Copyright (c) 2026 Faran Ali
+
+This product is not affiliated with, endorsed by, or sponsored by Anthropic PBC
+or the Mozilla Foundation. "Claude" and "Firefox" are trademarks of their
+respective owners.
+
+Reference material consulted during development, neither of which is a
+dependency and neither of whose code is included:
+
+  * Anthropic's "Claude in Chrome" extension (proprietary, minified). Observed
+    behaviour was reimplemented from description. No source was copied.
+
+  * ClaudeCodeBrowser, Copyright (c) 2025 Andre Watson (nanogenomic),
+    Ligandal Inc., MIT licensed. Used as a checklist of which browser
+    automation tools are worth exposing. No source was copied.

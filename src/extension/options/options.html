@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude Firefox</title>
+    <link rel="stylesheet" href="./options.css" />
+    <script type="module" src="./options.ts"></script>
+  </head>
+  <body>
+    <main>
+      <p id="status" class="status">Checking…</p>
+
+      <!-- Shown only while unpaired. Once paired it never comes back unless you unpair. -->
+      <section id="pairing" hidden>
+        <label for="code">Pairing code</label>
+        <p class="hint">Six digits, printed in the Claude Code MCP log when the server starts.</p>
+        <div class="row">
+          <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
+          <button id="pair" type="button">Pair</button>
+        </div>
+      </section>
+
+      <!-- Shown only in the popup, where "this site" means something. -->
+      <section id="current" hidden>
+        <div class="row site">
+          <span id="currentOrigin" class="origin"></span>
+          <button id="allowCurrent" type="button">Allow</button>
+        </div>
+        <p class="hint">Claude Code can only read and drive sites you allow.</p>
+      </section>
+
+      <section id="approved" hidden>
+        <h2>Allowed sites</h2>
+        <ul id="origins" class="origins"></ul>
+      </section>
+
+      <details id="advanced">
+        <summary>Advanced</summary>
+        <label for="port">Server port</label>
+        <p class="hint">Only change this if you set <code>CLAUDE_FIREFOX_PORT</code> on the server.</p>
+        <input id="port" type="number" min="1" max="65535" />
+        <p><button id="unpair" type="button" class="secondary">Unpair this browser</button></p>
+      </details>
+
+      <p id="message" class="hint" role="status"></p>
+    </main>
+  </body>
+</html>

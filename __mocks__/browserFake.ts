@@ -1,0 +1,304 @@
+import { vi } from 'vitest';
+
+/**
+ * An in-memory stand-in for the WebExtension APIs this extension touches.
+ *
+ * Deliberately a real fake rather than a pile of per-test `vi.fn()`s: storage actually stores, so
+ * a test can drive `setOriginPolicy` and then read the decision back through `decide`, which is
+ * what makes these tests worth having. Only behaviour the code relies on is modelled.
+ */
+export interface Controls {
+  alarms: Map<string, browser.alarms.Alarm>;
+  captureResult: string;
+  fireAlarm: (name: string) => void;
+  /** Drives `tabs.onUpdated`, which is how `waitForLoad` learns a navigation finished. */
+  fireTabUpdated: (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
+  /** How many `tabs.onUpdated` listeners are attached: a wait that settled must leave none. */
+  tabUpdatedListeners: () => number;
+  granted: Set<string>;
+  grantOnRequest: boolean;
+  local: Map<string, unknown>;
+  managed: Map<string, unknown>;
+  /**
+   * Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
+   * called with the request, for a tool whose answer depends on its arguments.
+   */
+  contentReplies: Map<string, unknown>;
+  contentThrows: boolean;
+  /** `port.disconnect()` throwing models a host that already went away. */
+  nativeDisconnectThrows: boolean;
+  nativeReply: unknown;
+  /** A host that accepts the message and never answers, which is what the timeout is for. */
+  nativeSilent: boolean;
+  /** A host that answers and then exits, which is what a one-shot broker actually does. */
+  nativeThenDisconnects: boolean;
+  nativeThrows: boolean;
+  session: Map<string, unknown>;
+  tabs: browser.tabs.Tab[];
+  sent: { message: unknown; tabId: number }[];
+}
+
+const area = (store: Map<string, unknown>): browser.storage.StorageArea => {
+  return {
+    get: vi.fn(async (keys?: string | string[] | Record<string, unknown> | null) => {
+      if (keys === undefined || keys === null) {
+        return Object.fromEntries(store);
+      }
+      const wanted = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+      const out: Record<string, unknown> = {};
+      for (const key of wanted) {
+        if (store.has(key)) {
+          out[key] = store.get(key);
+        }
+      }
+      return out;
+    }),
+    set: vi.fn(async (items: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(items)) {
+        store.set(key, value);
+      }
+    }),
+    remove: vi.fn(async (keys: string | string[]) => {
+      for (const key of typeof keys === 'string' ? [keys] : keys) {
+        store.delete(key);
+      }
+    }),
+    clear: vi.fn(async () => {
+      store.clear();
+    }),
+  } as unknown as browser.storage.StorageArea;
+};
+
+export const installBrowserFake = (): Controls => {
+  const controls: Controls = {
+    alarms: new Map(),
+    captureResult: 'data:image/png;base64,AAAA',
+    contentReplies: new Map(),
+    contentThrows: false,
+    fireAlarm: () => {
+      return undefined;
+    },
+    fireTabUpdated: () => {
+      return undefined;
+    },
+    granted: new Set(),
+    grantOnRequest: true,
+    local: new Map(),
+    managed: new Map(),
+    nativeDisconnectThrows: false,
+    nativeReply: { ok: true, port: 8765, token: 'tok' },
+    nativeSilent: false,
+    nativeThenDisconnects: false,
+    nativeThrows: false,
+    tabUpdatedListeners: () => {
+      return 0;
+    },
+    sent: [],
+    session: new Map(),
+    tabs: [{ active: true, id: 1, url: 'https://example.com/page', windowId: 10 } as browser.tabs.Tab],
+  };
+
+  const alarmListeners: ((alarm: browser.alarms.Alarm) => void)[] = [];
+  controls.fireAlarm = (name: string): void => {
+    for (const listener of alarmListeners) {
+      listener({ name, scheduledTime: 0 });
+    }
+  };
+
+  type UpdatedListener = (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
+  const updatedListeners = new Set<UpdatedListener>();
+  controls.fireTabUpdated = (tabId, change): void => {
+    for (const listener of [...updatedListeners]) {
+      listener(tabId, change);
+    }
+  };
+  controls.tabUpdatedListeners = (): number => {
+    return updatedListeners.size;
+  };
+
+  const fake = {
+    action: {
+      setBadgeBackgroundColor: vi.fn(async () => {
+        return undefined;
+      }),
+      setBadgeText: vi.fn(async () => {
+        return undefined;
+      }),
+    },
+
+    alarms: {
+      create: vi.fn((name: string, info: { periodInMinutes?: number }) => {
+        controls.alarms.set(name, { name, scheduledTime: 0, ...info });
+      }),
+      onAlarm: { addListener: (fn: (alarm: browser.alarms.Alarm) => void) => {
+        return alarmListeners.push(fn);
+      } },
+    },
+
+    permissions: {
+      contains: vi.fn(async ({ origins }: { origins: string[] }) => {
+        return origins.every((origin) => {
+          return controls.granted.has(origin);
+        });
+      }),
+      remove: vi.fn(async ({ origins }: { origins: string[] }) => {
+        for (const origin of origins) {
+          controls.granted.delete(origin);
+        }
+        return true;
+      }),
+      request: vi.fn(async ({ origins }: { origins: string[] }) => {
+        if (!controls.grantOnRequest) {
+          return false;
+        }
+        for (const origin of origins) {
+          controls.granted.add(origin);
+        }
+        return true;
+      }),
+    },
+
+    runtime: {
+      connectNative: vi.fn(() => {
+        if (controls.nativeThrows) {
+          throw new Error('no such native application');
+        }
+        const messageListeners: ((message: unknown) => void)[] = [];
+        const disconnectListeners: (() => void)[] = [];
+        return {
+          disconnect: vi.fn(() => {
+            if (controls.nativeDisconnectThrows) {
+              throw new Error('Attempt to postMessage on disconnected port');
+            }
+          }),
+          onDisconnect: { addListener: (fn: () => void) => {
+            return disconnectListeners.push(fn);
+          } },
+          onMessage: { addListener: (fn: (message: unknown) => void) => {
+            return messageListeners.push(fn);
+          } },
+          postMessage: vi.fn(() => {
+            if (controls.nativeSilent) {
+              return;
+            }
+            queueMicrotask(() => {
+              if (controls.nativeReply === null) {
+                for (const listener of disconnectListeners) {
+                  listener();
+                }
+                return;
+              }
+              for (const listener of messageListeners) {
+                listener(controls.nativeReply);
+              }
+              if (controls.nativeThenDisconnects) {
+                for (const listener of disconnectListeners) {
+                  listener();
+                }
+              }
+            });
+          }),
+        };
+      }),
+      onInstalled: { addListener: vi.fn() },
+      onMessage: { addListener: vi.fn() },
+      onStartup: { addListener: vi.fn() },
+    },
+
+    storage: {
+      local: area(controls.local),
+      managed: {
+        get: vi.fn(async (key: string) => {
+          if (controls.managed.size === 0) {
+            // Firefox throws rather than returning {} when no policy is configured.
+            throw new Error('Managed storage manifest not found');
+          }
+          return controls.managed.has(key) ? { [key]: controls.managed.get(key) } : {};
+        }),
+      },
+      onChanged: { addListener: vi.fn() },
+      session: area(controls.session),
+    },
+
+    tabs: {
+      captureVisibleTab: vi.fn(async () => {
+        return controls.captureResult;
+      }),
+      create: vi.fn(async (props: { active?: boolean; url?: string }) => {
+        const tab = { active: props.active ?? true, id: 99, url: props.url, windowId: 10 } as browser.tabs.Tab;
+        controls.tabs.push(tab);
+        return tab;
+      }),
+      get: vi.fn(async (id: number) => {
+        const tab = controls.tabs.find((candidate) => {
+          return candidate.id === id;
+        });
+        if (tab === undefined) {
+          throw new Error('No tab with that id');
+        }
+        return tab;
+      }),
+      onUpdated: {
+        addListener: vi.fn((fn: UpdatedListener) => {
+          updatedListeners.add(fn);
+        }),
+        removeListener: vi.fn((fn: UpdatedListener) => {
+          updatedListeners.delete(fn);
+        }),
+      },
+      query: vi.fn(async (info: { active?: boolean; windowId?: number }) => {
+        return controls.tabs.filter((tab) => {
+          const wantedWindow = info.windowId === undefined || tab.windowId === info.windowId;
+          return (info.active !== true || tab.active) && wantedWindow;
+        });
+      }),
+      reload: vi.fn(async () => {
+        return undefined;
+      }),
+      remove: vi.fn(async () => {
+        return undefined;
+      }),
+      sendMessage: vi.fn(async (tabId: number, message: unknown) => {
+        controls.sent.push({ message, tabId });
+        if (controls.contentThrows) {
+          throw new Error('Could not establish connection');
+        }
+        const tool = (message as { tool?: string }).tool ?? '';
+        // `has`, not `??`: a reply explicitly set to undefined models a content script that
+        // answered with nothing, which is a case the router has to handle.
+        if (!controls.contentReplies.has(tool)) {
+          return { data: null, ok: true };
+        }
+        const reply = controls.contentReplies.get(tool);
+        return typeof reply === 'function' ? (reply as (request: unknown) => unknown)(message) : reply;
+      }),
+      update: vi.fn(async (id: number, props: { active?: boolean; url?: string }) => {
+        const tab = controls.tabs.find((candidate) => {
+          return candidate.id === id;
+        });
+        if (tab !== undefined && props.url !== undefined) {
+          tab.url = props.url;
+        }
+        if (tab !== undefined && props.active !== undefined) {
+          for (const candidate of controls.tabs) {
+            candidate.active = false;
+          }
+          tab.active = props.active;
+        }
+        return tab ?? controls.tabs[0]!;
+      }),
+    },
+
+    windows: { WINDOW_ID_CURRENT: -2, update: vi.fn(async () => {
+      return {};
+    }) },
+  };
+
+  // The fake models only what the code calls, so it is not assignable to the full API surface.
+  (globalThis as { browser?: unknown }).browser = fake;
+  return controls;
+};
+
+export const uninstallBrowserFake = (): void => {
+  delete (globalThis as { browser?: unknown }).browser;
+};

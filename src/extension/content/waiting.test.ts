@@ -1,0 +1,207 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+import { waitFor } from './waiting';
+
+import type { CommandFailure } from '@shared';
+
+/**
+ * `waitFor`'s failure mode is silent: a condition that is accidentally always true returns
+ * instantly and the caller acts on a page that never settled. So every condition here is checked
+ * both ways — met, and still unmet at the deadline.
+ */
+const network = vi.hoisted(() => {
+  return { inFlight: 0, quietAt: 0 };
+});
+
+vi.mock('./observers', () => {
+  return {
+    inFlightCount: () => {
+      return network.inFlight;
+    },
+    quietSince: () => {
+      return network.quietAt;
+    },
+  };
+});
+
+/** happy-dom gives every element a zero rect, so visibility has to be judged another way here. */
+const givePhysicalSize = (): void => {
+  Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
+    const style = this.ownerDocument.defaultView?.getComputedStyle(this);
+    const hidden = style?.display === 'none';
+    const box = hidden ? 0 : 20;
+    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+      toJSON: () => {
+        return {};
+      } };
+  };
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  givePhysicalSize();
+  document.body.innerHTML = '';
+  network.inFlight = 0;
+  // Long quiet by default; a test that wants a busy network says so.
+  network.quietAt = Date.now() - 10_000;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const settle = async (args: Parameters<typeof waitFor>[0]): Promise<unknown> => {
+  try {
+    return await waitFor(args);
+  }
+  catch (error) {
+    return error;
+  }
+};
+
+const failureOf = async (pending: Promise<unknown>, ms = 10_000): Promise<CommandFailure> => {
+  await vi.advanceTimersByTimeAsync(ms);
+  const outcome = await pending;
+  return outcome as CommandFailure;
+};
+
+describe('argument validation', () => {
+  it('refuses a wait with no condition at all, rather than returning instantly', async () => {
+    const outcome = await settle({});
+
+    expect((outcome as CommandFailure).code).toBe('INVALID_ARGS');
+    expect((outcome as CommandFailure).message).toContain('at least one condition');
+  });
+});
+
+describe('element', () => {
+  it('resolves once the selector matches a visible element', async () => {
+    document.body.innerHTML = '<div class="ready">ok</div>';
+
+    await expect(waitFor({ element: '.ready' })).resolves.toEqual({ waited: true });
+  });
+
+  it('keeps waiting while the element is present but hidden', async () => {
+    document.body.innerHTML = '<div class="ready" style="display:none">ok</div>';
+
+    const failure = await failureOf(settle({ element: '.ready' }));
+
+    expect(failure.code).toBe('TIMEOUT');
+    expect(failure.message).toContain('element .ready');
+  });
+
+  it('resolves when the element appears part-way through the wait', async () => {
+    const pending = settle({ element: '.late' });
+    await vi.advanceTimersByTimeAsync(300);
+    document.body.innerHTML = '<div class="late">here</div>';
+    await vi.advanceTimersByTimeAsync(200);
+
+    await expect(pending).resolves.toEqual({ waited: true });
+  });
+});
+
+describe('gone', () => {
+  it('resolves immediately when nothing matches', async () => {
+    await expect(waitFor({ gone: '.spinner' })).resolves.toEqual({ waited: true });
+  });
+
+  it('counts a hidden element as gone', async () => {
+    document.body.innerHTML = '<div class="spinner" style="display:none"></div>';
+
+    await expect(waitFor({ gone: '.spinner' })).resolves.toEqual({ waited: true });
+  });
+
+  it('times out while the element is still there and visible', async () => {
+    document.body.innerHTML = '<div class="spinner">loading</div>';
+
+    const failure = await failureOf(settle({ gone: '.spinner' }));
+
+    expect(failure.message).toContain('.spinner to disappear');
+  });
+});
+
+describe('text', () => {
+  it('resolves once the text is on the page', async () => {
+    document.body.innerHTML = '<p>Payment received</p>';
+
+    await expect(waitFor({ text: 'Payment received' })).resolves.toEqual({ waited: true });
+  });
+
+  it('times out when the text never appears', async () => {
+    const failure = await failureOf(settle({ text: 'Payment received' }));
+
+    expect(failure.message).toContain('text "Payment received"');
+  });
+});
+
+describe('networkIdle', () => {
+  it('resolves when nothing is in flight and it has been quiet long enough', async () => {
+    await expect(waitFor({ networkIdle: true })).resolves.toEqual({ waited: true });
+  });
+
+  it('waits while a request is in flight', async () => {
+    network.inFlight = 1;
+
+    const failure = await failureOf(settle({ networkIdle: true }));
+
+    expect(failure.message).toContain('network idle');
+  });
+
+  it('waits out the 500ms quiet window after the last request', async () => {
+    network.quietAt = Date.now();
+
+    const pending = settle({ networkIdle: true });
+    await vi.advanceTimersByTimeAsync(200);
+    // Still inside the quiet window, so nothing has resolved yet.
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(pending).resolves.toEqual({ waited: true });
+  });
+
+  it('is not requested when networkIdle is false', async () => {
+    network.inFlight = 5;
+
+    await expect(waitFor({ networkIdle: false, text: '' })).resolves.toEqual({ waited: true });
+  });
+});
+
+describe('composition', () => {
+  it('waits for every condition, not the first one to be met', async () => {
+    document.body.innerHTML = '<div class="ready">ok</div>';
+    network.inFlight = 1;
+
+    const failure = await failureOf(settle({ element: '.ready', networkIdle: true }));
+
+    // The element was met throughout; only the unmet condition is named.
+    expect(failure.message).toBe('Timed out after 10000ms waiting for network idle.');
+  });
+
+  it('names every unmet condition in the timeout message', async () => {
+    document.body.innerHTML = '<div class="spinner">loading</div>';
+    network.inFlight = 1;
+
+    const failure = await failureOf(settle({
+      element: '.ready',
+      gone: '.spinner',
+      networkIdle: true,
+      text: 'done',
+    }));
+
+    expect(failure.message).toBe(
+      'Timed out after 10000ms waiting for element .ready and .spinner to disappear and text "done" and network idle.',
+    );
+  });
+
+  it('honours a custom timeout and reports it', async () => {
+    const failure = await failureOf(settle({ text: 'never', timeoutMs: 300 }), 300);
+
+    expect(failure.message).toContain('after 300ms');
+  });
+});

@@ -1,0 +1,86 @@
+import { CommandFailure } from '@shared/protocol';
+
+import { isVisible } from './accessibilityTree';
+import { inFlightCount, quietSince } from './observers';
+
+export interface WaitArgs {
+  element?: string;
+  gone?: string;
+  networkIdle?: boolean;
+  text?: string;
+  timeoutMs?: number;
+}
+
+const POLL_MS = 100;
+const NETWORK_QUIET_MS = 500;
+
+/** Conditions compose: element *and* network idle waits for both. */
+export const waitFor = async (args: WaitArgs): Promise<unknown> => {
+  const timeoutMs = args.timeoutMs ?? 10_000;
+  const deadline = Date.now() + timeoutMs;
+
+  const conditions: { met: () => boolean; name: string }[] = [];
+
+  if (args.element !== undefined) {
+    const selector = args.element;
+    conditions.push({
+      met: () => {
+        const found = document.querySelector(selector);
+        return found !== null && isVisible(found);
+      },
+      name: `element ${selector}`,
+    });
+  }
+
+  if (args.gone !== undefined) {
+    const selector = args.gone;
+    conditions.push({
+      met: () => {
+        const found = document.querySelector(selector);
+        return found === null || !isVisible(found);
+      },
+      name: `${selector} to disappear`,
+    });
+  }
+
+  if (args.text !== undefined) {
+    const needle = args.text;
+    conditions.push({
+      met: () => {
+        return document.body.innerText.includes(needle);
+      },
+      name: `text "${needle}"`,
+    });
+  }
+
+  if (args.networkIdle === true) {
+    conditions.push({
+      met: () => {
+        return inFlightCount() === 0 && Date.now() - quietSince() >= NETWORK_QUIET_MS;
+      },
+      name: 'network idle',
+    });
+  }
+
+  if (conditions.length === 0) {
+    throw new CommandFailure('INVALID_ARGS', 'Give browser_wait_for at least one condition.');
+  }
+
+  while (Date.now() < deadline) {
+    if (conditions.every((condition) => {
+      return condition.met();
+    })) {
+      return { waited: true };
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, POLL_MS);
+    });
+  }
+
+  const unmet = conditions.filter((condition) => {
+    return !condition.met();
+  }).map((c) => {
+    return c.name;
+  });
+  throw new CommandFailure('TIMEOUT', `Timed out after ${String(timeoutMs)}ms waiting for ${unmet.join(' and ')}.`);
+};

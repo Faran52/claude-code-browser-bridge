@@ -1,0 +1,167 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+import { ok } from '@shared';
+
+import { CommandQueue } from './queue';
+
+import type { Command } from '@shared';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+let lastEmit: (seq: number, command: Command) => void = () => {
+  return undefined;
+};
+
+const collect = (queue: CommandQueue): { command: Command; seq: number }[] => {
+  const seen: { command: Command; seq: number }[] = [];
+  lastEmit = (seq, command) => {
+    seen.push({ command, seq });
+  };
+  queue.attach(lastEmit);
+  return seen;
+};
+
+describe('CommandQueue', () => {
+  it('delivers a queued command to the attached stream', async () => {
+    const queue = new CommandQueue();
+    const seen = collect(queue);
+
+    const pending = queue.submit('browser_snapshot', { maxDepth: 3 });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.command.tool).toBe('browser_snapshot');
+    expect(seen[0]?.seq).toBe(1);
+
+    queue.settle(ok(seen[0]!.command.id, { snapshot: '- document' }));
+    await expect(pending).resolves.toMatchObject({ ok: true });
+  });
+
+  it('fails with EXTENSION_UNREACHABLE when nothing is attached', async () => {
+    const queue = new CommandQueue();
+    const pending = queue.submit('browser_tabs', {}, 1000);
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(pending).resolves.toMatchObject({ error: { code: 'EXTENSION_UNREACHABLE' }, ok: false });
+  });
+
+  it('fails with TIMEOUT when the extension is attached but silent', async () => {
+    const queue = new CommandQueue();
+    collect(queue);
+    const pending = queue.submit('browser_tabs', {}, 1000);
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(pending).resolves.toMatchObject({ error: { code: 'TIMEOUT' }, ok: false });
+  });
+
+  it('replays only commands the client has not already seen', () => {
+    const queue = new CommandQueue();
+    const first = collect(queue);
+    void queue.submit('browser_tabs', {});
+    void queue.submit('browser_snapshot', {});
+    expect(first).toHaveLength(2);
+
+    queue.detach(lastEmit);
+    const replayed: number[] = [];
+    queue.attach((seq) => {
+      replayed.push(seq);
+    }, 1);
+
+    expect(replayed).toEqual([2]);
+  });
+
+  it('ignores a detach from a stream that is no longer the one emitting', () => {
+    // On reconnect the new socket is routinely accepted before the old one's close surfaces, and
+    // an unconditional detach would silence the stream that is actually up.
+    const queue = new CommandQueue();
+    collect(queue);
+    const stale = lastEmit;
+    const live: number[] = [];
+    queue.attach((seq) => {
+      live.push(seq);
+    });
+
+    queue.detach(stale);
+    void queue.submit('browser_tabs', {});
+
+    expect(queue.connected).toBe(true);
+    expect(live).toEqual([1]);
+  });
+
+  it('replays everything outstanding when the client has seen nothing', () => {
+    const queue = new CommandQueue();
+    collect(queue);
+    void queue.submit('browser_tabs', {});
+    void queue.submit('browser_snapshot', {});
+
+    queue.detach(lastEmit);
+    const replayed: number[] = [];
+    queue.attach((seq) => {
+      replayed.push(seq);
+    });
+
+    expect(replayed).toEqual([1, 2]);
+  });
+
+  it('does not replay a command that already settled', async () => {
+    const queue = new CommandQueue();
+    const seen = collect(queue);
+    const pending = queue.submit('browser_tabs', {});
+    queue.settle(ok(seen[0]!.command.id, []));
+    await pending;
+
+    queue.detach(lastEmit);
+    const replayed: number[] = [];
+    queue.attach((seq) => {
+      replayed.push(seq);
+    });
+
+    expect(replayed).toEqual([]);
+  });
+
+  it('ignores a result for an id it is not waiting on', () => {
+    const queue = new CommandQueue();
+    expect(queue.settle(ok('nobody-asked', null))).toBe(false);
+  });
+
+  it('reports connection state and depth', async () => {
+    const queue = new CommandQueue();
+    expect(queue.connected).toBe(false);
+
+    collect(queue);
+    expect(queue.connected).toBe(true);
+
+    const pending = queue.submit('browser_tabs', {}, 500);
+    expect(queue.depth).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    await pending;
+    expect(queue.depth).toBe(0);
+
+    queue.detach(lastEmit);
+    expect(queue.connected).toBe(false);
+  });
+
+  it('drains outstanding work on shutdown so no caller hangs', async () => {
+    const queue = new CommandQueue();
+    collect(queue);
+    const pending = queue.submit('browser_tabs', {}, 60_000);
+
+    queue.drain();
+
+    await expect(pending).resolves.toMatchObject({ error: { code: 'EXTENSION_UNREACHABLE' }, ok: false });
+    expect(queue.depth).toBe(0);
+  });
+});

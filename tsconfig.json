@@ -1,0 +1,66 @@
+{
+  "compilerOptions": {
+    "rootDir": ".",
+
+    /* Language and Environment */
+    "target": "esnext",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "useDefineForClassFields": true,
+
+    /* Modules */
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+
+    /* Emit */
+    "noEmit": true,
+    "incremental": true,
+
+    /* Type Checking */
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    // exactOptionalPropertyTypes is deliberately off: zod infers optionals as `?: T | undefined`,
+    // so it would force `| undefined` onto every arg type for no safety we do not already have.
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "allowJs": false,
+    "skipLibCheck": true,
+
+    /* Interop Constraints */
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+
+    /* Path Aliases */
+    "paths": {
+      "@shared": ["./src/shared/index.ts"],
+      "@shared/*": ["./src/shared/*"]
+    },
+
+    "types": [
+      "node",
+      "firefox-webext-browser"
+    ]
+  },
+
+  "include": [
+    "**/*.ts",
+    "**/*.mts"
+  ],
+
+  "exclude": [
+    "node_modules",
+    "dist",
+    "dist-server",
+    "coverage",
+    // The eslint plugins ship loose config types (sonarjs.configs is optional), so type-checking
+    // this file fights the ecosystem rather than the code. ESLint still lints it.
+    "eslint.config.ts"
+  ]
+}
