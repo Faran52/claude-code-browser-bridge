@@ -6,13 +6,13 @@ import {
   it,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import {
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
-} from '@mocks';
-
-import { CommandFailure } from '@protocol';
+} from '@mocks/index';
 
 import {
   resolveAllowedTab,
@@ -20,8 +20,8 @@ import {
   sendToContent,
 } from './tabs';
 
-import type { Controls } from '@mocks';
-import type { ContentRequest } from '@tools';
+import type { ContentRequest } from '@lib/tools';
+import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -42,7 +42,7 @@ const inGroup = (...ids: number[]): void => {
   browserFake.session.set('groupTabs', ids);
 };
 
-const codeOf = async (run: Promise<unknown>): Promise<string> => {
+const codeOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
   }

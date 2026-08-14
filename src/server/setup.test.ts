@@ -19,7 +19,9 @@ import {
   vi,
 } from 'vitest';
 
-import { HOST_NAME } from '@protocol';
+import { fieldOf, HOST_NAME } from '@lib/protocol';
+
+import type { JsonValue } from '@lib/protocol';
 
 const os = vi.hoisted(() => {
   return { home: '', platform: 'darwin' };
@@ -55,7 +57,7 @@ beforeEach(() => {
   os.platform = 'darwin';
   appData = process.env.APPDATA;
   printed = [];
-  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+  vi.spyOn(console, 'error').mockImplementation((...args: Parameters<typeof console.error>) => {
     printed.push(args.map(String).join(' '));
   });
 });
@@ -70,14 +72,13 @@ afterEach(() => {
   rmSync(os.home, { force: true, recursive: true });
 });
 
-const manifest = (path: string): unknown => {
-  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  return parsed;
+const manifest = (path: string): JsonValue => {
+  return JSON.parse(readFileSync(path, 'utf8')) as JsonValue;
 };
 
 const launcherPath = (path: string): string => {
-  const parsed = manifest(path);
-  const launcher: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'path') : undefined;
+  const launcher = fieldOf(manifest(path), 'path');
+
   if (typeof launcher !== 'string') {
     throw new Error('the manifest names no launcher');
   }

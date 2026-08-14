@@ -4,6 +4,8 @@ import {
   it,
 } from 'vitest';
 
+import { present } from '@mocks/present';
+
 import { MAX_STRIPS, planStrips } from './stripPlan';
 
 import type { PageMetrics } from './stripPlan';
@@ -26,7 +28,7 @@ describe('planStrips', () => {
 
   it('covers the page exactly, with no clipped tail', () => {
     const plan = planStrips(page());
-    const last = plan.offsets.at(-1)!;
+    const last = present(plan.offsets.at(-1));
 
     expect(last + 800).toBe(2000);
     expect(plan.canvasHeight).toBe(2000);

@@ -2,15 +2,16 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { isPart } from '@protocol';
+import { fieldOf, isPart } from '@lib/protocol';
 
 import { stateDir } from './credential';
 
 import type {
+  JsonValue,
   Part,
   Result,
   UploadFile,
-} from '@protocol';
+} from '@lib/protocol';
 
 interface Stored {
   base64: string;
@@ -21,7 +22,7 @@ interface Stored {
 // Small on purpose: a model refers back to the last shot or two, never to the twentieth.
 const CAPACITY = 10;
 
-const partsOf = (data: unknown): Part[] => {
+const partsOf = (data: JsonValue): Part[] => {
   return Array.isArray(data) ? data.filter(isPart) : [];
 };
 
@@ -29,10 +30,6 @@ const imageOf = (parts: Part[]): Part & { kind: 'image' } | undefined => {
   return parts.find((part): part is Part & { kind: 'image' } => {
     return part.kind === 'image';
   });
-};
-
-const fieldOf = (data: unknown, name: string): unknown => {
-  return typeof data === 'object' && data !== null ? Reflect.get(data, name) : undefined;
 };
 
 const extensionFor = (mimeType: string): string => {

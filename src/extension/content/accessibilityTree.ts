@@ -1,14 +1,16 @@
 // Claude in Chrome's exact tree format: the model has been taught to read that shape.
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
+
+import type { JsonObject } from '@lib/protocol';
 
 export interface TreeOptions {
-  depth?: number;
-  filter?: 'all' | 'interactive';
-  maxChars?: number;
-  refId?: string;
+  depth?: number | undefined;
+  filter?: 'all' | 'interactive' | undefined;
+  maxChars?: number | undefined;
+  refId?: string | undefined;
 }
 
-export interface Tree {
+export interface Tree extends JsonObject {
   pageContent: string;
   viewport: { height: number; width: number };
 }

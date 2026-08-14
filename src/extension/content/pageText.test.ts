@@ -5,6 +5,8 @@ import {
   it,
 } from 'vitest';
 
+import { present } from '@mocks/present';
+
 import { getPageText } from './pageText';
 
 beforeEach(() => {
@@ -66,7 +68,7 @@ describe('getPageText', () => {
     const result = getPageText(document, 100);
 
     expect(result.text).toContain('[output truncated at 100 of');
-    expect(result.text.split('[output')[0]!.trimEnd().endsWith('line of text')).toBe(true);
+    expect(present(result.text.split('[output')[0]).trimEnd().endsWith('line of text')).toBe(true);
   });
 
   it('truncates mid-line when there is no newline to cut at', () => {

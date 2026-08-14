@@ -6,7 +6,7 @@ import {
   fail,
   isCommand,
   messageOf,
-} from '@protocol';
+} from '@lib/protocol';
 
 import {
   isNumber,
@@ -18,7 +18,11 @@ import { dispatch } from '../router';
 import { tokenFromHost } from './nativeToken';
 import { createLedger } from './replay';
 
-import type { Command, Result } from '@protocol';
+import type {
+  Command,
+  JsonValue,
+  Result,
+} from '@lib/protocol';
 
 export interface Settings {
   port: number;
@@ -70,12 +74,23 @@ export const connect = (settings: Settings): void => {
   });
 };
 
-export const handle = async (raw: string, settings: Settings): Promise<void> => {
-  let parsed: unknown;
+/**
+ * `JSON.parse` on a line from a stream that may be truncated or not JSON at all: `null` says "nothing usable here"
+ * rather than making every caller wrap its own try.
+ */
+const parseOrNull = (raw: string): JsonValue | null => {
   try {
-    parsed = JSON.parse(raw);
+    return JSON.parse(raw) as JsonValue;
   }
   catch {
+    return null;
+  }
+};
+
+export const handle = async (raw: string, settings: Settings): Promise<void> => {
+  const parsed = parseOrNull(raw);
+
+  if (parsed === null) {
     return;
   }
   if (!isCommand(parsed)) {
@@ -137,7 +152,7 @@ export const loadSettings = async (): Promise<Settings | null> => {
 };
 
 // A corrupt stored port would build `http://127.0.0.1:NaN/` and fail forever, unrecoverably.
-const validPort = (value: unknown): number => {
+const validPort = (value: number | undefined): number => {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65_536
     ? value
     : DEFAULT_PORT;

@@ -7,11 +7,13 @@ import {
   vi,
 } from 'vitest';
 
-import { ok } from '@protocol';
+import { ok } from '@lib/protocol';
+
+import { present } from '@mocks/present';
 
 import { CommandQueue } from './queue';
 
-import type { Command } from '@protocol';
+import type { Command } from '@lib/protocol';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -43,7 +45,7 @@ describe('CommandQueue', () => {
     expect(seen[0]?.command.tool).toBe('browser_snapshot');
     expect(seen[0]?.seq).toBe(1);
 
-    queue.settle(ok(seen[0]!.command.id, { snapshot: '- document' }));
+    queue.settle(ok(present(seen[0]).command.id, { snapshot: '- document' }));
     await expect(pending).resolves.toMatchObject({ ok: true });
   });
 
@@ -117,7 +119,7 @@ describe('CommandQueue', () => {
     const queue = new CommandQueue();
     const seen = collect(queue);
     const pending = queue.submit('browser_tabs', {});
-    queue.settle(ok(seen[0]!.command.id, []));
+    queue.settle(ok(present(seen[0]).command.id, []));
     await pending;
 
     queue.detach(lastEmit);

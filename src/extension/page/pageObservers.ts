@@ -1,14 +1,21 @@
 // The page's own realm. Xray vision makes console, fetch and XHR in a content script the sandbox's copies.
 
-import { PAGE_BRIDGE } from '@protocol';
+import { PAGE_BRIDGE } from '@lib/protocol';
 
-import type { PageEvent } from '@protocol';
+import type { PageEvent } from '@lib/protocol';
 
 interface RequestState {
   at: number;
   method: string;
   url: string;
 }
+
+/**
+ * Every value JavaScript has, which is what a console call accepts: not `JsonValue`, because the whole reason this
+ * function exists is that a caller may pass a function, a symbol, a bigint or a cycle, and each of those needs its
+ * own branch below. A closed union says that, where `unknown` only said "something".
+ */
+export type Loggable = bigint | boolean | number | object | string | symbol | null | undefined;
 
 const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
 
@@ -17,7 +24,7 @@ const post = (event: PageEvent): void => {
   window.postMessage({ ...event, type: PAGE_BRIDGE }, '/');
 };
 
-const asText = (args: unknown[]): string => {
+const asText = (args: Loggable[]): string => {
   return args.map((arg) => {
     if (typeof arg === 'string') {
       return arg;
@@ -40,10 +47,17 @@ const asText = (args: unknown[]): string => {
   }).join(' ');
 };
 
+/**
+ * `globalThis.console`, not the bare `console`: this replaces the page's console methods so their calls can be
+ * reported, which is the opposite of logging, and naming the global says the object is being patched deliberately.
+ * `no-console` exists to catch a stray `console.log` left in shipped code, and it reads a bare `console` as exactly
+ * that.
+ */
 const captureConsole = (): void => {
   for (const level of LEVELS) {
-    const original = console[level].bind(console);
-    console[level] = (...args: unknown[]): void => {
+    const original = globalThis.console[level].bind(globalThis.console);
+
+    globalThis.console[level] = (...args: Loggable[]): void => {
       post({ entry: { at: Date.now(), level, text: asText(args) }, kind: 'console' });
       original(...args);
     };
@@ -95,20 +109,26 @@ const captureXhr = (): void => {
     return created;
   };
 
-  const originalOpen = XMLHttpRequest.prototype.open;
-  const originalSend = XMLHttpRequest.prototype.send;
+  // Read as properties, not method references: patching needs the originals held as values, and every call below
+  // supplies the receiver itself. Reflect.get types both as XMLHttpRequest's own members, so nothing is widened.
+  const originalOpen = Reflect.get(XMLHttpRequest.prototype, 'open');
+  const originalSend = Reflect.get(XMLHttpRequest.prototype, 'send');
 
+  // The trailing three spelled out rather than collected: open() declares them, so naming them is what lets the
+  // call below pass them straight through. `async` defaults to what the two-argument overload already means.
   XMLHttpRequest.prototype.open = function patchedOpen(
     this: XMLHttpRequest,
     method: string,
     url: string | URL,
-    ...rest: unknown[]
+    async?: boolean,
+    username?: string | null,
+    password?: string | null,
   ) {
     const state = stateOf(this);
     state.method = method;
     state.url = String(url);
 
-    originalOpen.call(this, method, url, ...rest as [boolean, string?, string?]);
+    originalOpen.call(this, method, url, async ?? true, username, password);
   };
 
   // Not in open(): a request opened and never sent would strand the in-flight count above zero.

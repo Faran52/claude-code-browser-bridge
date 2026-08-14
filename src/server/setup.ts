@@ -7,7 +7,7 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { HOST_NAME, messageOf } from '@protocol';
+import { HOST_NAME, messageOf } from '@lib/protocol';
 
 export const EXTENSION_ID = 'claude-firefox@faran52.github.io';
 

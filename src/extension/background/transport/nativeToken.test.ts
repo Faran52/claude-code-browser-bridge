@@ -7,11 +7,15 @@ import {
   vi,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import {
+  installBrowserFake,
+  present,
+  uninstallBrowserFake,
+} from '@mocks/index';
 
 import { tokenFromHost } from './nativeToken';
 
-import type { Controls } from '@mocks';
+import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -35,7 +39,7 @@ describe('tokenFromHost', () => {
   it('drops the port after the single round trip, since holding it keeps nothing alive', async () => {
     let port: browser.runtime.Port | undefined;
     vi.mocked(browser.runtime.connectNative).mockImplementationOnce((name: string) => {
-      const real = vi.mocked(browser.runtime.connectNative).getMockImplementation()!;
+      const real = present(vi.mocked(browser.runtime.connectNative).getMockImplementation());
       port = real(name);
       return port;
     });

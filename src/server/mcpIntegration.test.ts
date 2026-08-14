@@ -17,10 +17,12 @@ import {
   it,
 } from 'vitest';
 
-import { isCommand } from '@protocol';
-import { TOOL_NAMES } from '@tools';
+import { isCommand } from '@lib/protocol';
+import { TOOL_NAMES } from '@lib/tools';
 
-import type { Command } from '@protocol';
+import { present } from '@mocks/present';
+
+import type { Command } from '@lib/protocol';
 
 const commandFrom = (json: string): Command => {
   const parsed: unknown = JSON.parse(json);
@@ -105,7 +107,7 @@ describe('mcp surface', () => {
 describe('full round trip', () => {
   it('carries an MCP call to the extension and its answer back', async () => {
     const stream = await fetch(`http://127.0.0.1:${String(port)}/events?token=${token}`);
-    const reader = stream.body!.getReader();
+    const reader = present(stream.body).getReader();
     const decoder = new TextDecoder();
 
     const call = client.callTool({ arguments: { depth: 5, tabId: 1 }, name: 'read_page' });

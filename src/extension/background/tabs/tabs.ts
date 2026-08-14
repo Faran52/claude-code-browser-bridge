@@ -1,10 +1,10 @@
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { assertInGroup } from './group';
 import { assertAllowed } from './permissions';
 
-import type { ContentResponse } from '@protocol';
-import type { ContentRequest } from '@tools';
+import type { ContentResponse, JsonValue } from '@lib/protocol';
+import type { ContentRequest } from '@lib/tools';
 
 // A tab that has already been proved to have an id, so callers need not re-check.
 export interface IdentifiedTab extends browser.tabs.Tab {
@@ -56,13 +56,15 @@ const isContentResponse = (value: unknown): value is ContentResponse => {
 };
 
 // Forward a command to the page, after checking the tab is ours and its URL one the user approved.
-export const sendToContent = async (tabId: number | undefined, request: ContentRequest): Promise<unknown> => {
+export const sendToContent = async (tabId: number | undefined, request: ContentRequest): Promise<JsonValue> => {
   const tab = await resolveAllowedTab(tabId);
 
-  let response: unknown;
+  // `sendMessage` answers `any`; the guard below is what narrows it, and typing the local as the granted shape
+  // would be the annotation the floor bans.
+  let response: JsonValue;
   try {
     // Frame 0 explicitly: sendMessage broadcasts, and a sub-frame answers STALE_REF before the top frame finishes.
-    response = await browser.tabs.sendMessage(tab.id, request, { frameId: 0 });
+    response = await browser.tabs.sendMessage(tab.id, request, { frameId: 0 }) as JsonValue;
   }
   catch {
     throw new CommandFailure(

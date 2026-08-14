@@ -8,12 +8,12 @@ import {
   COMMAND_TIMEOUT_MS,
   DEFAULT_HOST,
   DEFAULT_PORT,
-} from '@protocol';
+} from '@lib/protocol';
 import {
   TOOL_DESCRIPTIONS,
   TOOL_NAMES,
   TOOL_SCHEMAS,
-} from '@tools';
+} from '@lib/tools';
 
 import { Credential, stateDir } from './credential';
 import { runDemo } from './demo';
@@ -21,6 +21,8 @@ import { createFacade, toContent } from './facade';
 import { createHttpServer } from './httpServer';
 import { CommandQueue } from './queue';
 import { ensureHostInstalled, setup } from './setup';
+
+import type { JsonObject } from '@lib/protocol';
 
 // Claude Code spawns this over stdio, so stdout is the transport and every diagnostic goes to stderr.
 
@@ -53,13 +55,15 @@ for (const name of TOOL_NAMES) {
   mcp.registerTool(
     name,
     { description: TOOL_DESCRIPTIONS[name], inputSchema: TOOL_SCHEMAS[name].shape },
-    async (args: unknown) => {
+    async (args: JsonObject) => {
       return toContent(await facade.run(name, args));
     },
   );
 }
 
-const isAddressInUse = (error: unknown): boolean => {
+// The parameter is what a `catch` binds, which TypeScript types as `unknown` by language rule; spelled as a guard so
+// the narrowing is the signature rather than something the body does silently.
+const isAddressInUse = (error: unknown): error is Error => {
   return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE';
 };
 

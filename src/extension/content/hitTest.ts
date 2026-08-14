@@ -1,5 +1,5 @@
 // elementFromPoint stops at the shadow host and at the iframe, so both have to be descended into.
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 export interface Hit {
   // Coordinates translated into the frame the element actually lives in.

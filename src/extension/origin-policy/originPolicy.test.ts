@@ -6,7 +6,7 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import {
   clearOriginPolicy,
@@ -15,7 +15,7 @@ import {
   setOriginPolicy,
 } from './originPolicy';
 
-import type { Controls } from '@mocks';
+import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 

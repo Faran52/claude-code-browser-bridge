@@ -5,6 +5,11 @@
  * CLOSED on `close()`, and listeners that a test can fire by hand. Real reconnection is the
  * browser's job and is not modelled — that is the whole reason the transport is SSE.
  */
+interface FakeEvent {
+  data: string;
+  type: string;
+}
+
 export class FakeEventSource {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -13,14 +18,16 @@ export class FakeEventSource {
   readyState = FakeEventSource.CONNECTING;
   readonly url: string;
 
-  private readonly listeners = new Map<string, ((event: unknown) => void)[]>();
+  // What `emit` below actually hands a listener, which is the pair of fields the code under test reads off an
+  // EventSource event. Naming it means a listener reaching for a third field is a type error here.
+  private readonly listeners = new Map<string, ((event: FakeEvent) => void)[]>();
 
   constructor(url: string) {
     this.url = url;
     opened.push(this);
   }
 
-  addEventListener(type: string, listener: (event: unknown) => void): void {
+  addEventListener(type: string, listener: (event: FakeEvent) => void): void {
     this.listeners.set(type, [...this.listeners.get(type) ?? [], listener]);
   }
 

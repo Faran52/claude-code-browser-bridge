@@ -7,18 +7,21 @@ import {
   vi,
 } from 'vitest';
 
+import { fieldOf } from '@lib/protocol';
+
 import {
   installBrowserFake,
   installEventSourceFake,
   uninstallBrowserFake,
   uninstallEventSourceFake,
-} from '@mocks';
+} from '@mocks/index';
 
-import type { Controls, FakeEventSource } from '@mocks';
+import type { JsonValue } from '@lib/protocol';
+import type { Controls, FakeEventSource } from '@mocks/index';
 
 let browserFake: Controls;
 let streams: FakeEventSource[];
-let posted: { body: unknown; url: string }[];
+let posted: { body: JsonValue; url: string }[];
 let statuses: number[];
 
 const load = async (): Promise<typeof import('./connection')> => {
@@ -34,7 +37,7 @@ beforeEach(() => {
   posted = [];
   statuses = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: { body?: string }) => {
-    posted.push({ body: JSON.parse(init?.body ?? 'null'), url });
+    posted.push({ body: JSON.parse(init?.body ?? 'null') as JsonValue, url });
     return Promise.resolve(new Response(null, { status: statuses.shift() ?? 200 }));
   }));
 });
@@ -116,7 +119,7 @@ describe('connect', () => {
     });
 
     expect(posted.map((entry) => {
-      const id: unknown = Reflect.get(Object(entry.body), 'id');
+      const id = fieldOf(entry.body, 'id');
       return id;
     })).toEqual(['a', 'b', 'c']);
   });

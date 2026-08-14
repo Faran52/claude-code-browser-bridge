@@ -1,10 +1,16 @@
 import { vi } from 'vitest';
 
-import type { ContentResponse } from '@protocol';
-import type { ContentRequest } from '@tools';
+import { present } from './present';
+
+import type {
+  ContentResponse,
+  JsonObject,
+  JsonValue,
+} from '@lib/protocol';
+import type { ContentRequest } from '@lib/tools';
 
 export type ContentReply = ContentResponse
-  | ((request: ContentRequest) => unknown)
+  | ((request: ContentRequest) => ContentResponse)
   | undefined;
 
 export interface Controls {
@@ -17,8 +23,8 @@ export interface Controls {
   tabUpdatedListeners: () => number;
   granted: Set<string>;
   grantOnRequest: boolean;
-  local: Map<string, unknown>;
-  managed: Map<string, unknown>;
+  local: Map<string, JsonValue>;
+  managed: Map<string, JsonValue>;
   /**
    * Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
    * called with the request, for a tool whose answer depends on its arguments.
@@ -27,13 +33,13 @@ export interface Controls {
   contentThrows: boolean;
   /** `port.disconnect()` throwing models a host that already went away. */
   nativeDisconnectThrows: boolean;
-  nativeReply: unknown;
+  nativeReply: JsonValue;
   /** A host that accepts the message and never answers, which is what the timeout is for. */
   nativeSilent: boolean;
   /** A host that answers and then exits, which is what a one-shot broker actually does. */
   nativeThenDisconnects: boolean;
   nativeThrows: boolean;
-  session: Map<string, unknown>;
+  session: Map<string, JsonValue>;
   tabs: browser.tabs.Tab[];
   sent: { message: ContentRequest; tabId: number }[];
 }
@@ -67,35 +73,61 @@ export const fakeTab = (props: Partial<browser.tabs.Tab> = {}): browser.tabs.Tab
   };
 };
 
+// `storage.get` takes a key, a list of keys, or an object whose keys are wanted; read as three cases rather than a
+// nested ternary, which reads as one condition until you count the colons.
+const requestedKeys = (keys: JsonObject | string | string[]): string[] => {
+  if (typeof keys === 'string') {
+    return [keys];
+  }
+
+  if (Array.isArray(keys)) {
+    return keys;
+  }
+
+  return Object.keys(keys);
+};
+
+/**
+ * The real `browser.*` API returns promises, so the fake does too. A wrapper rather than `async` on each method: a body
+ * with nothing to await is not an async function, which is what `require-await` reports, and saying "resolved promise
+ * around a synchronous body" once is closer to what these are than repeating `async` twenty-two times.
+ */
+// The parameter list, not a payload: `storage.get` takes an optional key, so `undefined` is one of the arguments.
+const resolved = <A extends (JsonValue | undefined)[], R>(fn: (...args: A) => R) => {
+  return (...args: A): Promise<R> => {
+    return Promise.resolve(fn(...args));
+  };
+};
+
 // Only the four calls the code makes; the whole fake is installed untyped, so it need not be a StorageArea.
-const area = (store: Map<string, unknown>) => {
+const area = (store: Map<string, JsonValue>) => {
   return {
-    get: vi.fn(async (keys?: string | string[] | Record<string, unknown> | null) => {
+    get: vi.fn(resolved((keys?: JsonObject | string | string[] | null) => {
       if (keys === undefined || keys === null) {
         return Object.fromEntries(store);
       }
-      const wanted = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-      const out: Record<string, unknown> = {};
+      const wanted = requestedKeys(keys);
+      const out: JsonObject = {};
       for (const key of wanted) {
         if (store.has(key)) {
           out[key] = store.get(key);
         }
       }
       return out;
-    }),
-    set: vi.fn(async (items: Record<string, unknown>) => {
+    })),
+    set: vi.fn(resolved((items: JsonObject) => {
       for (const [key, value] of Object.entries(items)) {
-        store.set(key, value);
+        store.set(key, value ?? null);
       }
-    }),
-    remove: vi.fn(async (keys: string | string[]) => {
+    })),
+    remove: vi.fn(resolved((keys: string | string[]) => {
       for (const key of typeof keys === 'string' ? [keys] : keys) {
         store.delete(key);
       }
-    }),
-    clear: vi.fn(async () => {
+    })),
+    clear: vi.fn(resolved(() => {
       store.clear();
-    }),
+    })),
   };
 };
 
@@ -148,12 +180,12 @@ export const installBrowserFake = (): Controls => {
 
   const fake = {
     action: {
-      setBadgeBackgroundColor: vi.fn(async () => {
+      setBadgeBackgroundColor: vi.fn(resolved(() => {
         return undefined;
-      }),
-      setBadgeText: vi.fn(async () => {
+      })),
+      setBadgeText: vi.fn(resolved(() => {
         return undefined;
-      }),
+      })),
     },
 
     alarms: {
@@ -166,18 +198,18 @@ export const installBrowserFake = (): Controls => {
     },
 
     permissions: {
-      contains: vi.fn(async ({ origins }: { origins: string[] }) => {
+      contains: vi.fn(resolved(({ origins }: { origins: string[] }) => {
         return origins.every((origin) => {
           return controls.granted.has(origin);
         });
-      }),
-      remove: vi.fn(async ({ origins }: { origins: string[] }) => {
+      })),
+      remove: vi.fn(resolved(({ origins }: { origins: string[] }) => {
         for (const origin of origins) {
           controls.granted.delete(origin);
         }
         return true;
-      }),
-      request: vi.fn(async ({ origins }: { origins: string[] }) => {
+      })),
+      request: vi.fn(resolved(({ origins }: { origins: string[] }) => {
         if (!controls.grantOnRequest) {
           return false;
         }
@@ -185,7 +217,7 @@ export const installBrowserFake = (): Controls => {
           controls.granted.add(origin);
         }
         return true;
-      }),
+      })),
     },
 
     runtime: {
@@ -193,7 +225,7 @@ export const installBrowserFake = (): Controls => {
         if (controls.nativeThrows) {
           throw new Error('no such native application');
         }
-        const messageListeners: ((message: unknown) => void)[] = [];
+        const messageListeners: ((message: JsonValue) => void)[] = [];
         const disconnectListeners: (() => void)[] = [];
         return {
           disconnect: vi.fn(() => {
@@ -204,7 +236,7 @@ export const installBrowserFake = (): Controls => {
           onDisconnect: { addListener: (fn: () => void) => {
             return disconnectListeners.push(fn);
           } },
-          onMessage: { addListener: (fn: (message: unknown) => void) => {
+          onMessage: { addListener: (fn: (message: JsonValue) => void) => {
             return messageListeners.push(fn);
           } },
           postMessage: vi.fn(() => {
@@ -241,28 +273,28 @@ export const installBrowserFake = (): Controls => {
     storage: {
       local: area(controls.local),
       managed: {
-        get: vi.fn(async (key: string) => {
+        get: vi.fn(resolved((key: string) => {
           if (controls.managed.size === 0) {
             // Firefox throws rather than returning {} when no policy is configured.
             throw new Error('Managed storage manifest not found');
           }
           return controls.managed.has(key) ? { [key]: controls.managed.get(key) } : {};
-        }),
+        })),
       },
       onChanged: { addListener: vi.fn() },
       session: area(controls.session),
     },
 
     tabs: {
-      captureVisibleTab: vi.fn(async () => {
+      captureVisibleTab: vi.fn(resolved(() => {
         return controls.captureResult;
-      }),
-      create: vi.fn(async (props: { active?: boolean; url?: string }) => {
+      })),
+      create: vi.fn(resolved((props: { active?: boolean; url?: string }) => {
         const tab = fakeTab({ active: props.active ?? true, id: 99, url: props.url });
         controls.tabs.push(tab);
         return tab;
-      }),
-      get: vi.fn(async (id: number) => {
+      })),
+      get: vi.fn(resolved((id: number) => {
         const tab = controls.tabs.find((candidate) => {
           return candidate.id === id;
         });
@@ -270,7 +302,7 @@ export const installBrowserFake = (): Controls => {
           throw new Error('No tab with that id');
         }
         return tab;
-      }),
+      })),
       onUpdated: {
         addListener: vi.fn((fn: UpdatedListener) => {
           updatedListeners.add(fn);
@@ -279,32 +311,32 @@ export const installBrowserFake = (): Controls => {
           updatedListeners.delete(fn);
         }),
       },
-      query: vi.fn(async (info: { active?: boolean; windowId?: number }) => {
+      query: vi.fn(resolved((info: { active?: boolean; windowId?: number }) => {
         return controls.tabs.filter((tab) => {
           const wantedWindow = info.windowId === undefined || tab.windowId === info.windowId;
           return (info.active !== true || tab.active) && wantedWindow;
         });
-      }),
-      goBack: vi.fn(async () => {
+      })),
+      goBack: vi.fn(resolved(() => {
         return undefined;
-      }),
-      goForward: vi.fn(async () => {
+      })),
+      goForward: vi.fn(resolved(() => {
         return undefined;
-      }),
-      reload: vi.fn(async () => {
+      })),
+      reload: vi.fn(resolved(() => {
         return undefined;
-      }),
+      })),
       // Actually removes: the tab group prunes ids whose tabs have gone, and a remove that left
       // the tab in place would make that impossible to exercise.
-      remove: vi.fn(async (id: number) => {
+      remove: vi.fn(resolved((id: number) => {
         const index = controls.tabs.findIndex((candidate) => {
           return candidate.id === id;
         });
         if (index >= 0) {
           controls.tabs.splice(index, 1);
         }
-      }),
-      sendMessage: vi.fn(async (tabId: number, message: ContentRequest) => {
+      })),
+      sendMessage: vi.fn(resolved((tabId: number, message: ContentRequest) => {
         controls.sent.push({ message, tabId });
         if (controls.contentThrows) {
           throw new Error('Could not establish connection');
@@ -317,8 +349,8 @@ export const installBrowserFake = (): Controls => {
         }
         const reply = controls.contentReplies.get(tool);
         return typeof reply === 'function' ? reply(message) : reply;
-      }),
-      update: vi.fn(async (id: number, props: { active?: boolean; url?: string }) => {
+      })),
+      update: vi.fn(resolved((id: number, props: { active?: boolean; url?: string }) => {
         const tab = controls.tabs.find((candidate) => {
           return candidate.id === id;
         });
@@ -331,20 +363,20 @@ export const installBrowserFake = (): Controls => {
           }
           tab.active = props.active;
         }
-        return tab ?? controls.tabs[0]!;
-      }),
+        return present(tab ?? controls.tabs[0], 'a tab to update');
+      })),
     },
 
     windows: {
       WINDOW_ID_CURRENT: -2,
-      create: vi.fn(async () => {
+      create: vi.fn(resolved(() => {
         const tab = fakeTab({ id: 200, url: 'about:blank', windowId: 20 });
         controls.tabs.push(tab);
         return { id: 20, tabs: [tab] };
-      }),
-      update: vi.fn(async () => {
+      })),
+      update: vi.fn(resolved(() => {
         return {};
-      }),
+      })),
     },
 
     // No `tabGroups`: Firefox's is recent and may not be there, and enforcement must never depend

@@ -7,21 +7,44 @@ import {
   vi,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import {
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
-} from '@mocks';
-
-import { CommandFailure } from '@protocol';
+} from '@mocks/index';
 
 import { captureFrame, gifCreator } from './gif';
 
-import type { Controls } from '@mocks';
+import type { JsonValue } from '@lib/protocol';
+import type { Controls } from '@mocks/index';
 
 interface StoredSession {
-  frames: unknown[];
+  frames: JsonValue[];
   recording: boolean;
+}
+
+/**
+ * The slice of a 2D context `gif.ts` actually touches. Named rather than left as `unknown`: this is the surface the
+ * production code depends on, so a method it starts calling that the fake does not have becomes a type error here
+ * instead of a runtime one inside a test. `| null` at each site because that is what the real `getContext` answers
+ * when it cannot allocate, which one case below exercises.
+ */
+interface FakeContext2D {
+  arc: (x: number, y: number, radius: number) => void;
+  beginPath: () => void;
+  clearRect: () => void;
+  drawImage: () => void;
+  fillRect: () => void;
+  fillStyle: string;
+  fillText: () => void;
+  font: string;
+  getImageData: () => { data: Uint8ClampedArray };
+  lineWidth: number;
+  measureText: () => { width: number };
+  stroke: () => void;
+  strokeStyle: string;
 }
 
 let browserFake: Controls;
@@ -41,7 +64,7 @@ const stubWorkerGraphics = (): void => {
       canvasSizes.push([width, height]);
     }
 
-    getContext = (): unknown => {
+    getContext = (): FakeContext2D | null => {
       return {
         arc: vi.fn((x: number, y: number, radius: number) => {
           painted.push('arc');
@@ -290,7 +313,7 @@ describe('export', () => {
   it('reports a canvas it cannot draw on', async () => {
     await record(1);
     vi.stubGlobal('OffscreenCanvas', class {
-      getContext = (): unknown => {
+      getContext = (): FakeContext2D | null => {
         return null;
       };
     });

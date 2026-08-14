@@ -8,7 +8,9 @@ import {
   it,
 } from 'vitest';
 
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
+
+import { present } from '@mocks/present';
 
 import {
   isInteractive,
@@ -47,22 +49,22 @@ beforeEach(() => {
 describe('roleOf', () => {
   it('prefers an explicit role over the implicit one', () => {
     render('<div role="alert">!</div>');
-    expect(roleOf(document.querySelector('div')!)).toBe('alert');
+    expect(roleOf(present(document.querySelector('div')))).toBe('alert');
   });
 
   it('maps input types the way Chrome does', () => {
     render('<input type="checkbox"><input type="file"><input type="submit"><input type="email">');
     const [checkbox, file, submit, email] = [...document.querySelectorAll('input')];
 
-    expect(roleOf(checkbox!)).toBe('checkbox');
-    expect(roleOf(file!)).toBe('button');
-    expect(roleOf(submit!)).toBe('button');
-    expect(roleOf(email!)).toBe('textbox');
+    expect(roleOf(present(checkbox))).toBe('checkbox');
+    expect(roleOf(present(file))).toBe('button');
+    expect(roleOf(present(submit))).toBe('button');
+    expect(roleOf(present(email))).toBe('textbox');
   });
 
   it('falls back to generic for an unremarkable element', () => {
     render('<span>hi</span>');
-    expect(roleOf(document.querySelector('span')!)).toBe('generic');
+    expect(roleOf(present(document.querySelector('span')))).toBe('generic');
   });
 });
 
@@ -71,79 +73,79 @@ describe('isSensitive', () => {
     render('<input type="password"><input type="hidden"><input type="text">');
     const [password, hidden, text] = [...document.querySelectorAll('input')];
 
-    expect(isSensitive(password!)).toBe(true);
-    expect(isSensitive(hidden!)).toBe(true);
-    expect(isSensitive(text!)).toBe(false);
+    expect(isSensitive(present(password))).toBe(true);
+    expect(isSensitive(present(hidden))).toBe(true);
+    expect(isSensitive(present(text))).toBe(false);
   });
 
   it('catches the autocomplete hints that name a secret', () => {
     for (const hint of ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc', 'cc-exp-year']) {
       render(`<input autocomplete="${hint}">`);
-      expect(isSensitive(document.querySelector('input')!)).toBe(true);
+      expect(isSensitive(present(document.querySelector('input')))).toBe(true);
     }
   });
 
   it('leaves ordinary autocomplete hints alone', () => {
     render('<input autocomplete="email">');
-    expect(isSensitive(document.querySelector('input')!)).toBe(false);
+    expect(isSensitive(present(document.querySelector('input')))).toBe(false);
   });
 });
 
 describe('nameOf', () => {
   it('reads aria-label before anything else', () => {
     render('<button aria-label="Close" title="Nope">x</button>');
-    expect(nameOf(document.querySelector('button')!)).toBe('Close');
+    expect(nameOf(present(document.querySelector('button')))).toBe('Close');
   });
 
   it('falls through placeholder, title and alt in order', () => {
     render('<input placeholder="Search"><img title="A title"><img alt="Alt text">');
-    expect(nameOf(document.querySelector('input')!)).toBe('Search');
-    expect(nameOf(document.querySelectorAll('img')[0]!)).toBe('A title');
-    expect(nameOf(document.querySelectorAll('img')[1]!)).toBe('Alt text');
+    expect(nameOf(present(document.querySelector('input')))).toBe('Search');
+    expect(nameOf(present(document.querySelectorAll('img')[0]))).toBe('A title');
+    expect(nameOf(present(document.querySelectorAll('img')[1]))).toBe('Alt text');
   });
 
   it('uses an associated label', () => {
     render('<label for="e">Email address</label><input id="e">');
-    expect(nameOf(document.querySelector('input')!)).toBe('Email address');
+    expect(nameOf(present(document.querySelector('input')))).toBe('Email address');
   });
 
   it('prefers the label over the example sitting in the placeholder', () => {
     render('<label for="e">Email address</label><input id="e" placeholder="you@example.com">');
-    expect(nameOf(document.querySelector('input')!)).toBe('Email address');
+    expect(nameOf(present(document.querySelector('input')))).toBe('Email address');
   });
 
   it('takes only direct text, not every descendant', () => {
     render('<div>outer<span>inner</span></div>');
-    expect(nameOf(document.querySelector('div')!)).toBe('outer');
+    expect(nameOf(present(document.querySelector('div')))).toBe('outer');
   });
 
   it('ignores stray text shorter than three characters', () => {
     render('<div>ab</div>');
-    expect(nameOf(document.querySelector('div')!)).toBe('');
+    expect(nameOf(present(document.querySelector('div')))).toBe('');
   });
 
   it('names a submit button by its value', () => {
     render('<input type="submit" value="Send it">');
-    expect(nameOf(document.querySelector('input')!)).toBe('Send it');
+    expect(nameOf(present(document.querySelector('input')))).toBe('Send it');
   });
 
   it('names a text input by its value when it is short', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.value = 'typed so far';
     expect(nameOf(input)).toBe('typed so far');
   });
 
   it('does not name a text input by a very long value', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.value = 'x'.repeat(60);
     expect(nameOf(input)).toBe('');
   });
 
   it('redacts the value of a password field', () => {
     render('<input type="password">');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.value = 'hunter2';
 
     expect(nameOf(input)).toBe('[value redacted]');
@@ -152,19 +154,19 @@ describe('nameOf', () => {
 
   it('says nothing at all about an empty password field', () => {
     render('<input type="password">');
-    expect(nameOf(document.querySelector('input')!)).toBe('');
+    expect(nameOf(present(document.querySelector('input')))).toBe('');
   });
 
   it('redacts a card number field named only by autocomplete', () => {
     render('<input autocomplete="cc-number">');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.value = '4111111111111111';
     expect(nameOf(input)).toBe('[value redacted]');
   });
 
   it('redacts a sensitive textarea', () => {
     render('<textarea autocomplete="one-time-code"></textarea>');
-    const area = document.querySelector('textarea')!;
+    const area = present(document.querySelector('textarea'));
     area.value = '123456';
 
     expect(nameOf(area)).toBe('[value redacted]');
@@ -174,29 +176,29 @@ describe('nameOf', () => {
 
   it('names a select by its selected option', () => {
     render('<select><option value="a">Apple</option><option value="b" selected>Banana</option></select>');
-    expect(nameOf(document.querySelector('select')!)).toBe('Banana');
+    expect(nameOf(present(document.querySelector('select')))).toBe('Banana');
   });
 
   it('redacts a sensitive select with no other name', () => {
     render('<select autocomplete="cc-exp-month"><option selected>07</option></select>');
-    expect(nameOf(document.querySelector('select')!)).toBe('[value redacted]');
+    expect(nameOf(present(document.querySelector('select')))).toBe('[value redacted]');
   });
 
   it('prefers a label over redaction for a sensitive select', () => {
     render('<label for="m">Expiry</label>'
       + '<select id="m" autocomplete="cc-exp-month"><option selected>07</option></select>');
-    expect(nameOf(document.querySelector('select')!)).toBe('Expiry');
+    expect(nameOf(present(document.querySelector('select')))).toBe('Expiry');
   });
 
   it('names a heading by its whole subtree, capped', () => {
     render(`<h1>Head <em>line</em></h1><h2>${'y'.repeat(200)}</h2>`);
-    expect(nameOf(document.querySelector('h1')!)).toBe('Head line');
-    expect(nameOf(document.querySelector('h2')!)).toHaveLength(100);
+    expect(nameOf(present(document.querySelector('h1')))).toBe('Head line');
+    expect(nameOf(present(document.querySelector('h2')))).toHaveLength(100);
   });
 
   it('leaves an unlabelled image nameless', () => {
     render('<img src="x.png">');
-    expect(nameOf(document.querySelector('img')!)).toBe('');
+    expect(nameOf(present(document.querySelector('img')))).toBe('');
   });
 });
 
@@ -208,9 +210,9 @@ describe('isInteractive', () => {
 
     const selectors = ['a', 'button', 'details', 'summary', '[onclick]', '[tabindex]', '[role]', '[contenteditable]'];
     for (const selector of selectors) {
-      expect(isInteractive(document.querySelector(selector)!)).toBe(true);
+      expect(isInteractive(present(document.querySelector(selector)))).toBe(true);
     }
-    expect(isInteractive(document.querySelector('p')!)).toBe(false);
+    expect(isInteractive(present(document.querySelector('p')))).toBe(false);
   });
 });
 
@@ -220,10 +222,10 @@ describe('isVisible', () => {
       + '<div style="opacity:0">c</div><div>d</div>');
     const [none, hidden, transparent, shown] = [...document.querySelectorAll('div')];
 
-    expect(isVisible(none!)).toBe(false);
-    expect(isVisible(hidden!)).toBe(false);
-    expect(isVisible(transparent!)).toBe(false);
-    expect(isVisible(shown!)).toBe(true);
+    expect(isVisible(present(none))).toBe(false);
+    expect(isVisible(present(hidden))).toBe(false);
+    expect(isVisible(present(transparent))).toBe(false);
+    expect(isVisible(present(shown))).toBe(true);
   });
 });
 
@@ -314,7 +316,7 @@ describe('readPage', () => {
 
   it('drops elements outside the viewport when filtering', () => {
     render('<button>Below</button>');
-    document.querySelector('button')!.getBoundingClientRect = () => {
+    present(document.querySelector('button')).getBoundingClientRect = () => {
       return { bottom: 9000, height: 20, left: 0, right: 20, toJSON: () => {
         return {};
       }, top: 8980, width: 20, x: 0, y: 8980 };
@@ -390,13 +392,13 @@ describe('refs', () => {
 
   it('resolves a ref back to its element', () => {
     render('<button>Save</button>');
-    const ref = /\[(ref_\d+)\]/.exec(readPage(document).pageContent)![1]!;
+    const ref = present(present(/\[(ref_\d+)\]/.exec(readPage(document).pageContent))[1]);
     expect(resolveRef(ref)).toBe(document.querySelector('button'));
   });
 
   it('refuses a ref whose element has gone, in Chrome\'s words', () => {
     render('<button>Save</button>');
-    const ref = /\[(ref_\d+)\]/.exec(readPage(document).pageContent)![1]!;
+    const ref = present(present(/\[(ref_\d+)\]/.exec(readPage(document).pageContent))[1]);
     render('<p>replaced</p>');
 
     expect(() => {
@@ -415,10 +417,10 @@ describe('refs', () => {
 
   it('never reuses a number after a reset', () => {
     render('<button>One</button>');
-    const first = /\[ref_(\d+)\]/.exec(readPage(document).pageContent)![1]!;
+    const first = present(present(/\[ref_(\d+)\]/.exec(readPage(document).pageContent))[1]);
     resetRefs();
     render('<button>Two</button>');
-    const second = /\[ref_(\d+)\]/.exec(readPage(document).pageContent)![1]!;
+    const second = present(present(/\[ref_(\d+)\]/.exec(readPage(document).pageContent))[1]);
 
     expect(Number(second)).toBeGreaterThan(Number(first));
   });
@@ -435,14 +437,15 @@ describe('what the tree refuses to read', () => {
   });
 });
 
-const isThunk = (value: unknown): value is () => void => {
-  return typeof value === 'function';
-};
-
 const collectGarbage = async (): Promise<void> => {
   setFlagsFromString('--expose-gc');
-  const collect: unknown = runInNewContext('gc');
-  if (!isThunk(collect)) {
+
+  // `--expose-gc` either installs the collector on the new context or it does not, which is the whole of what can
+  // come back here; the check below is that the flag actually took.
+  const collect = runInNewContext('gc') as (() => void)
+    | undefined;
+
+  if (collect === undefined) {
     throw new Error('--expose-gc did not hand back a collector');
   }
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -456,7 +459,7 @@ const collectGarbage = async (): Promise<void> => {
 describe('the ref table', () => {
   it('sweeps out refs whose node has been garbage collected', async () => {
     render('<button>Doomed</button>');
-    const ref = /\[(ref_\d+)]/.exec(readPage(document).pageContent)![1]!;
+    const ref = present(present(/\[(ref_\d+)]/.exec(readPage(document).pageContent))[1]);
     render('');
     await collectGarbage();
 
@@ -489,7 +492,7 @@ describe('what earns a line of its own', () => {
 
   it('emits the element a focused read was pointed at, even one it would otherwise skip', () => {
     render('<div id="wrapper"><button>Inside</button></div>');
-    const wrapper = document.querySelector('#wrapper')!;
+    const wrapper = present(document.querySelector('#wrapper'));
     expect(readPage(document).pageContent).not.toContain('generic');
 
     const ref = refFor(wrapper);
@@ -503,8 +506,8 @@ describe('what earns a line of its own', () => {
 describe('a select the model has changed', () => {
   it('is named by the option that is selected now, not the one the markup shipped with', () => {
     render('<select><option value="a" selected>Apple</option><option value="b">Banana</option></select>');
-    const select = document.querySelector('select')!;
-    select.options[1]!.selected = true;
+    const select = present(document.querySelector('select'));
+    present(select.options[1]).selected = true;
 
     expect(nameOf(select)).toBe('Banana');
     expect(readPage(document).pageContent).toContain('combobox "Banana"');

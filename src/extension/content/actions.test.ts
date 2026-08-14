@@ -7,7 +7,9 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
+
+import { present } from '@mocks/present';
 
 import { refFor, resetRefs } from './accessibilityTree';
 import {
@@ -28,7 +30,7 @@ const render = (html: string): void => {
 };
 
 const refOf = (selector: string): string => {
-  return refFor(document.querySelector(selector)!);
+  return refFor(present(document.querySelector(selector)));
 };
 
 const boxAt = (element: Element, left: number, top: number, size = 20): void => {
@@ -98,14 +100,14 @@ describe('modifierFlags', () => {
 describe('place', () => {
   it('resolves a ref to the centre of its box', async () => {
     render('<button>Save</button>');
-    boxAt(document.querySelector('button')!, 100, 50);
+    boxAt(present(document.querySelector('button')), 100, 50);
 
     await expect(place({ ref: refOf('button') })).resolves.toMatchObject({ x: 110, y: 60 });
   });
 
   it('takes a coordinate at face value', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     placeAt(new Map([['7,9', button]]));
 
     await expect(place({ point: [7, 9] })).resolves.toEqual({ element: button, x: 7, y: 9 });
@@ -119,7 +121,7 @@ describe('place', () => {
 describe('click', () => {
   it('fires the full pointer and mouse sequence', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     const seen = record(button, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
 
     await click({ ref: refOf('button') });
@@ -129,7 +131,7 @@ describe('click', () => {
 
   it('clicks at a coordinate, on whatever is under it', async () => {
     render('<a href="#">Link</a>');
-    const link = document.querySelector('a')!;
+    const link = present(document.querySelector('a'));
     placeAt(new Map([['40,60', link]]));
     const seen = record(link, ['click']);
 
@@ -141,7 +143,7 @@ describe('click', () => {
 
   it('clicks an SVG node, which takes no focus', async () => {
     render('<svg><circle r="4"></circle></svg>');
-    const circle = document.querySelector('circle')!;
+    const circle = present(document.querySelector('circle'));
     placeAt(new Map([['5,5', circle]]));
     const seen = record(circle, ['click']);
 
@@ -152,7 +154,7 @@ describe('click', () => {
 
   it('reports the coordinate it clicked at on the event', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     boxAt(button, 200, 300);
     let point = { x: 0, y: 0 };
     button.addEventListener('click', (event) => {
@@ -165,7 +167,7 @@ describe('click', () => {
 
   it('carries modifiers onto the event', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     let event: MouseEvent | undefined;
     button.addEventListener('click', (received) => {
       event = received;
@@ -179,7 +181,7 @@ describe('click', () => {
 
   it('sends contextmenu rather than click for a right button', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     const seen = record(button, ['click', 'contextmenu']);
 
     await click({ button: 'right', ref: refOf('button') });
@@ -189,7 +191,7 @@ describe('click', () => {
 
   it('repeats and numbers a multiple click', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     const details: number[] = [];
     button.addEventListener('click', (event) => {
       if (event instanceof MouseEvent) {
@@ -216,7 +218,7 @@ describe('click', () => {
 
   it('does not apply the visibility check to a coordinate, which came from a picture', async () => {
     render('<button style="display:none">Odd</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     placeAt(new Map([['1,1', button]]));
 
     await expect(click({ point: [1, 1] })).resolves.toMatchObject({ clicked: true });
@@ -226,7 +228,7 @@ describe('click', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     render('<button>Save</button>');
-    const seen = record(document.querySelector('button')!, ['mousemove', 'click']);
+    const seen = record(present(document.querySelector('button')), ['mousemove', 'click']);
 
     const pending = click({ ref: refOf('button') });
     await vi.advanceTimersByTimeAsync(200);
@@ -241,7 +243,7 @@ describe('click', () => {
 describe('hover', () => {
   it('moves the pointer over an element without pressing', async () => {
     render('<div id="menu">Menu</div>');
-    const menu = document.querySelector('#menu')!;
+    const menu = present(document.querySelector('#menu'));
     const seen = record(menu, ['pointerover', 'mouseover', 'mousemove', 'click']);
 
     await hover({ ref: refOf('#menu') });
@@ -251,7 +253,7 @@ describe('hover', () => {
 
   it('fires the enter events a menu opens on, which do not bubble and so are not mouseover', async () => {
     render('<div id="menu">Menu</div>');
-    const menu = document.querySelector('#menu')!;
+    const menu = present(document.querySelector('#menu'));
     const seen = record(menu, ['pointerenter', 'mouseenter']);
 
     await hover({ ref: refOf('#menu') });
@@ -261,7 +263,7 @@ describe('hover', () => {
 
   it('arrives on an element the same way before a click, so a hover menu is open by then', async () => {
     render('<button id="target">Go</button>');
-    const target = document.querySelector('#target')!;
+    const target = present(document.querySelector('#target'));
     const seen = record(target, ['mouseenter', 'click']);
 
     await click({ ref: refOf('#target') });
@@ -273,7 +275,7 @@ describe('hover', () => {
 describe('drag', () => {
   it('interpolates moves between press and release', async () => {
     render('<div id="handle">Handle</div>');
-    const handle = document.querySelector('#handle')!;
+    const handle = present(document.querySelector('#handle'));
     placeAt(new Map([['0,0', handle], ['100,0', handle]]));
 
     const moves: number[] = [];
@@ -292,8 +294,8 @@ describe('drag', () => {
 
   it('releases on whatever is under the end point', async () => {
     render('<div id="from">A</div><div id="to">B</div>');
-    const from = document.querySelector('#from')!;
-    const to = document.querySelector('#to')!;
+    const from = present(document.querySelector('#from'));
+    const to = present(document.querySelector('#to'));
     placeAt(new Map([['0,0', from], ['50,50', to]]));
     const released = record(to, ['mouseup']);
 
@@ -305,7 +307,7 @@ describe('drag', () => {
 describe('type', () => {
   it('types into whichever element has focus', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.focus();
 
     type({ text: 'hello' });
@@ -315,7 +317,7 @@ describe('type', () => {
 
   it('fires an input event per character, which is what React listens for', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     let inputs = 0;
     input.addEventListener('input', () => {
       inputs += 1;
@@ -328,7 +330,7 @@ describe('type', () => {
 
   it('appends to what the field already holds', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.value = 'old';
     input.focus();
 
@@ -338,7 +340,7 @@ describe('type', () => {
 
   it('writes into a contenteditable host', () => {
     render('<div id="editor" contenteditable="true" tabindex="0"></div>');
-    const editor = document.querySelector<HTMLElement>('#editor')!;
+    const editor = present(document.querySelector<HTMLElement>('#editor'));
     Object.defineProperty(editor, 'isContentEditable', { value: true });
     editor.focus();
 
@@ -350,7 +352,7 @@ describe('type', () => {
 describe('pressKey', () => {
   it('sends a key to the focused element', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.focus();
     const keys: string[] = [];
     input.addEventListener('keydown', (event) => {
@@ -363,7 +365,7 @@ describe('pressKey', () => {
 
   it('sends a space-separated sequence in order', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.focus();
     const keys: string[] = [];
     input.addEventListener('keydown', (event) => {
@@ -376,7 +378,7 @@ describe('pressKey', () => {
 
   it('splits a shortcut into its key and its modifiers', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.focus();
     let event: KeyboardEvent | undefined;
     input.addEventListener('keydown', (received) => {
@@ -391,7 +393,7 @@ describe('pressKey', () => {
 
   it('repeats the sequence', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     input.focus();
     let downs = 0;
     input.addEventListener('keydown', () => {
@@ -408,7 +410,7 @@ describe('pressKey', () => {
 describe('formInput', () => {
   it('sets a text field and tells the page', () => {
     render('<input>');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     const seen = record(input, ['input', 'change']);
 
     expect(formInput({ ref: refOf('input'), value: 'typed' })).toEqual({ set: true });
@@ -420,12 +422,12 @@ describe('formInput', () => {
     render('<input>');
     formInput({ ref: refOf('input'), value: 42 });
 
-    expect((document.querySelector('input')!).value).toBe('42');
+    expect((present(document.querySelector('input'))).value).toBe('42');
   });
 
   it('ticks and unticks a checkbox from a boolean', () => {
     render('<input type="checkbox">');
-    const box = document.querySelector('input')!;
+    const box = present(document.querySelector('input'));
     const ref = refOf('input');
 
     expect(formInput({ ref, value: true })).toEqual({ checked: true });
@@ -457,14 +459,14 @@ describe('formInput', () => {
     render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
     formInput({ ref: refOf('select'), value: 'b' });
 
-    expect((document.querySelector('select')!).value).toBe('b');
+    expect((present(document.querySelector('select'))).value).toBe('b');
   });
 
   it('chooses an option by its label, which is what a tree shows', () => {
     render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
     formInput({ ref: refOf('select'), value: 'Banana' });
 
-    expect((document.querySelector('select')!).value).toBe('b');
+    expect((present(document.querySelector('select'))).value).toBe('b');
   });
 
   it('refuses an option that is not there', () => {
@@ -505,11 +507,11 @@ describe('scroll', () => {
 
   it('scrolls the nearest scrollable box under the point, not the page', () => {
     render('<div id="pane"><p>tall</p></div>');
-    const pane = document.querySelector('#pane')!;
+    const pane = present(document.querySelector('#pane'));
     Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 900 });
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 100 });
     pane.scrollTop = 0;
-    placeAt(new Map([['10,10', document.querySelector('p')!]]));
+    placeAt(new Map([['10,10', present(document.querySelector('p'))]]));
 
     expect(scroll({ direction: 'down', point: [10, 10] })).toMatchObject({ scrollTop: 300 });
   });
@@ -518,7 +520,7 @@ describe('scroll', () => {
     render('<p>flat</p>');
     const by = vi.fn();
     window.scrollBy = by;
-    placeAt(new Map([['10,10', document.querySelector('p')!]]));
+    placeAt(new Map([['10,10', present(document.querySelector('p'))]]));
 
     scroll({ direction: 'down', point: [10, 10] });
     expect(by).toHaveBeenCalled();
@@ -536,7 +538,7 @@ describe('scroll', () => {
 describe('scrollTo', () => {
   it('brings a ref into view and reports where it landed', async () => {
     render('<button>Far away</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     boxAt(button, 10, 20);
     const into = vi.fn();
     button.scrollIntoView = into;
@@ -553,13 +555,13 @@ describe('a field with no value setter on its prototype', () => {
 
     try {
       render('<input>');
-      const input = document.querySelector('input')!;
+      const input = present(document.querySelector('input'));
 
       formInput({ ref: refOf('input'), value: 'assigned' });
       expect(input.value).toBe('assigned');
     }
     finally {
-      Object.defineProperty(HTMLInputElement.prototype, 'value', original!);
+      Object.defineProperty(HTMLInputElement.prototype, 'value', present(original));
     }
   });
 });
@@ -567,7 +569,7 @@ describe('a field with no value setter on its prototype', () => {
 describe('the remaining corners', () => {
   it('types into a textarea, whose value setter lives on its own prototype', () => {
     render('<textarea></textarea>');
-    const area = document.querySelector('textarea')!;
+    const area = present(document.querySelector('textarea'));
     area.focus();
 
     type({ text: 'a note' });
@@ -590,7 +592,7 @@ describe('the remaining corners', () => {
 
   it('defaults an unrecognised mouse button to the left one', async () => {
     render('<button>Save</button>');
-    const seen = record(document.querySelector('button')!, ['click']);
+    const seen = record(present(document.querySelector('button')), ['click']);
 
     await click({ button: 'middle', ref: refOf('button') });
     expect(seen).toEqual(['click']);

@@ -3,8 +3,8 @@ import { respond } from './dispatch';
 import { setBusy } from './indicator';
 import { installObservers } from './observers';
 
-import type { ContentResponse } from '@protocol';
-import type { ContentRequest } from '@tools';
+import type { ContentResponse } from '@lib/protocol';
+import type { ContentRequest } from '@lib/tools';
 
 installObservers();
 

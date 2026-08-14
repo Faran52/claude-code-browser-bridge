@@ -17,13 +17,19 @@ import {
   vi,
 } from 'vitest';
 
-import { isCommand } from '@protocol';
+import { isCommand } from '@lib/protocol';
+
+import { present } from '@mocks/present';
 
 import { Credential } from './credential';
 import { createHttpServer, parseTarget } from './httpServer';
 import { CommandQueue } from './queue';
 
-import type { Command } from '@protocol';
+import type {
+  Command,
+  JsonObject,
+  JsonValue,
+} from '@lib/protocol';
 
 const EXTENSION_ORIGIN = 'moz-extension://11111111-2222-3333-4444-555555555555';
 
@@ -117,7 +123,7 @@ describe('routes', () => {
 describe('command round trip', () => {
   it('carries a command down the stream and a result back up', async () => {
     const stream = await fetch(`${base}/events?token=${token}`);
-    const reader = stream.body!.getReader();
+    const reader = present(stream.body).getReader();
     const decoder = new TextDecoder();
 
     const pending = queue.submit('browser_tabs', {}, 5000);
@@ -157,7 +163,7 @@ const openEvents = async (headers: Record<string, string> = {}): Promise<{
 }> => {
   const controller = new AbortController();
   const response = await fetch(`${base}/events?token=${token}`, { headers, signal: controller.signal });
-  const reader = response.body!.getReader();
+  const reader = present(response.body).getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let cursor = 0;
@@ -218,11 +224,11 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const health = async (): Promise<unknown> => {
-  return await (await fetch(`${base}/health`, { headers: auth() })).json();
+const health = async (): Promise<JsonValue> => {
+  return await (await fetch(`${base}/health`, { headers: auth() })).json() as JsonValue;
 };
 
-const postResult = async (body: unknown): Promise<Response> => {
+const postResult = async (body: JsonValue): Promise<Response> => {
   return await fetch(`${base}/result`, {
     body: typeof body === 'string' ? body : JSON.stringify(body),
     headers: { ...auth(), 'Content-Type': 'application/json' },
@@ -373,8 +379,14 @@ describe('resilience', () => {
     expect(await health()).toMatchObject({ connected: false });
   });
 
+  // A cycle rather than a bigint: `args` is typed as what the wire carries now, so a bigint cannot reach here from
+  // any caller, while a self-reference is a legal `JsonValue` that `JSON.stringify` still throws on. Same defence,
+  // and the realistic shape of it.
   it('survives a command that cannot be serialised, keeping the stream for the next one', async () => {
-    const pending = queue.submit('browser_tabs', { unserialisable: 1n }, 500);
+    const cyclic: JsonObject = {};
+    cyclic.self = cyclic;
+
+    const pending = queue.submit('browser_tabs', cyclic, 500);
     const stream = await openEvents();
 
     await expect(pending).resolves.toMatchObject({ ok: false });

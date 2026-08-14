@@ -9,9 +9,15 @@ import {
   it,
 } from 'vitest';
 
+import { fieldOf } from '@lib/protocol';
+
 import { createImageStore, writeGif } from './images';
 
-import type { Part, Result } from '@protocol';
+import type {
+  JsonValue,
+  Part,
+  Result,
+} from '@lib/protocol';
 
 const PNG = Buffer.from('a tiny picture').toString('base64');
 
@@ -127,9 +133,8 @@ describe('resolve', () => {
 });
 
 const pathOf = (result: Result): string => {
-  const path: unknown = result.ok && typeof result.data === 'object' && result.data !== null
-    ? Reflect.get(result.data, 'path')
-    : undefined;
+  const path = result.ok ? fieldOf(result.data, 'path') : undefined;
+
   if (typeof path !== 'string') {
     throw new Error('the result carried no path');
   }
@@ -137,7 +142,7 @@ const pathOf = (result: Result): string => {
 };
 
 describe('writeGif', () => {
-  const encoded = (frames: unknown = 3): Result => {
+  const encoded = (frames: JsonValue = 3): Result => {
     return { data: { base64: Buffer.from('GIF89a').toString('base64'), frames }, id: 'g1', ok: true };
   };
 

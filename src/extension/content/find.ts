@@ -8,6 +8,8 @@ import {
   roleOf,
 } from './accessibilityTree';
 
+import type { JsonObject } from '@lib/protocol';
+
 interface Candidate {
   element: Element;
   name: string;
@@ -21,7 +23,7 @@ interface Scored {
   score: number;
 }
 
-export interface FindResult {
+export interface FindResult extends JsonObject {
   error?: string;
   output?: string;
 }

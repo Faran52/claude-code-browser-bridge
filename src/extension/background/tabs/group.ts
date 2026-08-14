@@ -1,7 +1,9 @@
 // Enforcement is a tab-id set in session storage, which works everywhere; tabs.group() is decoration on top.
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { readSession, writeSession } from '../../storage';
+
+import type { JsonValue } from '@lib/protocol';
 
 export interface GroupContext {
   created: boolean;
@@ -15,7 +17,8 @@ interface Groupable {
 
 const KEY = 'groupTabs';
 
-const isList = (value: unknown): value is unknown[] => {
+// The stored value is whatever was written to `browser.storage`, which is JSON; only its arrayness matters here.
+const isList = (value: JsonValue): value is JsonValue[] => {
   return Array.isArray(value);
 };
 
@@ -68,7 +71,8 @@ const isGroupable = (value: unknown): value is Groupable => {
 
 // Decoration for the tab strip, never what decides which tabs the agent may touch.
 const groupVisually = async (tabIds: number[]): Promise<void> => {
-  const api: unknown = Reflect.get(browser, 'tabGroups');
+  // Absent on Firefox, so this is a feature test rather than a payload read.
+  const api = Reflect.get(browser, 'tabGroups');
   if (!isGroupable(api) || tabIds.length === 0) {
     return;
   }

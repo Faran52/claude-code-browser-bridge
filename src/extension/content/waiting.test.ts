@@ -7,9 +7,16 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { waitFor } from './waiting';
+
+import type { Waited } from './waiting';
+
+// Either outcome, named: `waitFor` resolves with a `Waited` and rejects with a `CommandFailure`, so the union is
+// what settling it actually produces. Rethrowing anything else keeps an unexpected throw visible instead of
+// reporting it as a failed wait.
+type Settled = CommandFailure | Waited;
 
 const network = vi.hoisted(() => {
   return { inFlight: 0, quietAt: 0 };
@@ -50,23 +57,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const settle = async (args: Parameters<typeof waitFor>[0]): Promise<unknown> => {
+const settle = async (args: Parameters<typeof waitFor>[0]): Promise<Settled> => {
   try {
     return await waitFor(args);
   }
   catch (error) {
-    return error;
+    if (error instanceof CommandFailure) {
+      return error;
+    }
+    throw error;
   }
 };
 
-const asFailure = (outcome: unknown): CommandFailure => {
+const asFailure = (outcome: Settled): CommandFailure => {
   if (outcome instanceof CommandFailure) {
     return outcome;
   }
-  throw new Error(`expected a CommandFailure, got ${String(outcome)}`);
+  throw new Error(`expected a CommandFailure, got ${JSON.stringify(outcome)}`);
 };
 
-const failureOf = async (pending: Promise<unknown>, ms = 10_000): Promise<CommandFailure> => {
+const failureOf = async (pending: Promise<Settled>, ms = 10_000): Promise<CommandFailure> => {
   await vi.advanceTimersByTimeAsync(ms);
   return asFailure(await pending);
 };

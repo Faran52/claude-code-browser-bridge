@@ -1,6 +1,8 @@
+import type { JsonObject } from '@lib/protocol';
+
 // Automation overlay in a closed shadow root, so page CSS cannot reach it.
 
-export interface Concealed {
+export interface Concealed extends JsonObject {
   indicator: 'hidden' | 'visible';
 }
 

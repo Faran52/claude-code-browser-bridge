@@ -1,13 +1,17 @@
 // 32-bit length then that many UTF-8 JSON bytes. The protocol says native order; Firefox ships only little-endian.
+//
+// `JsonValue` throughout: the payload here is the body of a `JSON.stringify`/`JSON.parse` round trip by definition,
+// so nothing else can be framed or come back out.
+import type { JsonValue } from '@lib/protocol';
 
 export interface Decoded {
-  messages: unknown[];
+  messages: JsonValue[];
   rest: Buffer;
 }
 
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
-export const encode = (value: unknown): Buffer => {
+export const encode = (value: JsonValue): Buffer => {
   const body = Buffer.from(JSON.stringify(value), 'utf8');
   const header = Buffer.alloc(4);
   header.writeUInt32LE(body.length, 0);
@@ -16,7 +20,7 @@ export const encode = (value: unknown): Buffer => {
 
 // stdin arrives in arbitrary chunks, so callers hand `rest` back with the next one.
 export const decode = (buffer: Buffer): Decoded => {
-  const messages: unknown[] = [];
+  const messages: JsonValue[] = [];
   let offset = 0;
 
   while (buffer.length - offset >= 4) {
@@ -27,7 +31,7 @@ export const decode = (buffer: Buffer): Decoded => {
     if (buffer.length - offset - 4 < length) {
       break;
     }
-    messages.push(JSON.parse(buffer.toString('utf8', offset + 4, offset + 4 + length)));
+    messages.push(JSON.parse(buffer.toString('utf8', offset + 4, offset + 4 + length)) as JsonValue);
     offset += 4 + length;
   }
 

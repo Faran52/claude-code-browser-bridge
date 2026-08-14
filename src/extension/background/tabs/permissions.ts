@@ -1,4 +1,4 @@
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { originOf, readOriginPolicy } from '../../origin-policy';
 import { isString, readManaged } from '../../storage';

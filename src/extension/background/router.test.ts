@@ -11,19 +11,17 @@ import {
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
-} from '@mocks';
+} from '@mocks/index';
 
-import type { Controls } from '@mocks';
-import type { Result } from '@protocol';
+import type { JsonValue, Result } from '@lib/protocol';
+import type { Controls } from '@mocks/index';
 
 const captured = vi.fn();
 
 vi.mock('./screenshot', async (original) => {
   return {
     ...await original<typeof import('./screenshot')>(),
-    capture: (...args: unknown[]): unknown => {
-      return captured(...args);
-    },
+    capture: captured,
   };
 });
 
@@ -32,12 +30,13 @@ const { recall, rememberViewport } = await import('./screenshot');
 
 let browserFake: Controls;
 
-const run = (tool: string, args: unknown = {}): Promise<Result> => {
+const run = (tool: string, args: JsonValue = {}): Promise<Result> => {
   return dispatch({ args, id: 'c1', tool });
 };
 
+// `null`, not `undefined`: the wire is JSON, so an absent argument object arrives as null.
 const runBare = (tool: string): Promise<Result> => {
-  return dispatch({ args: undefined, id: 'c1', tool });
+  return dispatch({ args: null, id: 'c1', tool });
 };
 
 const errorOf = async (result: Promise<Result>): Promise<string> => {
@@ -101,9 +100,9 @@ describe('dispatch', () => {
   });
 
   it('stringifies a thrown non-Error', async () => {
-    vi.spyOn(browser.storage.session, 'get').mockImplementationOnce(() => {
-      throw 'a bare string';
-    });
+    // Rejected, not thrown, and deliberately not an Error: this proves the router stringifies whatever it catches,
+    // and a rejected promise is how an async storage call actually fails.
+    vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce('a bare string');
 
     const result = await run('tabs_context_mcp');
     expect(result.ok ? '' : result.error.message).toBe('a bare string');

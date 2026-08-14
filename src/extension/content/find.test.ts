@@ -5,6 +5,8 @@ import {
   it,
 } from 'vitest';
 
+import { present } from '@mocks/present';
+
 import { resetRefs } from './accessibilityTree';
 import { find } from './find';
 
@@ -55,7 +57,7 @@ describe('find', () => {
 
   it('ranks an interactive match above an inert one', () => {
     render('<p>Checkout instructions</p><button>Checkout</button>');
-    const lines = find(document, 'checkout').output!.split('\n').filter((line) => {
+    const lines = present(find(document, 'checkout').output).split('\n').filter((line) => {
       return line.startsWith('- ');
     });
 
@@ -64,7 +66,7 @@ describe('find', () => {
 
   it('ranks a whole-phrase match first', () => {
     render('<button>Add</button><button>Cart empty</button><button>Add to cart</button>');
-    const lines = find(document, 'add to cart').output!.split('\n').filter((line) => {
+    const lines = present(find(document, 'add to cart').output).split('\n').filter((line) => {
       return line.startsWith('- ');
     });
 
@@ -81,7 +83,7 @@ describe('find', () => {
     const { output } = find(document, 'item');
 
     expect(output).toContain('Found 30 matching elements (showing first 20');
-    expect(output!.split('\n').filter((line) => {
+    expect(present(output).split('\n').filter((line) => {
       return line.startsWith('- ');
     })).toHaveLength(20);
   });
@@ -108,7 +110,7 @@ describe('find', () => {
 
   it('returns refs that resolve to the element found', () => {
     render('<button>Unique label</button>');
-    const ref = /(ref_\d+)/.exec(find(document, 'unique').output!)![1]!;
+    const ref = present(present(/(ref_\d+)/.exec(present(find(document, 'unique').output)))[1]);
 
     render('<button>Unique label</button>');
     expect(ref).toMatch(/^ref_\d+$/);

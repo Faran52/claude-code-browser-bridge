@@ -6,10 +6,10 @@ import {
   vi,
 } from 'vitest';
 
-import { installBrowserFake } from '@mocks';
+import { CommandFailure } from '@lib/protocol';
+import { parseCommand } from '@lib/tools';
 
-import { CommandFailure } from '@protocol';
-import { parseCommand } from '@tools';
+import { installBrowserFake, present } from '@mocks/index';
 
 import { refFor, resetRefs } from './accessibilityTree';
 import {
@@ -18,7 +18,7 @@ import {
   respond,
 } from './dispatch';
 
-import type { ContentResponse } from '@protocol';
+import type { ContentResponse, JsonObject } from '@lib/protocol';
 import type { CommandResult } from './dispatch';
 
 const render = (html: string): void => {
@@ -26,7 +26,7 @@ const render = (html: string): void => {
 };
 
 const refOf = (selector: string): string => {
-  return refFor(document.querySelector(selector)!);
+  return refFor(present(document.querySelector(selector)));
 };
 
 const placeAt = (hits: Map<string, Element>): void => {
@@ -35,7 +35,7 @@ const placeAt = (hits: Map<string, Element>): void => {
   };
 };
 
-const run = (tool: string, args: object): Promise<CommandResult> => {
+const run = (tool: string, args: JsonObject): Promise<CommandResult> => {
   const parsed = parseCommand(tool, args);
   if (!parsed.ok) {
     throw new Error(parsed.issues);
@@ -44,10 +44,10 @@ const run = (tool: string, args: object): Promise<CommandResult> => {
 };
 
 const outputOf = (result: CommandResult): string => {
-  return 'output' in result && result.output !== undefined ? result.output : '';
+  return 'output' in result && typeof result.output === 'string' ? result.output : '';
 };
 
-const errorOf = async (run: Promise<unknown>): Promise<string> => {
+const errorOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
   }
@@ -136,7 +136,7 @@ describe('computer', () => {
 
   it('clicks by coordinate and says where', async () => {
     render('<button>Save</button>');
-    placeAt(new Map([['12,34', document.querySelector('button')!]]));
+    placeAt(new Map([['12,34', present(document.querySelector('button'))]]));
 
     const result = await run('computer', {
       action: 'left_click',
@@ -171,12 +171,12 @@ describe('computer', () => {
 
   it('types into the focused field', async () => {
     render('<input>');
-    document.querySelector('input')!.focus();
+    present(document.querySelector('input')).focus();
 
     const result = await run('computer', { action: 'type', tabId: 1, text: 'hello' });
 
     expect(outputOf(result)).toBe('Typed "hello"');
-    expect((document.querySelector('input')!).value).toBe('hello');
+    expect((present(document.querySelector('input'))).value).toBe('hello');
   });
 
   it('requires text to type', async () => {
@@ -186,7 +186,7 @@ describe('computer', () => {
 
   it('presses keys and reports a repeat', async () => {
     render('<input>');
-    document.querySelector('input')!.focus();
+    present(document.querySelector('input')).focus();
 
     const once = await run('computer', { action: 'key', tabId: 1, text: 'Enter' });
     const many = await run('computer', {
@@ -208,7 +208,7 @@ describe('computer', () => {
   it('scrolls at a point in a direction', async () => {
     render('<p>flat</p>');
     window.scrollBy = vi.fn();
-    placeAt(new Map([['5,5', document.querySelector('p')!]]));
+    placeAt(new Map([['5,5', present(document.querySelector('p'))]]));
 
     await expect(run('computer', {
       action: 'scroll',
@@ -227,7 +227,7 @@ describe('computer', () => {
 
   it('drags between two points', async () => {
     render('<div id="h">Handle</div>');
-    const handle = document.querySelector('#h')!;
+    const handle = present(document.querySelector('#h'));
     placeAt(new Map([['0,0', handle], ['10,10', handle]]));
 
     const result = await run('computer', {
@@ -269,7 +269,7 @@ describe('the tools that act', () => {
     render('<input>');
     await run('form_input', { ref: refOf('input'), tabId: 1, value: 'typed' });
 
-    expect((document.querySelector('input')!).value).toBe('typed');
+    expect((present(document.querySelector('input'))).value).toBe('typed');
   });
 
   it('uploads bytes to a file input', async () => {
@@ -308,7 +308,7 @@ describe('page_info through the dispatcher', () => {
 describe('a right click', () => {
   it('opens the context menu rather than clicking', async () => {
     render('<button>Save</button>');
-    const button = document.querySelector('button')!;
+    const button = present(document.querySelector('button'));
     const seen: string[] = [];
     for (const name of ['click', 'contextmenu']) {
       button.addEventListener(name, () => {
@@ -334,7 +334,7 @@ describe('the internal page scroll', () => {
 });
 
 describe('respond', () => {
-  const answer = (tool: string, args: object): Promise<ContentResponse> => {
+  const answer = (tool: string, args: JsonObject): Promise<ContentResponse> => {
     const parsed = parseCommand(tool, args);
     if (!parsed.ok) {
       throw new Error(parsed.issues);

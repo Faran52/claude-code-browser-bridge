@@ -1,17 +1,18 @@
-import type { CommandError } from './protocol';
+import type { JsonObject } from '@lib/protocol';
+import type { CommandError, JsonValue } from './protocol';
 
 export type ContentResponse
-  = | { data: unknown; ok: true }
+  = | { data: JsonValue; ok: true }
     | { error: CommandError; ok: false };
 
-export interface ConsoleEntry {
+export interface ConsoleEntry extends JsonObject {
   at: number;
   level: string;
   text: string;
 }
 
 // method and status come from the fetch/XHR wrapper, initiatorType from PerformanceObserver. One set or the other.
-export interface NetworkEntry {
+export interface NetworkEntry extends JsonObject {
   at: number;
   durationMs: number;
   initiatorType?: string;

@@ -6,20 +6,26 @@ import {
   vi,
 } from 'vitest';
 
+import { isJsonObject } from '@lib/protocol';
+
 import { runDemo } from './demo';
 
-import type { Part, Result } from '@protocol';
-import type { ToolName } from '@tools';
+import type {
+  JsonValue,
+  Part,
+  Result,
+} from '@lib/protocol';
+import type { ToolName } from '@lib/tools';
 
 let said: string[];
 let calls: ToolName[];
 
-const ok = (data: unknown): Result[] => {
+const ok = (data: JsonValue): Result[] => {
   return [{ data, id: 'x', ok: true }];
 };
 
-const opened = (data: unknown): Result[] => {
-  return ok({ created: true, tabIds: [7], ...typeof data === 'object' && data !== null ? data : {} });
+const opened = (data: JsonValue): Result[] => {
+  return ok({ created: true, tabIds: [7], ...isJsonObject(data) ? data : {} });
 };
 
 const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<typeof runDemo>[0] => {

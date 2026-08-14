@@ -7,19 +7,27 @@ import {
   vi,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import {
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
-} from '@mocks';
-
-import { CommandFailure } from '@protocol';
+} from '@mocks/index';
 
 import { capture } from './screenshot';
 import { recall } from './viewportMap';
 
-import type { Controls } from '@mocks';
+import type { Controls } from '@mocks/index';
 import type { IdentifiedTab } from '../tabs';
+
+/**
+ * The slice of a 2D context `screenshot.ts` actually touches, and `| null` at every site because that is what the
+ * real `getContext` answers when it cannot allocate, which two cases below exercise deliberately.
+ */
+interface FakeContext2D {
+  drawImage: (bitmap: ImageBitmap, x: number, y: number, width: number, height: number) => void;
+}
 
 let browserFake: Controls;
 let drawn: {
@@ -56,10 +64,10 @@ const stubWorkerGraphics = (): void => {
       return Promise.resolve(new Blob([new Uint8Array(blobBytes)]));
     };
 
-    getContext = (): unknown => {
+    getContext = (): FakeContext2D | null => {
       return {
         drawImage: vi.fn((
-          _bitmap: unknown,
+          _bitmap: ImageBitmap,
           x: number,
           y: number,
           width: number,
@@ -92,7 +100,7 @@ const tabOf = (props: Partial<browser.tabs.Tab> = {}): IdentifiedTab => {
   return { ...fakeTab({ url: 'https://example.com/page', windowId: 10, ...props }), id: 1 };
 };
 
-const codeOf = async (run: Promise<unknown>): Promise<string> => {
+const codeOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
   }
@@ -231,7 +239,7 @@ describe('capture', () => {
         return Promise.resolve(new Blob());
       };
 
-      getContext = (): unknown => {
+      getContext = (): FakeContext2D | null => {
         return null;
       };
     }
@@ -343,7 +351,7 @@ describe('a canvas the stitcher cannot draw on', () => {
         return Promise.resolve(new Blob());
       };
 
-      getContext = (): unknown => {
+      getContext = (): FakeContext2D | null => {
         return null;
       };
     });

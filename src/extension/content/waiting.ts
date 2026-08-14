@@ -1,18 +1,20 @@
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { isVisible } from './accessibilityTree';
 import { inFlightCount, quietSince } from './observers';
 
-export interface Waited {
+import type { JsonObject } from '@lib/protocol';
+
+export interface Waited extends JsonObject {
   waited: true;
 }
 
 export interface WaitArgs {
-  element?: string;
-  gone?: string;
-  networkIdle?: boolean;
-  text?: string;
-  timeoutMs?: number;
+  element?: string | undefined;
+  gone?: string | undefined;
+  networkIdle?: boolean | undefined;
+  text?: string | undefined;
+  timeoutMs?: number | undefined;
 }
 
 const POLL_MS = 100;

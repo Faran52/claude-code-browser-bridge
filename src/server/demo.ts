@@ -1,15 +1,15 @@
 // A scripted run for a reviewer who has the extension but no Claude Code session to drive it.
 
-import { isPart } from '@protocol';
+import { fieldOf, isPart } from '@lib/protocol';
 
-import type { Result } from '@protocol';
-import type { ParsedTool, ToolName } from '@tools';
+import type { JsonValue, Result } from '@lib/protocol';
+import type { ParsedTool, ToolName } from '@lib/tools';
 
 type Step = ParsedTool & { expect: string };
 
 export interface DemoDeps {
   connected: () => boolean;
-  run: (tool: ToolName, args: unknown) => Promise<Result[]>;
+  run: (tool: ToolName, args: JsonValue) => Promise<Result[]>;
   say: (line: string) => void;
   sleep: (ms: number) => Promise<void>;
 }
@@ -47,8 +47,8 @@ const WAIT_LIMIT_MS = 120_000;
 // The opening step names the tab; without it there is nothing for the rest of the script to act on.
 const tabIdFrom = (results: Result[]): number | undefined => {
   for (const result of results) {
-    const data: unknown = result.ok ? result.data : undefined;
-    const tabIds: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'tabIds') : undefined;
+    const data = result.ok ? result.data : null;
+    const tabIds = fieldOf(data, 'tabIds');
     if (Array.isArray(tabIds)) {
       return tabIds.find((id: unknown): id is number => {
         return typeof id === 'number';
@@ -73,7 +73,7 @@ const summarise = (results: Result[]): string => {
           })
           .join(' ');
       }
-      const output: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'output') : undefined;
+      const output = fieldOf(data, 'output');
       return typeof output === 'string' ? output : JSON.stringify(data);
     })
     .join(' | ')

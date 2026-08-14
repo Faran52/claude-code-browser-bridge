@@ -4,9 +4,9 @@ import {
   DEFAULT_HOST,
   DEFAULT_PORT,
   isResult,
-} from '@protocol';
+} from '@lib/protocol';
 
-import type { Command } from '@protocol';
+import type { Command, JsonValue } from '@lib/protocol';
 import type {
   IncomingMessage,
   Server,
@@ -172,7 +172,7 @@ const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQue
   queue.attach(emit, Number.isFinite(lastEventId) ? lastEventId : 0);
 };
 
-const send = (res: ServerResponse, status: number, body: unknown): void => {
+const send = (res: ServerResponse, status: number, body: JsonValue): void => {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Length': Buffer.byteLength(payload),
@@ -181,7 +181,7 @@ const send = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(payload);
 };
 
-const readJson = async (req: IncomingMessage): Promise<unknown> => {
+const readJson = async (req: IncomingMessage): Promise<JsonValue> => {
   const chunks: Buffer[] = [];
   let size = 0;
   // IncomingMessage is typed as yielding `any`; the runtime yields Buffers because nothing set an encoding.
@@ -194,7 +194,7 @@ const readJson = async (req: IncomingMessage): Promise<unknown> => {
     chunks.push(buf);
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as JsonValue;
   }
   catch {
     return null;

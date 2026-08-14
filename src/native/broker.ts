@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_PORT } from '@protocol';
+import { DEFAULT_PORT } from '@lib/protocol';
 
 import { decode, encode } from './framing';
 

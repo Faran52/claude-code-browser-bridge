@@ -7,13 +7,13 @@ import {
   vi,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import {
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
-} from '@mocks';
-
-import { CommandFailure } from '@protocol';
+} from '@mocks/index';
 
 import {
   assertInGroup,
@@ -23,11 +23,12 @@ import {
   members,
 } from './group';
 
-import type { Controls } from '@mocks';
+import type { JsonValue } from '@lib/protocol';
+import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
-const stored = (): unknown => {
+const stored = (): JsonValue | undefined => {
   return browserFake.session.get('groupTabs');
 };
 

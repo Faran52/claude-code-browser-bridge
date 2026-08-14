@@ -9,3 +9,4 @@ export {
   installEventSourceFake,
   uninstallEventSourceFake,
 } from './eventSourceFake';
+export { present } from './present';

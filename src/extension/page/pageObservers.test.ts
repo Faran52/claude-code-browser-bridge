@@ -6,11 +6,12 @@ import {
   it,
 } from 'vitest';
 
-import { PAGE_BRIDGE } from '@protocol';
+import { PAGE_BRIDGE } from '@lib/protocol';
 
 import { installPageObservers } from './pageObservers';
 
-import type { PageMessage } from '@protocol';
+import type { JsonValue, PageMessage } from '@lib/protocol';
+import type { Loggable } from './pageObservers';
 
 const posted: PageMessage[] = [];
 
@@ -18,7 +19,7 @@ const isPageMessage = (value: unknown): value is PageMessage => {
   return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'type') === 'string';
 };
 
-const record = (message: unknown): void => {
+const record = (message: JsonValue): void => {
   if (isPageMessage(message)) {
     posted.push(message);
   }
@@ -28,11 +29,11 @@ const passedThrough: string[] = [];
 
 const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
 
-const noContent = (input: unknown): Promise<Response> => {
-  return Promise.resolve(new Response(null, { status: 204, statusText: String(input) }));
+const noContent = (input: RequestInfo | URL): Promise<Response> => {
+  return Promise.resolve(new Response(null, { status: 204, statusText: new Request(input).url }));
 };
 
-let respond: (input: unknown) => Promise<Response> = noContent;
+let respond: (input: RequestInfo | URL) => Promise<Response> = noContent;
 
 const kinds = (): string[] => {
   return posted.map((message) => {
@@ -40,7 +41,7 @@ const kinds = (): string[] => {
   });
 };
 
-const entries = (): unknown[] => {
+const entries = (): JsonValue[] => {
   return posted.flatMap((message) => {
     return 'entry' in message ? [message.entry] : [];
   });
@@ -50,8 +51,8 @@ const onInstall: PageMessage[] = [];
 
 beforeAll(() => {
   for (const level of LEVELS) {
-    console[level] = (...args: unknown[]): void => {
-      passedThrough.push(`${level}:${String(args[0])}`);
+    globalThis.console[level] = (...args: Loggable[]): void => {
+      passedThrough.push(`${level}:${typeof args[0] === 'string' ? args[0] : JSON.stringify(args[0])}`);
     };
   }
   window.fetch = (input: RequestInfo | URL): Promise<Response> => {
@@ -84,7 +85,7 @@ describe('the bridge itself', () => {
 describe('console capture', () => {
   it('posts every level and still calls through to the console underneath', () => {
     for (const level of LEVELS) {
-      console[level](`marker-${level}`);
+      globalThis.console[level](`marker-${level}`);
     }
 
     expect(entries()).toMatchObject(LEVELS.map((level) => {
@@ -94,28 +95,28 @@ describe('console capture', () => {
   });
 
   it('joins several arguments, serialising the ones that are not strings', () => {
-    console.log('joined-args', { a: 1 }, 42, null);
+    globalThis.console.log('joined-args', { a: 1 }, 42, null);
 
     expect(entries()).toMatchObject([{ text: 'joined-args {"a":1} 42 null' }]);
   });
 
   it('names a circular value rather than describing it as an object', () => {
-    const circular: Record<string, unknown> = {};
+    const circular: Record<string, object> = {};
     circular.self = circular;
 
-    console.log('unserialisable', circular);
+    globalThis.console.log('unserialisable', circular);
 
     expect(entries()).toMatchObject([{ text: 'unserialisable [circular]' }]);
   });
 
   it('reports the error itself, which JSON would flatten to an empty object', () => {
-    console.error(new TypeError('cannot read x of undefined'));
+    globalThis.console.error(new TypeError('cannot read x of undefined'));
 
     expect(entries()).toMatchObject([{ text: 'TypeError: cannot read x of undefined' }]);
   });
 
   it('spells out the values JSON drops entirely, rather than logging a blank line', () => {
-    console.log('dropped', undefined, 9n, Symbol('tag'));
+    globalThis.console.log('dropped', undefined, 9n, Symbol('tag'));
 
     expect(entries()).toMatchObject([{ text: 'dropped undefined 9 Symbol(tag)' }]);
   });

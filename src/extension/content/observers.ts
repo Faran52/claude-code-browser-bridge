@@ -1,11 +1,17 @@
 // Console and network capture into 500-entry ring buffers, always on.
 
-import { CommandFailure, PAGE_BRIDGE } from '@protocol';
+import { CommandFailure, PAGE_BRIDGE } from '@lib/protocol';
 
-import type { ConsoleEntry, NetworkEntry } from '@protocol';
+import type {
+  ConsoleEntry,
+  JsonObject,
+  JsonValue,
+  NetworkEntry,
+} from '@lib/protocol';
 
-interface Envelope {
-  entry: unknown;
+// The page posts JSON through `window.postMessage`, and `entry` is checked against a shape before anything reads it.
+interface Envelope extends JsonObject {
+  entry: JsonValue;
   kind: string;
   type: string;
 }
@@ -55,7 +61,7 @@ const settle = (): void => {
   }
 };
 
-const matchesShape = (value: unknown, shape: Record<string, string>): boolean => {
+const matchesShape = (value: JsonValue, shape: Record<string, string>): boolean => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
@@ -64,15 +70,15 @@ const matchesShape = (value: unknown, shape: Record<string, string>): boolean =>
   });
 };
 
-const isEnvelope = (value: unknown): value is Envelope => {
+const isEnvelope = (value: JsonValue): value is Envelope => {
   return matchesShape(value, ENVELOPE_SHAPE);
 };
 
-const isNetworkEntry = (value: unknown): value is NetworkEntry => {
+const isNetworkEntry = (value: JsonValue): value is NetworkEntry => {
   return matchesShape(value, NETWORK_SHAPE);
 };
 
-const isConsoleEntry = (value: unknown): value is ConsoleEntry => {
+const isConsoleEntry = (value: JsonValue): value is ConsoleEntry => {
   return matchesShape(value, CONSOLE_SHAPE);
 };
 
@@ -82,7 +88,7 @@ const isResource = (entry: PerformanceEntry): entry is PerformanceResourceTiming
 };
 
 // The page can postMessage anything and the model reads it as fact: same window, right tag, right shape.
-const onBridgeMessage = (event: MessageEvent<unknown>): void => {
+const onBridgeMessage = (event: MessageEvent<JsonValue>): void => {
   if (event.source !== window) {
     return;
   }
@@ -188,10 +194,10 @@ const ERROR_LEVELS = new Set(['error']);
 
 export const readConsole = (
   options: {
-    clear?: boolean;
-    limit?: number;
-    onlyErrors?: boolean;
-    pattern?: string;
+    clear?: boolean | undefined;
+    limit?: number | undefined;
+    onlyErrors?: boolean | undefined;
+    pattern?: string | undefined;
   },
 ): ConsoleEntry[] => {
   const matches = matcher(options.pattern);
@@ -213,9 +219,9 @@ export const readConsole = (
 // Chrome's `urlPattern` is a plain substring, not a regular expression.
 export const readNetwork = (
   options: {
-    clear?: boolean;
-    limit?: number;
-    urlPattern?: string;
+    clear?: boolean | undefined;
+    limit?: number | undefined;
+    urlPattern?: string | undefined;
   },
 ): NetworkEntry[] => {
   const kept = filter(networkLog, options.limit, (entry) => {

@@ -10,7 +10,7 @@ import {
   sep,
 } from 'node:path';
 
-import type { UploadFile } from '@protocol';
+import type { UploadFile } from '@lib/protocol';
 
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 

@@ -4,6 +4,7 @@ html {
 
 :root {
   color-scheme: light dark;
+
   --fg: #1a1a18;
   --muted: #6b6b66;
   --accent: #d97757;
@@ -25,11 +26,11 @@ html {
 }
 
 body {
-  margin: 0;
   padding: 1rem 1.1rem 1.25rem;
-  background: var(--bg);
-  color: var(--fg);
+  margin: 0;
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
 }
 
 main {
@@ -42,9 +43,9 @@ h2 {
   margin: 0 0 0.4rem;
   font-size: 0.72rem;
   font-weight: 600;
+  color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--muted);
 }
 
 section {
@@ -85,8 +86,8 @@ label {
 
 .origin {
   overflow: hidden;
-  font-weight: 500;
   text-overflow: ellipsis;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -94,16 +95,28 @@ input {
   flex: 1;
   min-width: 0;
   padding: 0.45rem 0.55rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
 }
 
 input[readonly] {
   color: var(--muted);
   cursor: default;
+}
+
+button {
+  flex: none;
+  padding: 0.45rem 0.85rem;
+  font: inherit;
+  font-weight: 500;
+  color: #1a1a18;
+  cursor: pointer;
+  background: var(--accent);
+  border: 1px solid transparent;
+  border-radius: 6px;
 }
 
 input:focus-visible,
@@ -112,22 +125,10 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
-button {
-  flex: none;
-  padding: 0.45rem 0.85rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #1a1a18;
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-
 button.secondary {
-  border-color: var(--line);
-  background: transparent;
   color: var(--fg);
+  background: transparent;
+  border-color: var(--line);
 }
 
 .status {
@@ -139,8 +140,8 @@ button.secondary {
 .status[data-state="off"] { color: var(--bad); }
 
 .origins {
-  margin: 0;
   padding: 0;
+  margin: 0;
   list-style: none;
 }
 
@@ -150,8 +151,8 @@ button.secondary {
   align-items: center;
   justify-content: space-between;
   padding: 0.35rem 0;
-  border-bottom: 1px solid var(--line);
   font-size: 0.85rem;
+  border-bottom: 1px solid var(--line);
 }
 
 .origins li:last-child {
@@ -169,8 +170,8 @@ button.secondary {
 }
 
 .advanced {
-  margin-top: 0.9rem;
   padding-top: 0.9rem;
+  margin-top: 0.9rem;
   border-top: 1px solid var(--line);
 }
 
@@ -179,11 +180,11 @@ button.secondary {
   gap: 0.35rem;
   align-items: center;
   padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
   font-size: 0.79rem;
   font-weight: 400;
+  color: var(--muted);
+  background: none;
+  border: 0;
 }
 
 .disclosure::before {
@@ -200,22 +201,22 @@ button.secondary {
 
 .panel {
   height: 0;
-  overflow: hidden;
   contain: layout;
+  overflow: hidden;
   transition: height 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.panelInner {
-  overflow: hidden;
+.panel-inner {
   visibility: hidden;
+  overflow: hidden;
   transition: visibility 180ms;
 }
 
-.panel.open .panelInner {
+.panel.open .panel-inner {
   visibility: visible;
 }
 
-.panelInner > *:first-child {
+.panel-inner > *:first-child {
   margin-top: 0.6rem;
 }
 
@@ -233,13 +234,13 @@ code {
   flex: 1;
   min-width: 0;
   padding: 0.4rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  overflow-x: auto;
   font-size: 0.75rem;
   line-height: 1.45;
-  overflow-x: auto;
   white-space: nowrap;
   user-select: all;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 .command button {
@@ -252,7 +253,7 @@ p[hidden] {
 
 @media (prefers-reduced-motion: reduce) {
   .panel,
-  .panelInner,
+  .panel-inner,
   .disclosure::before {
     transition: none;
   }

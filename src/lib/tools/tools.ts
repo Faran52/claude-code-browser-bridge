@@ -1,6 +1,8 @@
 // Names, parameters and descriptions are Claude in Chrome's verbatim, because they are what steer the model.
 import { z } from 'zod';
 
+import type { JsonValue } from '@lib/protocol';
+
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export type ToolArgs<N extends ToolName> = z.infer<(typeof TOOL_SCHEMAS)[N]>;
@@ -43,6 +45,22 @@ export interface ToolParseSuccess {
   call: ParsedTool;
   ok: true;
 }
+
+/**
+ * A nested call's own arguments, described as what can cross the wire rather than inspected here: `parseTool`
+ * re-validates each batched call against that tool's real schema when the batch dispatches, so this only has to
+ * refuse what JSON cannot carry. `z.lazy` because the shape recurses through arrays and objects.
+ */
+const jsonValue: z.ZodType<JsonValue> = z.lazy(() => {
+  return z.union([
+    z.null(),
+    z.boolean(),
+    z.number(),
+    z.string(),
+    z.array(jsonValue),
+    z.record(z.string(), jsonValue),
+  ]);
+});
 
 export const TOOL_NAMES = [
   'browser_batch',
@@ -183,7 +201,7 @@ export const TOOL_SCHEMAS = {
 
   browser_batch: z.object({
     actions: z.array(z.object({
-      input: z.record(z.string(), z.unknown()).describe('That tool\'s input: the same shape you\'d pass directly.'),
+      input: z.record(z.string(), jsonValue).describe('That tool\'s input: the same shape you\'d pass directly.'),
       name: z.string().describe('Tool name. browser_batch cannot be nested.'),
     })).min(1).describe('Tool calls to execute sequentially.'),
   }),
@@ -383,7 +401,7 @@ export const isWireName = (name: string): name is WireName => {
 };
 
 // Zod proves the shape, but TypeScript cannot correlate indexed generic outputs; assert the pair once here.
-const paired = <T extends { args: unknown; tool: string }>(tool: T['tool'], args: T['args']): T => {
+const paired = <T extends { args: JsonValue; tool: string }>(tool: T['tool'], args: T['args']): T => {
   return { args, tool } as T;
 };
 
@@ -393,7 +411,8 @@ const issuesOf = (error: z.ZodError): string => {
   }).join('; ');
 };
 
-export const parseCommand = (tool: string, args: unknown): ParseFailure | ParseSuccess => {
+// `| undefined` because a call may omit arguments entirely, which is what the `?? {}` below is for.
+export const parseCommand = (tool: string, args: JsonValue | undefined): ParseFailure | ParseSuccess => {
   if (!isWireName(tool)) {
     return { issues: `Unknown tool "${tool}".`, ok: false };
   }
@@ -405,7 +424,7 @@ export const parseCommand = (tool: string, args: unknown): ParseFailure | ParseS
 };
 
 // The same, one layer out: what the MCP client sent, before the facade decomposes it.
-export const parseTool = (tool: ToolName, args: unknown): ParseFailure | ToolParseSuccess => {
+export const parseTool = (tool: ToolName, args: JsonValue | undefined): ParseFailure | ToolParseSuccess => {
   const parsed = TOOL_SCHEMAS[tool].safeParse(args ?? {});
   return parsed.success
     ? { call: paired<ParsedTool>(tool, parsed.data), ok: true }

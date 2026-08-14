@@ -6,7 +6,9 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
+
+import { present } from '@mocks/present';
 
 import { readPage, resetRefs } from './accessibilityTree';
 import { upload } from './upload';
@@ -19,12 +21,12 @@ const render = (html: string): void => {
 
 const refFor = (selector: string): string => {
   readPage(document);
-  const element = document.querySelector(selector)!;
+  const element = present(document.querySelector(selector));
   const marker = element.getAttribute('data-marker');
   const line = readPage(document).pageContent.split('\n').find((entry) => {
     return entry.includes(marker ?? '');
   });
-  return /(ref_\d+)/.exec(line ?? '')![1]!;
+  return present(present(/(ref_\d+)/.exec(line ?? ''))[1]);
 };
 
 beforeEach(() => {
@@ -40,7 +42,7 @@ beforeEach(() => {
 describe('upload', () => {
   it('puts the file on a file input and tells the page', () => {
     render('<input type="file" aria-label="marker-a" data-marker="marker-a">');
-    const input = document.querySelector('input')!;
+    const input = present(document.querySelector('input'));
     const events: string[] = [];
     for (const name of ['input', 'change']) {
       input.addEventListener(name, () => {
@@ -59,7 +61,7 @@ describe('upload', () => {
     render('<input type="file" aria-label="marker-b" data-marker="marker-b">');
     upload({ files: [FILE], ref: refFor('input') });
 
-    expect((document.querySelector('input')!).files?.[0]?.type).toBe('text/plain');
+    expect((present(document.querySelector('input'))).files?.[0]?.type).toBe('text/plain');
   });
 
   it('uploads several files at once', () => {
@@ -98,7 +100,7 @@ describe('upload', () => {
     vi.stubGlobal('DragEvent', CarriesDataTransfer);
 
     render('<div id="zone">Drop here</div>');
-    const zone = document.querySelector('#zone')!;
+    const zone = present(document.querySelector('#zone'));
     document.elementFromPoint = (): Element => {
       return zone;
     };
@@ -127,7 +129,7 @@ describe('upload', () => {
     render('<input type="file" aria-label="marker-f" data-marker="marker-f">');
     upload({ files: [FILE], ref: refFor('input') });
 
-    const stored = (document.querySelector('input')!).files![0]!;
+    const stored = present(present((present(document.querySelector('input'))).files)[0]);
     expect(await stored.text()).toBe('hello');
   });
 });

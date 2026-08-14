@@ -1,14 +1,16 @@
 // A capture is device-resolution then shrunk, so its pixels match neither grid. Each capture's shape is recorded.
 import { readSession, writeSession } from '../../storage';
 
-export interface ViewportMap {
+import type { JsonObject } from '@lib/protocol';
+
+export interface ViewportMap extends JsonObject {
   screenshotHeight: number;
   screenshotWidth: number;
   viewportHeight: number;
   viewportWidth: number;
 }
 
-interface ViewportRecord {
+interface ViewportRecord extends JsonObject {
   map: ViewportMap;
   tabId: number;
 }

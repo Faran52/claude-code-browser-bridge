@@ -1,12 +1,14 @@
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { isVisible, resolveRef } from './accessibilityTree';
 import { elementAt } from './hitTest';
 import { pointAt, ripple } from './indicator';
 
+import type { JsonObject } from '@lib/protocol';
+
 export interface Target {
-  point?: number[];
-  ref?: string;
+  point?: number[] | undefined;
+  ref?: string | undefined;
 }
 
 export interface Clicked {
@@ -38,7 +40,7 @@ export type FormInputResult = { checked: boolean }
   | { selected: string }
   | { set: true };
 
-export interface ScrolledTo {
+export interface ScrolledTo extends JsonObject {
   scrolled: true;
   x: number;
   y: number;
@@ -140,9 +142,9 @@ const pointerOnto = (element: Element, base: MouseEventInit): void => {
 };
 
 export const click = async (args: Target & {
-  button?: 'left' | 'middle' | 'right';
-  clickCount?: number;
-  modifiers?: string;
+  button?: 'left' | 'middle' | 'right' | undefined;
+  clickCount?: number | undefined;
+  modifiers?: string | undefined;
 }): Promise<Clicked> => {
   const {
     element,
@@ -235,7 +237,7 @@ const setNativeValue = (field: HTMLInputElement | HTMLTextAreaElement, value: st
     field.value = value;
     return;
   }
-  Reflect.apply(descriptor.set, field, [value]);
+  descriptor.set.call(field, value);
 };
 
 const editable = (element: Element): HTMLInputElement | HTMLTextAreaElement => {
@@ -283,7 +285,7 @@ const parseKey = (spec: string): { key: string; modifiers: Partial<Record<Modifi
   return { key: spec.slice(split + 1), modifiers: modifierFlags(spec.slice(0, split)) };
 };
 
-export const pressKey = (args: { key: string; repeat?: number }): Pressed => {
+export const pressKey = (args: { key: string; repeat?: number | undefined }): Pressed => {
   const element = focused();
   const keys = args.key.split(/\s+/).filter((entry) => {
     return entry !== '';
@@ -365,9 +367,9 @@ const DIRECTIONS: Record<Direction, [number, number]> = {
 };
 
 export const scroll = (args: {
-  amount?: number;
-  direction?: Direction;
-  point?: number[];
+  amount?: number | undefined;
+  direction?: Direction | undefined;
+  point?: number[] | undefined;
 }): ScrollResult => {
   const distance = (args.amount ?? 3) * TICK_PX;
   const [x, y] = args.point ?? [];

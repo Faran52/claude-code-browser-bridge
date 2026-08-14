@@ -6,9 +6,9 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import { CommandFailure, PAGE_BRIDGE } from '@lib/protocol';
 
-import { CommandFailure, PAGE_BRIDGE } from '@protocol';
+import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import {
   inFlightCount,
@@ -18,7 +18,7 @@ import {
   readNetwork,
 } from './observers';
 
-import type { PageEvent } from '@protocol';
+import type { JsonValue, PageEvent } from '@lib/protocol';
 
 let flush = (entries: PerformanceResourceTiming[]): void => {
   entries.forEach(() => {
@@ -70,7 +70,7 @@ const fromPage = (event: PageEvent): void => {
   send({ ...event, type: PAGE_BRIDGE }, window);
 };
 
-const send = (data: unknown, source: Window | null): void => {
+const send = (data: JsonValue, source: Window | null): void => {
   window.dispatchEvent(new MessageEvent('message', { data, source }));
 };
 
@@ -312,12 +312,12 @@ describe('reading back', () => {
   });
 
   it('rejects an unparseable console pattern as bad arguments rather than leaking a SyntaxError', () => {
-    const codeOf = (read: () => unknown): unknown => {
+    const codeOf = (read: () => void): string | undefined => {
       try {
         read();
       }
       catch (error) {
-        return error instanceof CommandFailure ? error.code : error;
+        return error instanceof CommandFailure ? error.code : String(error);
       }
       return 'nothing thrown';
     };

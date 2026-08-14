@@ -6,9 +6,9 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import { CommandFailure } from '@lib/protocol';
 
-import { CommandFailure } from '@protocol';
+import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import {
   assertAllowed,
@@ -16,7 +16,7 @@ import {
   setOriginPolicy,
 } from './permissions';
 
-import type { Controls } from '@mocks';
+import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -28,7 +28,7 @@ afterEach(() => {
   uninstallBrowserFake();
 });
 
-const rejection = async (run: Promise<unknown>): Promise<CommandFailure> => {
+const rejection = async <T>(run: Promise<T>): Promise<CommandFailure> => {
   try {
     await run;
   }

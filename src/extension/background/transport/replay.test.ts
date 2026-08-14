@@ -6,13 +6,13 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import { fail, ok } from '@lib/protocol';
 
-import { fail, ok } from '@protocol';
+import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import { createLedger } from './replay';
 
-import type { Controls } from '@mocks';
+import type { Controls } from '@mocks/index';
 import type { Handled } from './replay';
 
 let browserFake: Controls;

@@ -18,11 +18,15 @@ import {
 import { createFacade, toContent } from './facade';
 import { CommandQueue } from './queue';
 
-import type { Part, Result } from '@protocol';
-import type { ToolName } from '@tools';
+import type {
+  JsonValue,
+  Part,
+  Result,
+} from '@lib/protocol';
+import type { ToolName } from '@lib/tools';
 
 interface Sent {
-  args: unknown;
+  args: JsonValue;
   tool: string;
 }
 
@@ -31,7 +35,7 @@ let replies: Map<string, Result>;
 let queue: CommandQueue;
 let facade: ReturnType<typeof createFacade>;
 
-const ok = (data: unknown): Result => {
+const ok = (data: JsonValue): Result => {
   return { data, id: 'x', ok: true };
 };
 
@@ -58,7 +62,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const run = (tool: ToolName, args: unknown = {}): Promise<Result[]> => {
+const run = (tool: ToolName, args: JsonValue = {}): Promise<Result[]> => {
   return facade.run(tool, args);
 };
 

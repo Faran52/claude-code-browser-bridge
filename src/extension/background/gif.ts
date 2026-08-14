@@ -5,14 +5,16 @@ import {
   quantize,
 } from 'gifenc';
 
-import { CommandFailure } from '@protocol';
+import { CommandFailure, fieldOf } from '@lib/protocol';
 
 import { readSession, writeSession } from '../storage';
 
 import { readMetrics } from './screenshot';
 import { sendToContent } from './tabs';
 
-interface Frame {
+import type { JsonObject, JsonValue } from '@lib/protocol';
+
+interface Frame extends JsonObject {
   click?: number[];
   dataUrl: string;
   label: string;
@@ -20,7 +22,7 @@ interface Frame {
   scale: number;
 }
 
-interface Session {
+interface Session extends JsonObject {
   frames: Frame[];
   recording: boolean;
 }
@@ -37,10 +39,10 @@ interface Overlay {
 }
 
 export interface ExportOptions {
-  quality?: number;
-  showActionLabels?: boolean;
-  showClickIndicators?: boolean;
-  showProgressBar?: boolean;
+  quality?: number | undefined;
+  showActionLabels?: boolean | undefined;
+  showClickIndicators?: boolean | undefined;
+  showProgressBar?: boolean | undefined;
 }
 
 const KEY = 'gifSession';
@@ -61,11 +63,12 @@ const isFrame = (value: unknown): value is Frame => {
 };
 
 // Every frame, not just the array: one written before `scale` existed would draw its overlay at NaN.
-const isSession = (value: unknown): value is Session => {
+const isSession = (value: JsonValue): value is Session => {
   if (typeof value !== 'object' || value === null || typeof Reflect.get(value, 'recording') !== 'boolean') {
     return false;
   }
-  const frames: unknown = Reflect.get(value, 'frames');
+  const frames = fieldOf(value, 'frames');
+
   return Array.isArray(frames) && frames.every(isFrame);
 };
 
@@ -219,7 +222,7 @@ const toBase64 = (bytes: Uint8Array): string => {
 
 export const gifCreator = async (args: {
   action: 'clear' | 'export' | 'start_recording' | 'stop_recording';
-  options?: ExportOptions;
+  options?: ExportOptions | undefined;
 }): Promise<GifResult> => {
   const session = await read();
 

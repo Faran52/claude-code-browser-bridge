@@ -1,11 +1,14 @@
-import { HOST_NAME } from '@protocol';
+import { HOST_NAME } from '@lib/protocol';
 
+import type { JsonObject, JsonValue } from '@lib/protocol';
 import type { Settings } from './connection';
 
-interface BrokerReply {
-  ok?: unknown;
-  port?: unknown;
-  token?: unknown;
+// The native host answers JSON across a process boundary, so the reply is described as what can arrive rather than
+// as the shape it is hoped to be; the fields are checked in `paired` below.
+interface BrokerReply extends JsonObject {
+  ok?: JsonValue;
+  port?: JsonValue;
+  token?: JsonValue;
 }
 
 // Why there is no token yet, for the popup. no-host means Firefox refused to spawn the host at all.
@@ -16,20 +19,17 @@ export interface HostResult {
   settings: Settings | null;
 }
 
-const isBrokerReply = (value: unknown): value is BrokerReply => {
-  return typeof value === 'object' && value !== null;
-};
-
-// The reply crosses a process boundary, so every field is checked rather than asserted.
-const paired = (raw: unknown): Settings | null => {
-  if (!isBrokerReply(raw)) {
-    return null;
-  }
+/**
+ * The reply crosses a process boundary, so every field is checked rather than asserted. `object` is what
+ * `port.onMessage` hands over and the channel carries JSON, so `BrokerReply` describes the bag as three optional
+ * `JsonValue`s; there is nothing left for a guard to test that the three checks below do not already do.
+ */
+const paired = (raw: object): Settings | null => {
   const {
     ok,
     port,
     token,
-  } = raw;
+  } = raw as BrokerReply;
   if (ok !== true || typeof port !== 'number' || !Number.isInteger(port) || typeof token !== 'string') {
     return null;
   }

@@ -1,4 +1,4 @@
-import { CommandFailure } from '@protocol';
+import { CommandFailure, fieldOf } from '@lib/protocol';
 
 import { sendToContent } from '../tabs';
 
@@ -6,14 +6,14 @@ import { fit } from './sizing';
 import { planStrips } from './stripPlan';
 import { rememberViewport } from './viewportMap';
 
-import type { Part } from '@protocol';
+import type { Part } from '@lib/protocol';
 import type { IdentifiedTab } from '../tabs';
 import type { PageMetrics } from './stripPlan';
 
 export interface CaptureOptions {
-  fullPage?: boolean;
+  fullPage?: boolean | undefined;
   // [x0, y0, x1, y1] in CSS pixels, already mapped out of screenshot space by the router.
-  region?: number[];
+  region?: number[] | undefined;
 }
 
 interface Raw {
@@ -192,10 +192,6 @@ const stitch = async (tabId: number, windowId: number, metrics: PageMetrics): Pr
     dataUrl: await blobToDataUrl(await canvas.convertToBlob({ type: 'image/png' })),
     ...plan.truncated ? { truncated: true } : {},
   };
-};
-
-const fieldOf = (data: unknown, name: string): unknown => {
-  return typeof data === 'object' && data !== null ? Reflect.get(data, name) : undefined;
 };
 
 const METRIC_FIELDS: (keyof PageMetrics)[] = [

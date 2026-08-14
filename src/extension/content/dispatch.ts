@@ -1,5 +1,5 @@
 // Every command that runs in the page. Not in index.ts, which is excluded from coverage.
-import { CommandFailure, messageOf } from '@protocol';
+import { CommandFailure, messageOf } from '@lib/protocol';
 
 import { readPage } from './accessibilityTree';
 import {
@@ -22,9 +22,10 @@ import { waitFor } from './waiting';
 import type {
   ConsoleEntry,
   ContentResponse,
+  JsonObject,
   NetworkEntry,
-} from '@protocol';
-import type { ParsedCommand, WireArgs } from '@tools';
+} from '@lib/protocol';
+import type { ParsedCommand, WireArgs } from '@lib/tools';
 import type { Tree } from './accessibilityTree';
 import type {
   FormInputResult,
@@ -39,7 +40,7 @@ import type { Waited } from './waiting';
 
 type ClickAction = 'double_click' | 'left_click' | 'right_click' | 'triple_click';
 
-export interface PageMetrics {
+export interface PageMetrics extends JsonObject {
   devicePixelRatio: number;
   scrollHeight: number;
   scrollY: number;
@@ -47,14 +48,14 @@ export interface PageMetrics {
   viewportWidth: number;
 }
 
-export interface PageInfo {
+export interface PageInfo extends JsonObject {
   metrics: PageMetrics;
   readyState: string;
   title: string;
   url: string;
 }
 
-export interface Output {
+export interface Output extends JsonObject {
   output: string;
 }
 

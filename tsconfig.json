@@ -1,7 +1,6 @@
 {
   "compilerOptions": {
     "rootDir": ".",
-
     "target": "esnext",
     "lib": [
       "dom",
@@ -9,50 +8,77 @@
       "esnext"
     ],
     "useDefineForClassFields": true,
-
     "module": "esnext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
+    "allowImportingTsExtensions": false,
     "isolatedModules": true,
     "moduleDetection": "force",
+    "importHelpers": true,
     "verbatimModuleSyntax": true,
-
     "noEmit": true,
     "incremental": true,
-
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    // Zod infers optionals as `?: T | undefined`, so this would add `| undefined` without extra safety.
+    "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
-    "allowJs": false,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "erasableSyntaxOnly": true,
+    "allowJs": true,
+    "checkJs": false,
     "skipLibCheck": true,
-
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
-
-    // Aliases point only to layer barrels so imports cannot bypass their boundaries.
-    "paths": {
-      "@mocks": ["./__mocks__/index.ts"],
-      "@protocol": ["./src/lib/protocol/index.ts"],
-      "@tools": ["./src/lib/tools/index.ts"]
-    },
-
     "types": [
       "node",
+      "vite/client",
+      "vitest/globals",
       "firefox-webext-browser"
-    ]
+    ],
+    "paths": {
+      "@components/*": [
+        "./src/components/*"
+      ],
+      "@ui/*": [
+        "./src/components/ui/*"
+      ],
+      "@features/*": [
+        "./src/components/features/*"
+      ],
+      "@lib/*": [
+        "./src/lib/*"
+      ],
+      "@utils/*": [
+        "./src/lib/utils/*"
+      ],
+      "@services/*": [
+        "./src/lib/services/*"
+      ],
+      "@apis/*": [
+        "./src/lib/apis/*"
+      ],
+      "@model/*": [
+        "./src/lib/model/*"
+      ],
+      "@config/*": [
+        "./src/config/*"
+      ],
+      "@mocks/*": [
+        "./__mocks__/*"
+      ]
+    }
   },
-
   "include": [
     "**/*.ts",
+    "**/*.tsx",
     "**/*.mts"
   ],
-
   "exclude": [
     "node_modules",
     "dist",
-    "dist-server",
+    "build",
     "coverage"
   ]
 }

@@ -3,8 +3,8 @@ import {
   fail,
   messageOf,
   ok,
-} from '@protocol';
-import { parseCommand } from '@tools';
+} from '@lib/protocol';
+import { parseCommand } from '@lib/tools';
 
 import { captureFrame, gifCreator } from './gif';
 import {
@@ -27,31 +27,35 @@ import {
 
 import type {
   Command,
+  JsonObject,
+  JsonValue,
   Part,
   Result,
-} from '@protocol';
+} from '@lib/protocol';
 import type {
   BackgroundTool,
   ParsedCommand,
   WireArgs,
-} from '@tools';
+} from '@lib/tools';
 
 type BackgroundCommand = Extract<ParsedCommand, { tool: Exclude<BackgroundTool, 'computer'> }>;
 
-interface Landed {
+// Every shape below is answered to the caller and serialised onto the wire, so each says it is a JSON payload:
+// an interface carries no index signature otherwise, and would not be assignable to what `route` returns.
+interface Landed extends JsonObject {
   tabId: number;
   url: string | undefined;
 }
 
 // History lands wherever it lands, so an unapproved destination is withheld rather than reported.
-interface LandedWithheld {
+interface LandedWithheld extends JsonObject {
   tabId: number;
   withheld: true;
 }
 
 type Navigated = Landed | LandedWithheld;
 
-interface TabIdentity {
+interface TabIdentity extends JsonObject {
   active: boolean | undefined;
   id: number;
   windowId: number | undefined;
@@ -88,7 +92,7 @@ export const dispatch = async (command: Command): Promise<Result> => {
 };
 
 // The exhaustive switch makes a new background tool without a handler a compile error.
-const route = async (command: ParsedCommand): Promise<unknown> => {
+const route = async (command: ParsedCommand): Promise<JsonValue> => {
   const tabId = tabOf(command);
 
   switch (command.tool) {
@@ -220,7 +224,7 @@ const mapCoordinates = async (command: WireArgs<'computer'>, tabId: number): Pro
   };
 };
 
-const runInBackground = async (command: BackgroundCommand, tabId: number | undefined): Promise<unknown> => {
+const runInBackground = async (command: BackgroundCommand, tabId: number | undefined): Promise<JsonValue> => {
   switch (command.tool) {
     case 'navigate': {
       return await navigate(command.args, tabId);
@@ -300,7 +304,8 @@ const allowed = async (url: string): Promise<boolean> => {
 const LOAD_TIMEOUT_MS = 20_000;
 
 // The listener goes on before `act`: a cached page reports complete before a later-attached one exists.
-const whileLoading = (tabId: number, act: () => Promise<unknown>): Promise<void> => {
+// Generic rather than naming a return type: this waits for a load and discards the value, whatever it was.
+const whileLoading = <T>(tabId: number, act: () => Promise<T>): Promise<void> => {
   return new Promise((resolve, reject) => {
     const stop = (): void => {
       browser.tabs.onUpdated.removeListener(listener);

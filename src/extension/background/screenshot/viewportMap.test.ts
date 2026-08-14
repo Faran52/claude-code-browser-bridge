@@ -6,7 +6,7 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks';
+import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import {
   forgetViewport,

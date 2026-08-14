@@ -1,4 +1,6 @@
-export interface PageText {
+import type { JsonObject } from '@lib/protocol';
+
+export interface PageText extends JsonObject {
   error?: string;
   source: string;
   text: string;

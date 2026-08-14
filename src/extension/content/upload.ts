@@ -1,16 +1,16 @@
 // A file picker is invisible to the model, so the bytes go straight to the page as a real File.
-import { CommandFailure } from '@protocol';
+import { CommandFailure } from '@lib/protocol';
 
 import { resolveRef } from './accessibilityTree';
 import { elementAt } from './hitTest';
 
-import type { UploadFile } from '@protocol';
+import type { JsonObject, UploadFile } from '@lib/protocol';
 
-export interface Uploaded {
+export interface Uploaded extends JsonObject {
   uploaded: number;
 }
 
-export interface Dropped {
+export interface Dropped extends JsonObject {
   dropped: number;
 }
 
@@ -57,9 +57,9 @@ const ontoPoint = (point: number[], transfer: DataTransfer): Dropped => {
 };
 
 export const upload = (args: {
-  coordinate?: number[];
+  coordinate?: number[] | undefined;
   files: UploadFile[];
-  ref?: string;
+  ref?: string | undefined;
 }): Dropped | Uploaded => {
   const transfer = transferFor(args.files);
 

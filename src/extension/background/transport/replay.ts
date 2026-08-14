@@ -1,10 +1,14 @@
-import { isResult } from '@protocol';
+import { fieldOf, isResult } from '@lib/protocol';
 
 import { isString, readSession } from '../../storage';
 
-import type { Result } from '@protocol';
+import type {
+  JsonObject,
+  JsonValue,
+  Result,
+} from '@lib/protocol';
 
-export interface Handled {
+export interface Handled extends JsonObject {
   order: string[];
   results: Record<string, Result>;
 }
@@ -19,12 +23,12 @@ export interface Ledger {
 }
 
 // Every stored result, not just the shape holding them: `recall` hands one straight back to the server.
-const isHandled = (value: unknown): value is Handled => {
+const isHandled = (value: JsonValue): value is Handled => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  const order: unknown = Reflect.get(value, 'order');
-  const results: unknown = Reflect.get(value, 'results');
+  const order = fieldOf(value, 'order');
+  const results = fieldOf(value, 'results');
   if (!Array.isArray(order) || !order.every(isString)) {
     return false;
   }

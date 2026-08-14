@@ -1,21 +1,30 @@
 // Most tools pass through; batch, tabless navigate and computer{wait} expand or resolve here.
-import { isPart, messageOf } from '@protocol';
-import { isToolName, parseTool } from '@tools';
+import {
+  fieldOf,
+  isPart,
+  messageOf,
+} from '@lib/protocol';
+import { isToolName, parseTool } from '@lib/tools';
 
 import { createImageStore, writeGif } from './images';
 import { readFiles } from './uploads';
 
-import type { Part, Result } from '@protocol';
+import type {
+  JsonObject,
+  JsonValue,
+  Part,
+  Result,
+} from '@lib/protocol';
 import type {
   ParsedTool,
   ToolArgs,
   ToolName,
-} from '@tools';
+} from '@lib/tools';
 import type { CommandQueue } from './queue';
 
-export interface Content {
-  // The MCP SDK's result type is open; without this the handler's return is rejected as too narrow.
-  [key: string]: unknown;
+// `extends JsonObject` for the index signature the MCP SDK's open result type needs: without one the handler's
+// return is rejected as too narrow, and the shape it wants is exactly a JSON object.
+export interface Content extends JsonObject {
   content: ({
     data: string;
     mimeType: string;
@@ -25,11 +34,11 @@ export interface Content {
   isError?: boolean;
 }
 
-export type Submit = (tool: string, args: unknown) => Promise<Result>;
+export type Submit = (tool: string, args: JsonValue) => Promise<Result>;
 
 type UploadCall = Extract<ParsedTool, { tool: 'file_upload' | 'upload_image' }>;
 
-type Run = (tool: ToolName, args: unknown) => Promise<Result[]>;
+type Run = (tool: ToolName, args: JsonValue) => Promise<Result[]>;
 
 type Images = ReturnType<typeof createImageStore>;
 
@@ -63,11 +72,11 @@ export const toContent = (results: Result[]): Content => {
 };
 
 // `output` is Chrome's own field for the one-line summary a tool reports back.
-const outputOf = (data: unknown): unknown => {
-  return typeof data === 'object' && data !== null ? Reflect.get(data, 'output') : undefined;
+const outputOf = (data: JsonValue): JsonValue | undefined => {
+  return fieldOf(data, 'output');
 };
 
-const parts = (data: unknown): Content['content'] => {
+const parts = (data: JsonValue): Content['content'] => {
   if (Array.isArray(data) && data.every(isPart)) {
     return data.map(toBlock);
   }
@@ -159,12 +168,13 @@ const batch = async (args: ToolArgs<'browser_batch'>, run: Run): Promise<Result[
   return collected;
 };
 
-const firstTabId = (data: unknown): number | undefined => {
-  const tabIds: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'tabIds') : undefined;
+const firstTabId = (data: JsonValue): number | undefined => {
+  const tabIds = fieldOf(data, 'tabIds');
+
   if (!Array.isArray(tabIds)) {
     return undefined;
   }
-  return tabIds.find((id: unknown): id is number => {
+  return tabIds.find((id): id is number => {
     return typeof id === 'number';
   });
 };
