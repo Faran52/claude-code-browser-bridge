@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
   readFileSync,
@@ -55,7 +56,19 @@ const readState = async (name: 'port' | 'token'): Promise<string> => {
   throw new Error(`server never wrote ${name}`);
 };
 
+/**
+ * The server this drives is a build artifact, and `dist-server/` is git-ignored, so a clean checkout has none: the
+ * suite ran before `build` in `pnpm check` and passed only on a machine holding a stale one. It builds its own
+ * subject now, which takes under a second and is the only reading that is true on CI as well as here.
+ */
 beforeAll(async () => {
+  // `process.execPath`, not `pnpm`: a bare name is resolved through `PATH`, which is what `pnpm build` does anyway.
+  const built = spawnSync(process.execPath, ['scripts/buildExtension.ts'], { encoding: 'utf8' });
+
+  if (built.status !== 0) {
+    throw new Error(`the server would not build: ${built.stderr}`);
+  }
+
   home = mkdtempSync(join(tmpdir(), 'claude-firefox-e2e-'));
   transport = new StdioClientTransport({
     args: ['dist-server/index.js'],
