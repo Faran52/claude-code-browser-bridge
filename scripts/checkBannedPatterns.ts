@@ -21,6 +21,16 @@ const NARROWING_GUARD = /:\s*unknown\b[^)]*\)\s*:\s*\w+\s+is\s/;
 const PARSED_JSON = /:\s*unknown\s*=\s*JSON\.parse\(/;
 const DYNAMIC_IMPORT = /:\s*unknown\s*=\s*await import\(/;
 
+/**
+ * A thrown value, which `catch` binds as `unknown` by language rule under `useUnknownInCatchVariables`. Matched on
+ * the whole parameter list rather than on `: unknown` anywhere in it, and on the three conventional names for a
+ * caught value, so it grants a single-argument helper turning a throw into something readable and nothing else.
+ *
+ * Structural evidence is not available here: TypeScript has no distinct type for a caught value, so the line carries
+ * no shape a regex could key on instead of the name.
+ */
+const CAUGHT_VALUE = /\(\s*(?:error|cause|reason)\s*:\s*unknown\s*\)/;
+
 // Anchor directives to comments so ordinary prose can name them.
 const directive = (name: string): RegExp => {
   return new RegExp(`(?://|/\\*)\\s*${name}`);
@@ -37,7 +47,7 @@ const ALWAYS_BANNED: BannedPattern[] = [
 const STRICT_ONLY: BannedPattern[] = [
   { name: 'as never', re: /\bas never\b/ },
   { name: 'as unknown', re: /\bas unknown\b/ },
-  { name: ': unknown', re: /:\s*unknown\b/, allowed: [NARROWING_GUARD, PARSED_JSON, DYNAMIC_IMPORT] },
+  { name: ': unknown', re: /:\s*unknown\b/, allowed: [NARROWING_GUARD, PARSED_JSON, DYNAMIC_IMPORT, CAUGHT_VALUE] },
   { name: '=> unknown', re: /=>\s*unknown\b/ },
   { name: 'unknown[]', re: /unknown\[]/ },
   { name: '<unknown>', re: /<unknown[,>]/ },
@@ -59,7 +69,6 @@ const PROJECT_BANNED: BannedPattern[] = [];
 
 const BASE_SKIPPED = ['/scripts/'];
 
-// Add an exemption here with the reason beside it.
 const PROJECT_SKIPPED: string[] = [
   /**
    * The file that defines the wire vocabulary, and the only one exempt. `JsonValue` is what actually crosses every hop
@@ -155,9 +164,11 @@ for (const file of files) {
   // Same line count, so `source[index]` is the scannable half of the line reported as `line`.
   const source = blankMultilineSpans(sfc ? scriptBlocksOnly(content) : content).split('\n');
 
-  content.split('\n').forEach((line, index) => {
+  for (const [index, line] of content.split('\n').entries()) {
+    // `continue`, not `return`: this skips one line, which is what the callback's `return` meant before the loop was
+    // a loop rather than a `forEach`.
     if (isAliasOrImportLine(line)) {
-      return;
+      continue;
     }
 
     const scrubbed = stripStringsAndComments(source[index] ?? '');
@@ -173,14 +184,14 @@ for (const file of files) {
     if (match) {
       hits.push(`${String(index + 1)}: ${line.trim()}  [${match.name}]`);
     }
-  });
+  }
 
   if (hits.length > 0) {
     console.error(`✘ Banned pattern in ${file}:`);
 
-    hits.forEach((hit) => {
+    for (const hit of hits) {
       console.error(`  ${hit}`);
-    });
+    }
 
     failed = true;
   }
