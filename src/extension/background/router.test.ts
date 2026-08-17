@@ -30,13 +30,15 @@ const { recall, rememberViewport } = await import('./screenshot');
 
 let browserFake: Controls;
 
+const SESSION = 'session-1';
+
 const run = (tool: string, args: JsonValue = {}): Promise<Result> => {
-  return dispatch({ args, id: 'c1', tool });
+  return dispatch({ args, id: 'c1', sessionId: SESSION, tool });
 };
 
 // `null`, not `undefined`: the wire is JSON, so an absent argument object arrives as null.
 const runBare = (tool: string): Promise<Result> => {
-  return dispatch({ args: null, id: 'c1', tool });
+  return dispatch({ args: null, id: 'c1', sessionId: SESSION, tool });
 };
 
 const errorOf = async (result: Promise<Result>): Promise<string> => {
@@ -50,7 +52,7 @@ const allow = (origin: string): void => {
 };
 
 const inGroup = (...ids: number[]): void => {
-  browserFake.session.set('groupTabs', ids);
+  browserFake.session.set('groupTabs', [{ sessionId: SESSION, tabIds: ids }]);
 };
 
 const whenListening = async (): Promise<void> => {
@@ -198,7 +200,7 @@ describe('computer', () => {
 
   it('passes full_page through to the capture', async () => {
     await run('computer', { action: 'screenshot', full_page: true, tabId: 1 });
-    expect(captured.mock.calls[0]?.[1]).toMatchObject({ fullPage: true });
+    expect(captured.mock.calls[0]?.[2]).toMatchObject({ fullPage: true });
   });
 
   it('requires a region for a zoom', async () => {
@@ -214,12 +216,12 @@ describe('computer', () => {
     });
 
     await run('computer', { action: 'zoom', region: [10, 10, 50, 50], tabId: 1 });
-    expect(captured.mock.calls[0]?.[1]).toMatchObject({ region: [20, 20, 100, 100] });
+    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [20, 20, 100, 100] });
   });
 
   it('leaves a zoom region alone when there is no mapping to apply', async () => {
     await run('computer', { action: 'zoom', region: [1, 2, 3, 4], tabId: 1 });
-    expect(captured.mock.calls[0]?.[1]).toMatchObject({ region: [1, 2, 3, 4] });
+    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [1, 2, 3, 4] });
   });
 });
 
@@ -383,7 +385,7 @@ describe('the tab group', () => {
     const result = await run('tabs_create_mcp');
 
     expect(result).toMatchObject({ data: { tabId: 99 }, ok: true });
-    expect(browserFake.session.get('groupTabs')).toContain(99);
+    expect(browserFake.session.get('groupTabs')).toContainEqual({ sessionId: SESSION, tabIds: [1, 99] });
   });
 
   it('closes a tab in the group and forgets it', async () => {

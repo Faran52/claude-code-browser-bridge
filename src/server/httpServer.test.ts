@@ -61,7 +61,7 @@ const auth = (): Record<string, string> => {
 
 describe('auth', () => {
   it('refuses every route without a token, since no unauthenticated one is left', async () => {
-    for (const path of ['/health', '/events', '/result', '/pair']) {
+    for (const path of ['/health', '/events', '/result', '/call', '/pair']) {
       expect((await fetch(`${base}${path}`)).status).toBe(401);
     }
   });
@@ -126,7 +126,7 @@ describe('command round trip', () => {
     const reader = present(stream.body).getReader();
     const decoder = new TextDecoder();
 
-    const pending = queue.submit('browser_tabs', {}, 5000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 5000);
 
     let buffer = '';
     let command: { id: string; tool: string }
@@ -153,6 +153,51 @@ describe('command round trip', () => {
     await expect(pending).resolves.toMatchObject({ data: [{ id: 7 }], ok: true });
 
     await reader.cancel();
+  });
+
+  it('carries a follower call down the same stream and answers it directly', async () => {
+    const stream = await fetch(`${base}/events?token=${token}`);
+    const reader = present(stream.body).getReader();
+    const decoder = new TextDecoder();
+
+    const called = fetch(`${base}/call`, {
+      body: JSON.stringify({ args: {}, sessionId: 'follower-1', tool: 'browser_tabs' }),
+      headers: { ...auth(), 'Content-Type': 'application/json' },
+      method: 'POST',
+    });
+
+    let buffer = '';
+    let command: Command | undefined;
+    while (command === undefined) {
+      const { value } = await reader.read();
+      buffer += decoder.decode(value, { stream: true });
+      const match = /^data: (.+)$/m.exec(buffer);
+      if (match?.[1] !== undefined) {
+        command = commandFrom(match[1]);
+      }
+    }
+    expect(command.sessionId).toBe('follower-1');
+
+    await fetch(`${base}/result`, {
+      body: JSON.stringify({ data: [{ id: 9 }], id: command.id, ok: true }),
+      headers: { ...auth(), 'Content-Type': 'application/json' },
+      method: 'POST',
+    });
+
+    const response = await called;
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ data: [{ id: 9 }], ok: true });
+
+    await reader.cancel();
+  });
+
+  it('rejects a malformed call body', async () => {
+    const response = await fetch(`${base}/call`, {
+      body: 'not json',
+      headers: { ...auth(), 'Content-Type': 'application/json' },
+      method: 'POST',
+    });
+    expect(response.status).toBe(400);
   });
 });
 
@@ -267,7 +312,7 @@ describe('two streams at once', () => {
     await first.close();
 
     expect(await health()).toMatchObject({ connected: true });
-    const pending = queue.submit('browser_tabs', {}, 5000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 5000);
     const command = await second.nextCommand();
     expect(command.tool).toBe('browser_tabs');
 
@@ -281,7 +326,7 @@ describe('two streams at once', () => {
     await stream.close();
 
     expect(await health()).toMatchObject({ connected: false });
-    const pending = queue.submit('browser_tabs', {}, 5000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 5000);
     expect(await health()).toMatchObject({ depth: 1 });
 
     const reopened = await openEvents();
@@ -295,8 +340,8 @@ describe('two streams at once', () => {
 
 describe('resume', () => {
   it('replays only what the client has not already seen', async () => {
-    const first = queue.submit('browser_snapshot', {}, 5000);
-    const second = queue.submit('browser_tabs', {}, 5000);
+    const first = queue.submit('session-1', 'browser_snapshot', {}, 5000);
+    const second = queue.submit('session-1', 'browser_tabs', {}, 5000);
 
     const stream = await openEvents({ 'Last-Event-ID': '1' });
     const command = await stream.nextCommand();
@@ -312,7 +357,7 @@ describe('resume', () => {
   });
 
   it('replays everything when the Last-Event-ID makes no sense', async () => {
-    const pending = queue.submit('browser_snapshot', {}, 5000);
+    const pending = queue.submit('session-1', 'browser_snapshot', {}, 5000);
 
     const stream = await openEvents({ 'Last-Event-ID': 'not-a-number' });
     const command = await stream.nextCommand();
@@ -326,7 +371,7 @@ describe('resume', () => {
 
 describe('result validation', () => {
   it('accepts a failure result that carries a proper error', async () => {
-    const pending = queue.submit('browser_click', {}, 5000);
+    const pending = queue.submit('session-1', 'browser_click', {}, 5000);
     const stream = await openEvents();
     const command = await stream.nextCommand();
 
@@ -386,7 +431,7 @@ describe('resilience', () => {
     const cyclic: JsonObject = {};
     cyclic.self = cyclic;
 
-    const pending = queue.submit('browser_tabs', cyclic, 500);
+    const pending = queue.submit('session-1', 'browser_tabs', cyclic, 500);
     const stream = await openEvents();
 
     await expect(pending).resolves.toMatchObject({ ok: false });

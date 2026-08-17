@@ -35,7 +35,11 @@ const INITIAL_QUALITY = 0.75;
 const QUALITY_STEP = 0.05;
 const MIN_QUALITY = 0.1;
 
-export const capture = async (tab: IdentifiedTab, options: CaptureOptions = {}): Promise<Part[]> => {
+export const capture = async (
+  sessionId: string,
+  tab: IdentifiedTab,
+  options: CaptureOptions = {},
+): Promise<Part[]> => {
   if (tab.windowId === undefined) {
     throw new CommandFailure('TAB_GONE', 'Tab has no window.');
   }
@@ -47,17 +51,17 @@ export const capture = async (tab: IdentifiedTab, options: CaptureOptions = {}):
   }
 
   try {
-    const metrics = await readMetrics(tab.id);
-    await showIndicator(tab.id, false);
+    const metrics = await readMetrics(sessionId, tab.id);
+    await showIndicator(sessionId, tab.id, false);
     try {
       const raw = options.fullPage === true
-        ? await stitch(tab.id, tab.windowId, metrics)
+        ? await stitch(sessionId, tab.id, tab.windowId, metrics)
         : { dataUrl: await shoot(tab.windowId, metrics.devicePixelRatio) };
 
       return await encode(tab.id, raw, metrics, options);
     }
     finally {
-      await showIndicator(tab.id, true);
+      await showIndicator(sessionId, tab.id, true);
     }
   }
   finally {
@@ -73,9 +77,9 @@ const shoot = async (windowId: number, ratio: number): Promise<string> => {
 };
 
 // Best effort on both edges: a page that cannot answer is still a page worth photographing.
-const showIndicator = async (tabId: number, visible: boolean): Promise<void> => {
+const showIndicator = async (sessionId: string, tabId: number, visible: boolean): Promise<void> => {
   try {
-    await sendToContent(tabId, { args: { tabId, visible }, kind: 'command', tool: 'indicator' });
+    await sendToContent(sessionId, tabId, { args: { tabId, visible }, kind: 'command', tool: 'indicator' });
   }
   catch {
     // No content script, or a page that refused it. The capture proceeds either way.
@@ -161,7 +165,12 @@ const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
   return encoded;
 };
 
-const stitch = async (tabId: number, windowId: number, metrics: PageMetrics): Promise<Raw> => {
+const stitch = async (
+  sessionId: string,
+  tabId: number,
+  windowId: number,
+  metrics: PageMetrics,
+): Promise<Raw> => {
   const plan = planStrips(metrics);
 
   if (plan.offsets.length <= 1) {
@@ -177,7 +186,7 @@ const stitch = async (tabId: number, windowId: number, metrics: PageMetrics): Pr
   try {
     for (const offset of plan.offsets) {
       // Draw where the page reached: the browser clamps the last scroll, and the asked-for offset duplicates a band.
-      const reached = await scrollTo(tabId, offset);
+      const reached = await scrollTo(sessionId, tabId, offset);
       const dataUrl = await shoot(windowId, metrics.devicePixelRatio);
       const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
       ctx.drawImage(bitmap, 0, reached * metrics.devicePixelRatio);
@@ -185,7 +194,7 @@ const stitch = async (tabId: number, windowId: number, metrics: PageMetrics): Pr
     }
   }
   finally {
-    await restore(tabId, metrics.scrollY);
+    await restore(sessionId, tabId, metrics.scrollY);
   }
 
   return {
@@ -212,16 +221,16 @@ const isMetrics = (value: unknown): value is PageMetrics => {
 };
 
 // Absolute, and internal: the page answers with where it actually landed, which is what gets drawn.
-const scrollTo = async (tabId: number, y: number): Promise<number> => {
-  const result = await sendToContent(tabId, { args: { tabId, y }, kind: 'command', tool: 'scroll_page' });
+const scrollTo = async (sessionId: string, tabId: number, y: number): Promise<number> => {
+  const result = await sendToContent(sessionId, tabId, { args: { tabId, y }, kind: 'command', tool: 'scroll_page' });
   const reached = fieldOf(result, 'scrollY');
   return typeof reached === 'number' ? reached : y;
 };
 
 // Outside the loop's success path: a failed capture must not leave the page parked at the bottom.
-const restore = async (tabId: number, y: number): Promise<void> => {
+const restore = async (sessionId: string, tabId: number, y: number): Promise<void> => {
   try {
-    await scrollTo(tabId, y);
+    await scrollTo(sessionId, tabId, y);
   }
   catch {
     // The capture already failed; a failed restore on top of it is not worth reporting.
@@ -229,8 +238,8 @@ const restore = async (tabId: number, y: number): Promise<void> => {
 };
 
 // A zero viewport would make the strip count Infinity, and a zero ratio a canvas with no pixels.
-export const readMetrics = async (tabId: number): Promise<PageMetrics> => {
-  const info = await sendToContent(tabId, { args: { tabId }, kind: 'command', tool: 'page_info' });
+export const readMetrics = async (sessionId: string, tabId: number): Promise<PageMetrics> => {
+  const info = await sendToContent(sessionId, tabId, { args: { tabId }, kind: 'command', tool: 'page_info' });
   const metrics = fieldOf(info, 'metrics');
 
   if (!isMetrics(metrics)

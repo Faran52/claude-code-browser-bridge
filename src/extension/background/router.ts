@@ -15,6 +15,7 @@ import {
 } from './screenshot';
 import {
   assertAllowed,
+  assertAllowedInteractive,
   assertInGroup,
   context,
   createTab,
@@ -81,7 +82,7 @@ export const dispatch = async (command: Command): Promise<Result> => {
       throw new CommandFailure('INVALID_ARGS', parsed.issues);
     }
 
-    return ok(command.id, await route(parsed.command));
+    return ok(command.id, await route(parsed.command, command.sessionId));
   }
   catch (error) {
     if (error instanceof CommandFailure) {
@@ -92,7 +93,7 @@ export const dispatch = async (command: Command): Promise<Result> => {
 };
 
 // The exhaustive switch makes a new background tool without a handler a compile error.
-const route = async (command: ParsedCommand): Promise<JsonValue> => {
+const route = async (command: ParsedCommand, sessionId: string): Promise<JsonValue> => {
   const tabId = tabOf(command);
 
   switch (command.tool) {
@@ -103,11 +104,11 @@ const route = async (command: ParsedCommand): Promise<JsonValue> => {
     case 'tabs_close_mcp':
     case 'tabs_context_mcp':
     case 'tabs_create_mcp': {
-      return await runInBackground(command, tabId);
+      return await runInBackground(command, tabId, sessionId);
     }
     case 'computer': {
       if (command.args.action === 'screenshot' || command.args.action === 'zoom') {
-        return await screenshot(command.args, command.args.tabId);
+        return await screenshot(command.args, command.args.tabId, sessionId);
       }
       break;
     }
@@ -117,13 +118,13 @@ const route = async (command: ParsedCommand): Promise<JsonValue> => {
   }
 
   if (command.tool !== 'computer') {
-    return await sendToContent(tabId, { ...command, kind: 'command' });
+    return await sendToContent(sessionId, tabId, { ...command, kind: 'command' });
   }
 
   const { tabId: target } = command.args;
   const forwarded = await mapCoordinates(command.args, target);
-  const data = await sendToContent(target, { args: forwarded, kind: 'command', tool: 'computer' });
-  await captureFrame(target, label(forwarded), forwarded.coordinate);
+  const data = await sendToContent(sessionId, target, { args: forwarded, kind: 'command', tool: 'computer' });
+  await captureFrame(sessionId, target, label(forwarded), forwarded.coordinate);
   return data;
 };
 
@@ -142,13 +143,17 @@ const withScheme = (url: string): string => {
   return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
 };
 
-const navigate = async (args: WireArgs<'navigate'>, tabId: number | undefined): Promise<Navigated> => {
+const navigate = async (
+  args: WireArgs<'navigate'>,
+  tabId: number | undefined,
+  sessionId: string,
+): Promise<Navigated> => {
   if (args.url === 'back' || args.url === 'forward') {
     if (tabId === undefined) {
       throw new CommandFailure('INVALID_ARGS', 'tabId is required for url:"back"/"forward".');
     }
     const tab = await resolveTab(tabId);
-    await assertInGroup(tab.id);
+    await assertInGroup(sessionId, tab.id);
     await whileLoading(tab.id, async () => {
       if (args.url === 'back') {
         await browser.tabs.goBack(tab.id);
@@ -167,8 +172,8 @@ const navigate = async (args: WireArgs<'navigate'>, tabId: number | undefined): 
 
   const url = withScheme(args.url);
   const tab = await resolveTab(tabId);
-  await assertInGroup(tab.id);
-  await assertAllowed(url);
+  await assertInGroup(sessionId, tab.id);
+  await assertAllowedInteractive(url);
   await whileLoading(tab.id, () => {
     return browser.tabs.update(tab.id, { url });
   });
@@ -176,8 +181,8 @@ const navigate = async (args: WireArgs<'navigate'>, tabId: number | undefined): 
   return { tabId: tab.id, url };
 };
 
-const screenshot = async (args: WireArgs<'computer'>, tabId: number): Promise<Part[]> => {
-  const tab = await resolveAllowedTab(tabId);
+const screenshot = async (args: WireArgs<'computer'>, tabId: number, sessionId: string): Promise<Part[]> => {
+  const tab = await resolveAllowedTab(sessionId, tabId);
 
   if (args.action === 'zoom' && args.region === undefined) {
     throw new CommandFailure(
@@ -185,7 +190,7 @@ const screenshot = async (args: WireArgs<'computer'>, tabId: number): Promise<Pa
       'Region parameter is required for zoom action and must be [x0, y0, x1, y1]',
     );
   }
-  return await capture(tab, {
+  return await capture(sessionId, tab, {
     fullPage: args.full_page,
     region: args.region === undefined ? undefined : await mapRegion(tab.id, args.region),
   });
@@ -224,15 +229,19 @@ const mapCoordinates = async (command: WireArgs<'computer'>, tabId: number): Pro
   };
 };
 
-const runInBackground = async (command: BackgroundCommand, tabId: number | undefined): Promise<JsonValue> => {
+const runInBackground = async (
+  command: BackgroundCommand,
+  tabId: number | undefined,
+  sessionId: string,
+): Promise<JsonValue> => {
   switch (command.tool) {
     case 'navigate': {
-      return await navigate(command.args, tabId);
+      return await navigate(command.args, tabId, sessionId);
     }
 
     case 'reload': {
       const { bypassCache } = command.args;
-      const tab = await resolveAllowedTab(tabId);
+      const tab = await resolveAllowedTab(sessionId, tabId);
       await whileLoading(tab.id, () => {
         return browser.tabs.reload(tab.id, { bypassCache: bypassCache === true });
       });
@@ -242,7 +251,7 @@ const runInBackground = async (command: BackgroundCommand, tabId: number | undef
     case 'resize_window': {
       const { height, width } = command.args;
       const tab = await resolveTab(tabId);
-      await assertInGroup(tab.id);
+      await assertInGroup(sessionId, tab.id);
       if (tab.windowId === undefined) {
         throw new CommandFailure('TAB_GONE', 'Tab has no window.');
       }
@@ -253,13 +262,13 @@ const runInBackground = async (command: BackgroundCommand, tabId: number | undef
 
     case 'tabs_context_mcp': {
       const { createIfEmpty } = command.args;
-      const group = await context(createIfEmpty === true);
+      const group = await context(sessionId, createIfEmpty === true);
       return { ...group, tabs: await describe(group.tabIds) };
     }
 
     case 'tabs_create_mcp': {
-      const created = await createTab();
-      return { tabId: created, tabs: await describe(await members()) };
+      const created = await createTab(sessionId);
+      return { tabId: created, tabs: await describe(await members(sessionId)) };
     }
 
     case 'gif_creator': {
@@ -268,9 +277,9 @@ const runInBackground = async (command: BackgroundCommand, tabId: number | undef
 
     case 'tabs_close_mcp': {
       const { tabId: target } = command.args;
-      await assertInGroup(target);
+      await assertInGroup(sessionId, target);
       await browser.tabs.remove(target);
-      await forget(target);
+      await forget(sessionId, target);
       await forgetViewport(target);
       return { closed: target };
     }

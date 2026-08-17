@@ -33,10 +33,10 @@ export class CommandQueue {
   }
 
   // Never rejects: a failure is a `Result` with `ok: false`, so callers have one shape.
-  submit(tool: string, args: JsonValue, timeoutMs = COMMAND_TIMEOUT_MS): Promise<Result> {
+  submit(sessionId: string, tool: string, args: JsonValue, timeoutMs = COMMAND_TIMEOUT_MS): Promise<Result> {
     this.seq += 1;
     const seq = this.seq;
-    const command: Command = { args, id: randomUUID(), tool };
+    const command: Command = { args, id: randomUUID(), sessionId, tool };
 
     return new Promise<Result>((resolve) => {
       const timer = setTimeout(() => {

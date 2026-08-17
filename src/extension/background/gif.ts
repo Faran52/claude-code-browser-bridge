@@ -80,9 +80,9 @@ const write = async (session: Session): Promise<void> => {
   await writeSession(KEY, session);
 };
 
-const withIndicatorHidden = async <T>(tabId: number, work: () => Promise<T>): Promise<T> => {
+const withIndicatorHidden = async <T>(sessionId: string, tabId: number, work: () => Promise<T>): Promise<T> => {
   try {
-    await sendToContent(tabId, { args: { tabId, visible: false }, kind: 'command', tool: 'indicator' });
+    await sendToContent(sessionId, tabId, { args: { tabId, visible: false }, kind: 'command', tool: 'indicator' });
   }
   catch {
     // A page with no content script still photographs fine.
@@ -92,7 +92,7 @@ const withIndicatorHidden = async <T>(tabId: number, work: () => Promise<T>): Pr
   }
   finally {
     try {
-      await sendToContent(tabId, { args: { tabId, visible: true }, kind: 'command', tool: 'indicator' });
+      await sendToContent(sessionId, tabId, { args: { tabId, visible: true }, kind: 'command', tool: 'indicator' });
     }
     catch {
       // Same again: nothing here is worth failing the recording over.
@@ -101,9 +101,9 @@ const withIndicatorHidden = async <T>(tabId: number, work: () => Promise<T>): Pr
 };
 
 // A page that cannot report its ratio is still worth photographing, at one device pixel per CSS pixel.
-const ratioOf = async (tabId: number): Promise<number> => {
+const ratioOf = async (sessionId: string, tabId: number): Promise<number> => {
   try {
-    return (await readMetrics(tabId)).devicePixelRatio;
+    return (await readMetrics(sessionId, tabId)).devicePixelRatio;
   }
   catch {
     return 1;
@@ -111,7 +111,12 @@ const ratioOf = async (tabId: number): Promise<number> => {
 };
 
 // Silent throughout: a failed frame must never turn a successful click into a failed tool call.
-export const captureFrame = async (tabId: number, label: string, click?: number[]): Promise<void> => {
+export const captureFrame = async (
+  sessionId: string,
+  tabId: number,
+  label: string,
+  click?: number[],
+): Promise<void> => {
   try {
     const session = await read();
     if (!session.recording || session.frames.length >= MAX_FRAMES) {
@@ -124,7 +129,7 @@ export const captureFrame = async (tabId: number, label: string, click?: number[
     }
 
     const { windowId } = tab;
-    const dataUrl = await withIndicatorHidden(tabId, async () => {
+    const dataUrl = await withIndicatorHidden(sessionId, tabId, async () => {
       // The user can focus another tab during the overlay round trip, and captureVisibleTab photographs it.
       if (!(await browser.tabs.get(tabId)).active) {
         return null;
@@ -135,7 +140,9 @@ export const captureFrame = async (tabId: number, label: string, click?: number[
       return;
     }
 
-    session.frames.push({ dataUrl, label, scale: await ratioOf(tabId), ...click === undefined ? {} : { click } });
+    session.frames.push({
+      dataUrl, label, scale: await ratioOf(sessionId, tabId), ...click === undefined ? {} : { click },
+    });
     await write(session);
   }
   catch {

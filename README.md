@@ -41,6 +41,12 @@ Claude Code ──stdio(MCP)──> server (Node/TS)
                     console, fetch and XHR in the page's own realm
 ```
 
+Each Claude Code session spawns its own server, but only one ever needs to own the port and talk to
+the extension. The first to bind it is the **leader**; every later session becomes a **follower** and
+forwards its tool calls to the leader instead, tagged with its own session id so the extension keeps
+each session's tabs in their own group. If the leader's session ends, the next follower to make a
+call takes over the port automatically — no restart, no re-pairing.
+
 That last hop exists because Firefox gives a content script Xray vision onto the page: `console` and
 `XMLHttpRequest` in that scope are the sandbox's own, and `window.fetch = …` there only makes an
 expando the page never sees. So capture is split. The content script reads resource timings through
@@ -104,9 +110,19 @@ another extension's UI — would be weaker than the guarantee it sat beside, so 
 
 ## Site access
 
-Nothing is granted at install. Approve each origin in the options page — `permissions.request()`
-needs a user gesture, which an event page does not have, so a call against an ungranted origin
-returns `PERMISSION_REQUIRED` and waits for you.
+Nothing is granted at install. The first time a tool tries to act on an origin nobody has decided
+about yet, a small popup opens asking you to allow or decline it — `permissions.request()` needs a
+user gesture, which an event page does not have, so that click has to happen in a window of its
+own rather than in response to the call itself. The tool call waits up to 30 seconds for an answer;
+no answer counts as declined. An origin you have already allowed or denied is never asked again,
+and a call against one still awaiting a first decision returns `PERMISSION_REQUIRED` if the popup
+times out or nothing is there to answer it.
+
+**Allow all sites**, under Advanced in the options page or as a third option on any per-site
+prompt, requests Firefox's own `<all_urls>` permission in one click instead of one per origin — the
+same permission every per-site grant already draws from, just asked for in full at once. Revoked
+automatically the next time the connection is reset; revoking it by hand also forgets every
+individually approved site, since leaving those granted would otherwise go on allowing them.
 
 Administrators can block origins with the managed-storage key `blockedUrlPatterns`; the managed
 list overrides any user approval. Firefox reads managed storage from enterprise policy rather than
@@ -184,7 +200,10 @@ suspension and wakeup, synthetic input on real sites, and screenshot coordinates
 - **`read_console_messages` starts at `document_idle`.** Nothing logged before the content script
   runs is recoverable — there is no buffered replay for console the way `PerformanceObserver`
   provides one for requests. Early *requests* do show up, without their method or status.
-- **One server at a time.** Fixed port; a second instance exits on `EADDRINUSE` with a clear message.
+- **Failover has a brief window.** A follower only notices the leader is gone, and promotes itself,
+  on its next tool call — a session that is idle at that exact moment waits out one timeout first.
+  `CLAUDE_FIREFOX_PORT=0` opts a session out of this entirely: an ephemeral port is never the same
+  twice, so nothing else can find it to become a follower of it.
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.

@@ -47,6 +47,15 @@ export interface CommandError extends JsonObject {
 export interface Command {
   args: JsonValue;
   id: string;
+  // Which server process asked, leader or follower, so the extension groups tabs by session, not by connection.
+  sessionId: string;
+  tool: string;
+}
+
+// A follower's POST /call body: the same tool call it would otherwise have run against its own queue.
+export interface CallBody extends JsonObject {
+  args: JsonValue;
+  sessionId: string;
   tool: string;
 }
 
@@ -99,7 +108,8 @@ export const isCommand = (value: unknown): value is Command => {
   return typeof value === 'object'
     && value !== null
     && typeof Reflect.get(value, 'id') === 'string'
-    && typeof Reflect.get(value, 'tool') === 'string';
+    && typeof Reflect.get(value, 'tool') === 'string'
+    && typeof Reflect.get(value, 'sessionId') === 'string';
 };
 
 // ok:false with no error object would make every reader take `.code` off undefined.
@@ -129,6 +139,14 @@ export const isPart = (value: unknown): value is Part => {
     return false;
   }
   return Reflect.get(value, 'kind') === 'image' || Reflect.get(value, 'kind') === 'text';
+};
+
+export const isCallBody = (value: unknown): value is CallBody => {
+  return typeof value === 'object'
+    && value !== null
+    && typeof Reflect.get(value, 'tool') === 'string'
+    && typeof Reflect.get(value, 'sessionId') === 'string'
+    && Reflect.get(value, 'args') !== undefined;
 };
 
 // The native messaging host, named identically in the manifest the server writes and the extension's lookup.

@@ -14,7 +14,9 @@ export const stateDir = (): string => {
 
 // Firefox spawns the host only for the extension ID in allowed_extensions, so identity is the browser's guarantee.
 export class Credential {
-  private readonly token: string;
+  // Exposed, not just verified: a follower server is as trusted as the leader it authenticates to, and needs to
+  // present this itself when it calls the leader's /call.
+  readonly token: string;
 
   constructor(dir: string = stateDir()) {
     this.token = loadOrCreateToken(dir);

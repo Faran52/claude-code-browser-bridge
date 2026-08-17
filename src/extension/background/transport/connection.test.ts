@@ -98,7 +98,10 @@ describe('connect', () => {
     const { connect } = await load();
     connect(SETTINGS);
 
-    streams[0]?.emit('message', JSON.stringify({ args: {}, id: 'm1', tool: 'tabs_context_mcp' }));
+    streams[0]?.emit(
+      'message',
+      JSON.stringify({ args: {}, id: 'm1', sessionId: 'session-1', tool: 'tabs_context_mcp' }),
+    );
     await vi.waitFor(() => {
       expect(posted).toHaveLength(1);
     });
@@ -112,7 +115,7 @@ describe('connect', () => {
     connect(SETTINGS);
 
     for (const id of ['a', 'b', 'c']) {
-      streams[0]?.emit('message', JSON.stringify({ args: {}, id, tool: 'tabs_context_mcp' }));
+      streams[0]?.emit('message', JSON.stringify({ args: {}, id, sessionId: 'session-1', tool: 'tabs_context_mcp' }));
     }
     await vi.waitFor(() => {
       expect(posted).toHaveLength(3);
@@ -167,7 +170,7 @@ describe('handle', () => {
 
   it('re-sends a stored result instead of running the command a second time', async () => {
     const { handle } = await load();
-    const command = JSON.stringify({ args: {}, id: 'r1', tool: 'tabs_context_mcp' });
+    const command = JSON.stringify({ args: {}, id: 'r1', sessionId: 'session-1', tool: 'tabs_context_mcp' });
     await handle(command, SETTINGS);
     vi.mocked(browser.tabs.query).mockClear();
 
@@ -180,7 +183,7 @@ describe('handle', () => {
 
   it('drops a duplicate that arrives while the first is still in flight', async () => {
     const { handle } = await load();
-    const command = JSON.stringify({ args: {}, id: 'r2', tool: 'tabs_context_mcp' });
+    const command = JSON.stringify({ args: {}, id: 'r2', sessionId: 'session-1', tool: 'tabs_context_mcp' });
 
     await Promise.all([handle(command, SETTINGS), handle(command, SETTINGS)]);
 
@@ -191,15 +194,15 @@ describe('handle', () => {
     const { handle } = await load();
     vi.mocked(fetch).mockRejectedValueOnce(new Error('connection refused'));
 
-    await expect(handle(JSON.stringify({ args: {}, id: 'r3', tool: 'tabs_context_mcp' }), SETTINGS))
-      .resolves.toBeUndefined();
+    const command = JSON.stringify({ args: {}, id: 'r3', sessionId: 'session-1', tool: 'tabs_context_mcp' });
+    await expect(handle(command, SETTINGS)).resolves.toBeUndefined();
   });
 
   it('answers a result the server refused with a small failure, so the caller is not left waiting', async () => {
     const { handle } = await load();
     statuses = [413];
 
-    await handle(JSON.stringify({ args: {}, id: 'r4', tool: 'tabs_context_mcp' }), SETTINGS);
+    await handle(JSON.stringify({ args: {}, id: 'r4', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
 
     expect(posted).toHaveLength(2);
     expect(posted[1]?.body).toMatchObject({ error: { code: 'SCRIPT_ERROR' }, id: 'r4', ok: false });
@@ -209,7 +212,7 @@ describe('handle', () => {
     const { handle } = await load();
     statuses = [413];
 
-    await handle(JSON.stringify({ args: {}, id: 'r5', tool: 'not_a_tool' }), SETTINGS);
+    await handle(JSON.stringify({ args: {}, id: 'r5', sessionId: 'session-1', tool: 'not_a_tool' }), SETTINGS);
 
     expect(posted).toHaveLength(1);
   });
@@ -367,8 +370,8 @@ describe('a command whose handling throws', () => {
     const { handle } = await load();
     vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce(new Error('storage gone'));
 
-    await handle(JSON.stringify({ args: {}, id: 'boom', tool: 'tabs_context_mcp' }), SETTINGS);
-    await handle(JSON.stringify({ args: {}, id: 'after', tool: 'tabs_context_mcp' }), SETTINGS);
+    await handle(JSON.stringify({ args: {}, id: 'boom', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
+    await handle(JSON.stringify({ args: {}, id: 'after', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
 
     expect(posted[0]?.body).toMatchObject({ error: { code: 'SCRIPT_ERROR' }, id: 'boom', ok: false });
     expect(posted[1]?.body).toMatchObject({ id: 'after', ok: true });

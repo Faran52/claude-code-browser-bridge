@@ -20,7 +20,6 @@ import type {
   ToolArgs,
   ToolName,
 } from '@lib/tools';
-import type { CommandQueue } from './queue';
 
 // `extends JsonObject` for the index signature the MCP SDK's open result type needs: without one the handler's
 // return is rejected as too narrow, and the shape it wants is exactly a JSON object.
@@ -96,10 +95,8 @@ const toBlock = (part: Part): Content['content'][number] => {
     : { text: part.text, type: 'text' };
 };
 
-export const createFacade = (queue: CommandQueue, timeoutMs: number) => {
-  const submit: Submit = (tool, args) => {
-    return queue.submit(tool, args, timeoutMs);
-  };
+// A leader wires submit to its own queue; a follower posts to the leader's /call. The facade needs only the shape.
+export const createFacade = (submit: Submit) => {
   const images = createImageStore();
 
   // One tool call, resolved into however many wire commands it turns out to need.

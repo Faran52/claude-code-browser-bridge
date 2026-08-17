@@ -158,3 +158,67 @@ describe('full round trip', () => {
     await response.body?.cancel();
   });
 });
+
+describe('a second session on the same port', () => {
+  it('joins as a follower instead of failing on the busy port, tagged with its own session', async () => {
+    const followerTransport = new StdioClientTransport({
+      args: ['dist-server/index.js'],
+      command: process.execPath,
+      env: {
+        ...process.env,
+        CLAUDE_FIREFOX_PORT: String(port),
+        CLAUDE_FIREFOX_TIMEOUT_MS: '1500',
+        HOME: home,
+      },
+    });
+    const followerClient = new Client({ name: 'test-follower', version: '0' });
+    await followerClient.connect(followerTransport);
+
+    try {
+      const stream = await fetch(`http://127.0.0.1:${String(port)}/events?token=${token}`);
+      const reader = present(stream.body).getReader();
+      const decoder = new TextDecoder();
+
+      const leaderCall = client.callTool({ arguments: { depth: 1, tabId: 1 }, name: 'read_page' });
+      const followerCall = followerClient.callTool({ arguments: { depth: 1, tabId: 2 }, name: 'read_page' });
+
+      const seen: Command[] = [];
+      let buffer = '';
+      let cursor = 0;
+      while (seen.length < 2) {
+        const { value } = await reader.read();
+        buffer += decoder.decode(value, { stream: true });
+        for (;;) {
+          const match = /^data: (.+)$/m.exec(buffer.slice(cursor));
+          if (match?.[1] === undefined) {
+            break;
+          }
+          cursor += match.index + match[0].length;
+          seen.push(commandFrom(match[1]));
+        }
+      }
+
+      // Both servers' own sessions, not the port they happen to share.
+      expect(new Set(seen.map((command) => {
+        return command.sessionId;
+      })).size).toBe(2);
+
+      for (const command of seen) {
+        await fetch(`http://127.0.0.1:${String(port)}/result`, {
+          body: JSON.stringify({ data: { pageContent: 'ok' }, id: command.id, ok: true }),
+          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+          method: 'POST',
+        });
+      }
+
+      const [leaderResult, followerResult] = await Promise.all([leaderCall, followerCall]);
+      expect(leaderResult.isError).toBeFalsy();
+      expect(followerResult.isError).toBeFalsy();
+
+      await reader.cancel();
+    }
+    finally {
+      await followerClient.close();
+    }
+  }, 20_000);
+});

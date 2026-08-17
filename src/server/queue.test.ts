@@ -40,9 +40,10 @@ describe('CommandQueue', () => {
     const queue = new CommandQueue();
     const seen = collect(queue);
 
-    const pending = queue.submit('browser_snapshot', { maxDepth: 3 });
+    const pending = queue.submit('session-1', 'browser_snapshot', { maxDepth: 3 });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.command.tool).toBe('browser_snapshot');
+    expect(seen[0]?.command.sessionId).toBe('session-1');
     expect(seen[0]?.seq).toBe(1);
 
     queue.settle(ok(present(seen[0]).command.id, { snapshot: '- document' }));
@@ -51,7 +52,7 @@ describe('CommandQueue', () => {
 
   it('fails with EXTENSION_UNREACHABLE when nothing is attached', async () => {
     const queue = new CommandQueue();
-    const pending = queue.submit('browser_tabs', {}, 1000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 1000);
 
     await vi.advanceTimersByTimeAsync(1000);
 
@@ -61,7 +62,7 @@ describe('CommandQueue', () => {
   it('fails with TIMEOUT when the extension is attached but silent', async () => {
     const queue = new CommandQueue();
     collect(queue);
-    const pending = queue.submit('browser_tabs', {}, 1000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 1000);
 
     await vi.advanceTimersByTimeAsync(1000);
 
@@ -71,8 +72,8 @@ describe('CommandQueue', () => {
   it('replays only commands the client has not already seen', () => {
     const queue = new CommandQueue();
     const first = collect(queue);
-    void queue.submit('browser_tabs', {});
-    void queue.submit('browser_snapshot', {});
+    void queue.submit('session-1', 'browser_tabs', {});
+    void queue.submit('session-1', 'browser_snapshot', {});
     expect(first).toHaveLength(2);
 
     queue.detach(lastEmit);
@@ -94,7 +95,7 @@ describe('CommandQueue', () => {
     });
 
     queue.detach(stale);
-    void queue.submit('browser_tabs', {});
+    void queue.submit('session-1', 'browser_tabs', {});
 
     expect(queue.connected).toBe(true);
     expect(live).toEqual([1]);
@@ -103,8 +104,8 @@ describe('CommandQueue', () => {
   it('replays everything outstanding when the client has seen nothing', () => {
     const queue = new CommandQueue();
     collect(queue);
-    void queue.submit('browser_tabs', {});
-    void queue.submit('browser_snapshot', {});
+    void queue.submit('session-1', 'browser_tabs', {});
+    void queue.submit('session-1', 'browser_snapshot', {});
 
     queue.detach(lastEmit);
     const replayed: number[] = [];
@@ -118,7 +119,7 @@ describe('CommandQueue', () => {
   it('does not replay a command that already settled', async () => {
     const queue = new CommandQueue();
     const seen = collect(queue);
-    const pending = queue.submit('browser_tabs', {});
+    const pending = queue.submit('session-1', 'browser_tabs', {});
     queue.settle(ok(present(seen[0]).command.id, []));
     await pending;
 
@@ -143,7 +144,7 @@ describe('CommandQueue', () => {
     collect(queue);
     expect(queue.connected).toBe(true);
 
-    const pending = queue.submit('browser_tabs', {}, 500);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 500);
     expect(queue.depth).toBe(1);
 
     await vi.advanceTimersByTimeAsync(500);
@@ -157,7 +158,7 @@ describe('CommandQueue', () => {
   it('drains outstanding work on shutdown so no caller hangs', async () => {
     const queue = new CommandQueue();
     collect(queue);
-    const pending = queue.submit('browser_tabs', {}, 60_000);
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 60_000);
 
     queue.drain();
 

@@ -25,6 +25,8 @@ import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
+const SESSION = 'session-1';
+
 beforeEach(() => {
   browserFake = installBrowserFake();
 });
@@ -39,7 +41,7 @@ const allow = (origin: string): void => {
 };
 
 const inGroup = (...ids: number[]): void => {
-  browserFake.session.set('groupTabs', ids);
+  browserFake.session.set('groupTabs', [{ sessionId: SESSION, tabIds: ids }]);
 };
 
 const codeOf = async <T>(run: Promise<T>): Promise<string> => {
@@ -79,7 +81,7 @@ describe('resolveAllowedTab', () => {
     inGroup(1);
     allow('https://example.com');
 
-    await expect(resolveAllowedTab(1)).resolves.toMatchObject({ id: 1, url: 'https://example.com/page' });
+    await expect(resolveAllowedTab(SESSION, 1)).resolves.toMatchObject({ id: 1, url: 'https://example.com/page' });
   });
 });
 
@@ -89,7 +91,7 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentReplies.set('read_page', { data: { pageContent: 'button' }, ok: true });
 
-    const data = await sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' });
+    const data = await sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' });
 
     expect(data).toEqual({ pageContent: 'button' });
     expect(browserFake.sent).toHaveLength(1);
@@ -99,7 +101,7 @@ describe('sendToContent', () => {
   it('refuses a tab that is not in this session\'s group, whatever its origin', async () => {
     allow('https://example.com');
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('NOT_IN_GROUP');
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -107,7 +109,7 @@ describe('sendToContent', () => {
   it('refuses a tab whose origin was never approved, even inside the group', async () => {
     inGroup(1);
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('PERMISSION_REQUIRED');
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -116,7 +118,7 @@ describe('sendToContent', () => {
     inGroup(1);
     browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('PERMISSION_REQUIRED');
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -135,7 +137,7 @@ describe('sendToContent', () => {
       tool: 'computer',
     };
 
-    await expect(codeOf(sendToContent(1, click)))
+    await expect(codeOf(sendToContent(SESSION, 1, click)))
       .resolves.toBe('STALE_REF');
   });
 
@@ -144,7 +146,7 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentThrows = true;
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('SCRIPT_ERROR');
   });
 
@@ -153,7 +155,7 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentReplies.set('read_page', undefined);
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('SCRIPT_ERROR');
   });
 
@@ -161,7 +163,7 @@ describe('sendToContent', () => {
     browserFake.tabs = [fakeTab({ url: undefined })];
     inGroup(1);
 
-    await expect(codeOf(sendToContent(1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
+    await expect(codeOf(sendToContent(SESSION, 1, { args: { tabId: 1 }, kind: 'command', tool: 'read_page' })))
       .resolves.toBe('TAB_GONE');
   });
 });

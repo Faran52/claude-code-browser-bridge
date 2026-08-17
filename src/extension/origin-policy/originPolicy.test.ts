@@ -9,6 +9,7 @@ import {
 import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
 
 import {
+  clearAllOriginPolicy,
   clearOriginPolicy,
   originOf,
   readOriginPolicy,
@@ -94,6 +95,26 @@ describe('clearOriginPolicy', () => {
 
   it('is safe for an origin that was never recorded', async () => {
     await expect(clearOriginPolicy('https://never.test')).resolves.toBeUndefined();
+    await expect(readOriginPolicy()).resolves.toEqual({});
+  });
+});
+
+describe('clearAllOriginPolicy', () => {
+  it('forgets every decision and hands back every host permission', async () => {
+    await setOriginPolicy('https://a.test', 'allow');
+    await setOriginPolicy('https://b.test', 'deny');
+    browserFake.granted.add('https://a.test/*');
+    browserFake.granted.add('https://b.test/*');
+
+    await clearAllOriginPolicy();
+
+    await expect(readOriginPolicy()).resolves.toEqual({});
+    expect(browserFake.granted.has('https://a.test/*')).toBe(false);
+    expect(browserFake.granted.has('https://b.test/*')).toBe(false);
+  });
+
+  it('is safe when nothing was ever decided', async () => {
+    await expect(clearAllOriginPolicy()).resolves.toBeUndefined();
     await expect(readOriginPolicy()).resolves.toEqual({});
   });
 });

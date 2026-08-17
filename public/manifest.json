@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Claude Firefox",
+  "name": "Claude Code Browser Bridge",
   "version": "0.1.0",
   "description": "Lets Claude Code read and drive pages in this browser.",
   "browser_specific_settings": {
@@ -62,7 +62,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Claude Firefox",
+    "default_title": "Claude Code Browser Bridge",
     "default_popup": "options.html",
     "default_icon": "icon.svg"
   },

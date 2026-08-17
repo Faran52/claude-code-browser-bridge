@@ -4,9 +4,11 @@ import {
   DEFAULT_HOST,
   DEFAULT_PORT,
   fieldOf,
+  PERMISSION_PROMPT_RESULT,
 } from '@lib/protocol';
 
 import {
+  clearAllOriginPolicy,
   clearOriginPolicy,
   originOf,
   readOriginPolicy,
@@ -26,23 +28,73 @@ interface Settings {
   token: string | undefined;
 }
 
-export const installOptionsPage = async (): Promise<void> => {
-  const $ = <T extends HTMLElement>(selector: string, kind: abstract new () => T): T => {
-    const found = document.querySelector(selector);
-    if (!(found instanceof kind)) {
-      throw new Error(`missing ${selector}`);
-    }
-    return found;
+// The one broader grant `decide()` also recognises, so approving it once is enough to stop every future prompt.
+const ALL_SITES = '<all_urls>';
+
+const $ = <T extends HTMLElement>(selector: string, kind: abstract new () => T): T => {
+  const found = document.querySelector(selector);
+  if (!(found instanceof kind)) {
+    throw new Error(`missing ${selector}`);
+  }
+  return found;
+};
+
+// A standalone popup window `promptForAccess` opened for one origin, not the toolbar action or the tab. Reports
+// back over `runtime.sendMessage` and closes itself either way, so the background's wait never outlives the window.
+const installPromptView = (origin: string): void => {
+  $('#status', HTMLElement).hidden = true;
+  const section = $('#prompt', HTMLElement);
+  section.hidden = false;
+  $('#promptOrigin', HTMLElement).textContent = origin;
+
+  // Awaited before closing: the window disappearing mid-send is exactly the kind of drop no unit test can catch.
+  const respond = async (allowed: boolean): Promise<void> => {
+    await browser.runtime.sendMessage({ allowed, origin, type: PERMISSION_PROMPT_RESULT });
+    window.close();
   };
+
+  $('#promptAllow', HTMLElement).addEventListener('click', () => {
+    void (async () => {
+      // An async body runs synchronously to its first await, so the request is still inside the gesture.
+      const granted = await browser.permissions.request({ origins: [`${origin}/*`] });
+      if (!granted) {
+        await respond(false);
+        return;
+      }
+      await setOriginPolicy(origin, 'allow');
+      await respond(true);
+    })();
+  });
+
+  $('#promptDecline', HTMLElement).addEventListener('click', () => {
+    void respond(false);
+  });
+
+  $('#promptAllowAll', HTMLElement).addEventListener('click', () => {
+    void (async () => {
+      // An async body runs synchronously to its first await, so the request is still inside the gesture.
+      const granted = await browser.permissions.request({ origins: [ALL_SITES] });
+      await respond(granted);
+    })();
+  });
+};
+
+export const installOptionsPage = async (): Promise<void> => {
+  const promptOrigin = new URLSearchParams(window.location.search).get('prompt');
+  if (promptOrigin !== null) {
+    installPromptView(promptOrigin);
+    return;
+  }
 
   const status = $('#status', HTMLElement);
   const message = $('#message', HTMLElement);
   const setupSection = $('#setup', HTMLElement);
   const setupLead = $('#setupLead', HTMLElement);
+  const commandRow = $('#commandRow', HTMLElement);
   const unpairRow = $('#unpairRow', HTMLElement);
   const unpairHint = $('#unpairHint', HTMLElement);
-  const advancedToggle = $('#advancedToggle', HTMLElement);
-  const advancedPanel = $('#advancedPanel', HTMLElement);
+  const advancedSection = $('#advanced', HTMLElement);
+  const allSettingsRow = $('#allSettingsRow', HTMLElement);
   const currentSection = $('#current', HTMLElement);
   const approvedSection = $('#approved', HTMLElement);
   const currentOrigin = $('#currentOrigin', HTMLElement);
@@ -84,8 +136,15 @@ export const installOptionsPage = async (): Promise<void> => {
 
     status.textContent = registered ? 'Waiting for a Claude Code session.' : 'Not connected.';
     status.dataset.state = 'off';
+
+    /**
+     * The command answers "what do I run", and once the connector has run there is nothing left to run: what is
+     * outstanding is a session. Shown anyway it reads as an instruction still owed, which is the thing a reader acts
+     * on, and it is the longest element on a panel whose whole message is "wait".
+     */
+    commandRow.hidden = registered;
     setupLead.textContent = registered
-      ? 'The connector is installed. Start a Claude Code session, or register it again with:'
+      ? 'The connector is installed. Start a Claude Code session and this browser pairs itself.'
       : 'Run this once, in a terminal:';
   };
 
@@ -106,6 +165,7 @@ export const installOptionsPage = async (): Promise<void> => {
     await renderSetup(true);
     await renderConnection(port, token);
     await renderCurrentSite(policy);
+    await renderAllSites();
     renderApproved(policy);
   };
 
@@ -150,6 +210,13 @@ export const installOptionsPage = async (): Promise<void> => {
     });
     originList.replaceChildren();
 
+    if (shownAllSites) {
+      const all = document.createElement('li');
+      all.textContent = 'All sites';
+      originList.appendChild(all);
+      return;
+    }
+
     if (origins.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';
@@ -183,9 +250,17 @@ export const installOptionsPage = async (): Promise<void> => {
     await render();
   };
 
+  const renderAllSites = async (): Promise<void> => {
+    shownAllSites = await browser.permissions.contains({ origins: [ALL_SITES] });
+    const button = $('#allowAllSites', HTMLButtonElement);
+    button.textContent = shownAllSites ? 'Revoke all sites' : 'Allow all sites';
+    button.className = shownAllSites ? 'secondary' : '';
+  };
+
   // Resolved during render: permissions.request() dies outside the gesture's task, and any await ends it.
   let shownOrigin: string | null = null;
   let shownAllowed = false;
+  let shownAllSites = false;
 
   const requestCurrent = (): void => {
     const origin = shownOrigin;
@@ -212,33 +287,34 @@ export const installOptionsPage = async (): Promise<void> => {
 
   $('#allowCurrent', HTMLElement).addEventListener('click', requestCurrent);
 
-  // Two fixed pixel lengths: auto and grid-template-rows re-resolve against content on every frame.
-  const setAdvanced = (open: boolean): void => {
-    const full = `${String(advancedPanel.scrollHeight)}px`;
-
-    advancedPanel.classList.toggle('open', open);
-    advancedToggle.setAttribute('aria-expanded', String(open));
-
-    // No transition means no transitionend, so settle here rather than leaving the panel pinned to a stale measurement.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      advancedPanel.style.height = open ? 'auto' : '0px';
+  $('#allowAllSites', HTMLElement).addEventListener('click', () => {
+    if (shownAllSites) {
+      void (async () => {
+        await browser.permissions.remove({ origins: [ALL_SITES] });
+        await clearAllOriginPolicy();
+        await render();
+      })();
       return;
     }
 
-    advancedPanel.style.height = open ? '0px' : full;
-    requestAnimationFrame(() => {
-      advancedPanel.style.height = open ? full : '0px';
-    });
-  };
-
-  advancedPanel.addEventListener('transitionend', (event) => {
-    if (event.propertyName === 'height' && advancedPanel.classList.contains('open')) {
-      advancedPanel.style.height = 'auto';
-    }
+    void (async () => {
+      // An async body runs synchronously to its first await, so the request is still inside the gesture.
+      const granted = await browser.permissions.request({ origins: [ALL_SITES] });
+      if (!granted) {
+        say('All sites was not granted.');
+        return;
+      }
+      await render();
+    })();
   });
 
-  advancedToggle.addEventListener('click', () => {
-    setAdvanced(!advancedPanel.classList.contains('open'));
+  // The popup can't animate its own resize smoothly (Mozilla bug 1373490), so Advanced only ever shows in the tab.
+  const isPopup = browser.extension.getViews({ type: 'popup' }).includes(window);
+  advancedSection.hidden = isPopup;
+  allSettingsRow.hidden = !isPopup;
+
+  $('#allSettings', HTMLElement).addEventListener('click', () => {
+    void browser.runtime.openOptionsPage();
   });
 
   $('#copyCommand', HTMLElement).addEventListener('click', () => {
@@ -256,6 +332,7 @@ export const installOptionsPage = async (): Promise<void> => {
   $('#unpair', HTMLElement).addEventListener('click', () => {
     void (async () => {
       await browser.storage.local.remove('token');
+      await browser.permissions.remove({ origins: [ALL_SITES] });
       say('Reset. This browser pairs again within about twenty seconds.');
       await render();
     })();

@@ -1,5 +1,7 @@
 import { vi } from 'vitest';
 
+import { PERMISSION_PROMPT_RESULT } from '@lib/protocol';
+
 import { present } from './present';
 
 import type {
@@ -23,8 +25,12 @@ export interface Controls {
   tabUpdatedListeners: () => number;
   granted: Set<string>;
   grantOnRequest: boolean;
+  /** Drives `extension.getViews({ type: 'popup' })`, which is how the options page tells popup from tab. */
+  isPopup: boolean;
   local: Map<string, JsonValue>;
   managed: Map<string, JsonValue>;
+  /** How the simulated grant popup answers `windows.create`; 'silent' never answers, for the timeout test. */
+  promptDecision: 'allow' | 'decline' | 'silent';
   /**
    * Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
    * called with the request, for a tool whose answer depends on its arguments.
@@ -145,6 +151,7 @@ export const installBrowserFake = (): Controls => {
     },
     granted: new Set(),
     grantOnRequest: true,
+    isPopup: false,
     local: new Map(),
     managed: new Map(),
     nativeDisconnectThrows: false,
@@ -152,6 +159,7 @@ export const installBrowserFake = (): Controls => {
     nativeSilent: false,
     nativeThenDisconnects: false,
     nativeThrows: false,
+    promptDecision: 'decline',
     tabUpdatedListeners: () => {
       return 0;
     },
@@ -178,6 +186,29 @@ export const installBrowserFake = (): Controls => {
     return updatedListeners.size;
   };
 
+  const runtimeMessageListeners = new Set<(message: JsonValue) => void>();
+  const dispatchRuntimeMessage = (message: JsonValue): void => {
+    for (const listener of [...runtimeMessageListeners]) {
+      listener(message);
+    }
+  };
+
+  // Models the standalone grant popup a real user would click, without loading `options.html` for it: a window
+  // opened for `?prompt=<origin>` answers on the spot per `promptDecision`, exactly as that popup would report back.
+  const simulatePromptResponse = (url: string | undefined): void => {
+    const match = /[?&]prompt=([^&]+)/.exec(url ?? '');
+    if (match?.[1] === undefined || controls.promptDecision === 'silent') {
+      return;
+    }
+    const origin = decodeURIComponent(match[1]);
+    const allowed = controls.promptDecision === 'allow';
+    if (allowed) {
+      controls.granted.add(`${origin}/*`);
+      controls.local.set('originPolicy', { [origin]: 'allow' });
+    }
+    dispatchRuntimeMessage({ allowed, origin, type: PERMISSION_PROMPT_RESULT });
+  };
+
   const fake = {
     action: {
       setBadgeBackgroundColor: vi.fn(resolved(() => {
@@ -195,6 +226,12 @@ export const installBrowserFake = (): Controls => {
       onAlarm: { addListener: (fn: (alarm: browser.alarms.Alarm) => void) => {
         return alarmListeners.push(fn);
       } },
+    },
+
+    extension: {
+      getViews: vi.fn(({ type }: { type?: string }) => {
+        return controls.isPopup && type === 'popup' ? [window] : [];
+      }),
     },
 
     permissions: {
@@ -265,9 +302,23 @@ export const installBrowserFake = (): Controls => {
       getURL: vi.fn((path: string) => {
         return `moz-extension://claude-firefox/${path}`;
       }),
+      openOptionsPage: vi.fn(resolved(() => {
+        return undefined;
+      })),
       onInstalled: { addListener: vi.fn() },
-      onMessage: { addListener: vi.fn() },
+      onMessage: {
+        addListener: vi.fn((fn: (message: JsonValue) => void) => {
+          runtimeMessageListeners.add(fn);
+        }),
+        removeListener: vi.fn((fn: (message: JsonValue) => void) => {
+          runtimeMessageListeners.delete(fn);
+        }),
+      },
       onStartup: { addListener: vi.fn() },
+      sendMessage: vi.fn(resolved((message: JsonValue) => {
+        dispatchRuntimeMessage(message);
+        return undefined;
+      })),
     },
 
     storage: {
@@ -369,10 +420,14 @@ export const installBrowserFake = (): Controls => {
 
     windows: {
       WINDOW_ID_CURRENT: -2,
-      create: vi.fn(resolved(() => {
+      create: vi.fn(resolved((props: { url?: string }) => {
         const tab = fakeTab({ id: 200, url: 'about:blank', windowId: 20 });
         controls.tabs.push(tab);
+        simulatePromptResponse(props.url);
         return { id: 20, tabs: [tab] };
+      })),
+      remove: vi.fn(resolved(() => {
+        return undefined;
       })),
       update: vi.fn(resolved(() => {
         return {};

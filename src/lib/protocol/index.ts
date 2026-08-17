@@ -6,9 +6,14 @@ export type {
   NetworkEntry,
   PageEvent,
   PageMessage,
+  PermissionPromptResult,
 } from './messages';
-export { PAGE_BRIDGE } from './messages';
+export {
+  PAGE_BRIDGE,
+  PERMISSION_PROMPT_RESULT,
+} from './messages';
 export type {
+  CallBody,
   Command,
   CommandError,
   ErrorCode,
@@ -26,6 +31,7 @@ export {
   fail,
   fieldOf,
   HOST_NAME,
+  isCallBody,
   isCommand,
   isJsonObject,
   isPart,

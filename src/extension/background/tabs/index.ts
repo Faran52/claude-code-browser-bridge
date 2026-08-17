@@ -10,6 +10,7 @@ export {
 } from './group';
 export {
   assertAllowed,
+  assertAllowedInteractive,
   decide,
 } from './permissions';
 export type {

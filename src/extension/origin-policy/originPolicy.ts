@@ -41,3 +41,13 @@ export const clearOriginPolicy = async (origin: string): Promise<void> => {
   await browser.storage.local.set({ [KEY]: next });
   await browser.permissions.remove({ origins: [`${origin}/*`] });
 };
+
+// Revokes every individually granted origin too: `decide()` falls back to a held permission when no policy is
+// stored, so leaving those granted would silently keep every one of them allowed after "clearing" the list.
+export const clearAllOriginPolicy = async (): Promise<void> => {
+  const policy = await readOriginPolicy();
+  await browser.storage.local.set({ [KEY]: {} });
+  await Promise.all(Object.keys(policy).map((origin) => {
+    return browser.permissions.remove({ origins: [`${origin}/*`] });
+  }));
+};

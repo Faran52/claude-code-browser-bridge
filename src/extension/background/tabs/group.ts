@@ -1,12 +1,22 @@
 // Enforcement is a tab-id set in session storage, which works everywhere; tabs.group() is decoration on top.
-import { CommandFailure } from '@lib/protocol';
+import {
+  CommandFailure,
+  fieldOf,
+  isJsonObject,
+} from '@lib/protocol';
 
 import { readSession, writeSession } from '../../storage';
 
-import type { JsonValue } from '@lib/protocol';
+import type { JsonObject, JsonValue } from '@lib/protocol';
 
 export interface GroupContext {
   created: boolean;
+  tabIds: number[];
+}
+
+// One entry per session, so two Claude Code sessions never see or act on each other's tabs.
+interface SessionTabs extends JsonObject {
+  sessionId: string;
   tabIds: number[];
 }
 
@@ -17,9 +27,41 @@ interface Groupable {
 
 const KEY = 'groupTabs';
 
-// The stored value is whatever was written to `browser.storage`, which is JSON; only its arrayness matters here.
-const isList = (value: JsonValue): value is JsonValue[] => {
-  return Array.isArray(value);
+const isNumberArray = (value: JsonValue | undefined): value is number[] => {
+  return Array.isArray(value) && value.every((item): item is number => {
+    return typeof item === 'number';
+  });
+};
+
+// The stored value is whatever was written to `browser.storage`, which is JSON; only its shape matters here.
+const isSessionTabsList = (value: JsonValue): value is SessionTabs[] => {
+  return Array.isArray(value) && value.every((entry): entry is SessionTabs => {
+    return isJsonObject(entry)
+      && typeof fieldOf(entry, 'sessionId') === 'string'
+      && isNumberArray(fieldOf(entry, 'tabIds'));
+  });
+};
+
+const readAll = async (): Promise<SessionTabs[]> => {
+  return await readSession(KEY, isSessionTabsList) ?? [];
+};
+
+const writeAll = async (all: SessionTabs[]): Promise<void> => {
+  await writeSession(KEY, all);
+};
+
+// Replaces one session's entry, dropping it once empty, so a closed session leaves nothing behind.
+const withTabIds = (all: SessionTabs[], sessionId: string, tabIds: number[]): SessionTabs[] => {
+  const rest = all.filter((entry) => {
+    return entry.sessionId !== sessionId;
+  });
+  return tabIds.length === 0 ? rest : [...rest, { sessionId, tabIds }];
+};
+
+const tabIdsOf = (all: SessionTabs[], sessionId: string): number[] => {
+  return all.find((entry) => {
+    return entry.sessionId === sessionId;
+  })?.tabIds ?? [];
 };
 
 const stillOpen = async (tabId: number): Promise<boolean> => {
@@ -32,11 +74,10 @@ const stillOpen = async (tabId: number): Promise<boolean> => {
   }
 };
 
-// Reads the set, dropping ids the user has since closed.
-export const members = async (): Promise<number[]> => {
-  const ids = (await readSession(KEY, isList) ?? []).filter((id): id is number => {
-    return typeof id === 'number';
-  });
+// Reads this session's set, dropping ids the user has since closed.
+export const members = async (sessionId: string): Promise<number[]> => {
+  const all = await readAll();
+  const ids = tabIdsOf(all, sessionId);
 
   const live: number[] = [];
   for (const id of ids) {
@@ -46,23 +87,25 @@ export const members = async (): Promise<number[]> => {
   }
 
   if (live.length !== ids.length) {
-    await writeSession(KEY, live);
+    await writeAll(withTabIds(all, sessionId, live));
   }
   return live;
 };
 
-const remember = async (tabId: number): Promise<void> => {
-  const current = await members();
+const remember = async (sessionId: string, tabId: number): Promise<void> => {
+  const all = await readAll();
+  const current = tabIdsOf(all, sessionId);
   if (!current.includes(tabId)) {
-    await writeSession(KEY, [...current, tabId]);
+    await writeAll(withTabIds(all, sessionId, [...current, tabId]));
   }
 };
 
-export const forget = async (tabId: number): Promise<void> => {
-  const current = await members();
-  await writeSession(KEY, current.filter((id) => {
+export const forget = async (sessionId: string, tabId: number): Promise<void> => {
+  const current = await members(sessionId);
+  const all = await readAll();
+  await writeAll(withTabIds(all, sessionId, current.filter((id) => {
     return id !== tabId;
-  }));
+  })));
 };
 
 const isGroupable = (value: unknown): value is Groupable => {
@@ -84,18 +127,18 @@ const groupVisually = async (tabIds: number[]): Promise<void> => {
   }
 };
 
-export const createTab = async (): Promise<number> => {
+export const createTab = async (sessionId: string): Promise<number> => {
   const created = await browser.tabs.create({ active: true });
   if (created.id === undefined) {
     throw new CommandFailure('TAB_GONE', 'The new tab has no id.');
   }
-  await remember(created.id);
-  await groupVisually(await members());
+  await remember(sessionId, created.id);
+  await groupVisually(await members(sessionId));
   return created.id;
 };
 
-export const context = async (createIfEmpty: boolean): Promise<GroupContext> => {
-  const existing = await members();
+export const context = async (sessionId: string, createIfEmpty: boolean): Promise<GroupContext> => {
+  const existing = await members(sessionId);
   if (existing.length > 0 || !createIfEmpty) {
     return { created: false, tabIds: existing };
   }
@@ -104,15 +147,15 @@ export const context = async (createIfEmpty: boolean): Promise<GroupContext> => 
   const window = await browser.windows.create({});
   const opened = window.tabs?.[0]?.id;
   if (opened === undefined) {
-    return { created: true, tabIds: [await createTab()] };
+    return { created: true, tabIds: [await createTab(sessionId)] };
   }
 
-  await remember(opened);
+  await remember(sessionId, opened);
   return { created: true, tabIds: [opened] };
 };
 
-export const assertInGroup = async (tabId: number): Promise<void> => {
-  const current = await members();
+export const assertInGroup = async (sessionId: string, tabId: number): Promise<void> => {
+  const current = await members(sessionId);
   if (!current.includes(tabId)) {
     throw new CommandFailure(
       'NOT_IN_GROUP',

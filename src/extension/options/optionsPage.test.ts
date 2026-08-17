@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest';
 
+import { PERMISSION_PROMPT_RESULT } from '@lib/protocol';
+
 import {
   fakeTab,
   installBrowserFake,
@@ -55,12 +57,6 @@ const click = (selector: string): void => {
   element(selector, HTMLButtonElement).click();
 };
 
-const finishTransition = (target: HTMLElement, propertyName: string): void => {
-  const event = new Event('transitionend');
-  Object.defineProperty(event, 'propertyName', { value: propertyName });
-  target.dispatchEvent(event);
-};
-
 beforeEach(() => {
   loadPage();
   browserFake = installBrowserFake();
@@ -72,6 +68,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.documentElement.innerHTML = '';
+  window.history.pushState({}, '', '/');
 });
 
 describe('installOptionsPage', () => {
@@ -82,6 +79,8 @@ describe('installOptionsPage', () => {
     expect(element('#status', HTMLElement).textContent).toBe('Not connected.');
     expect(element('#setupLead', HTMLElement).textContent).toBe('Run this once, in a terminal:');
     expect(element('#current', HTMLElement).hidden).toBe(true);
+    // Nothing installed, so the command is the whole point of the panel.
+    expect(element('#commandRow', HTMLElement).hidden).toBe(false);
   });
 
   it('waits for a session when the connector is already installed', async () => {
@@ -91,6 +90,8 @@ describe('installOptionsPage', () => {
 
     expect(element('#status', HTMLElement).textContent).toBe('Waiting for a Claude Code session.');
     expect(element('#setupLead', HTMLElement).textContent).toContain('connector is installed');
+    // The connector has run, so there is nothing left to type and the command stops reading as an instruction.
+    expect(element('#commandRow', HTMLElement).hidden).toBe(true);
   });
 
   it('renders a connected browser and the site in front', async () => {
@@ -211,46 +212,91 @@ describe('installOptionsPage', () => {
     expect(browserFake.local.get('originPolicy')).toEqual({ 'https://example.com': 'allow' });
   });
 
-  it('opens and closes Advanced without animation when reduced motion is preferred', async () => {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: vi.fn(() => {
-        return { matches: true };
-      }),
-    });
+  it('requests all sites inside the click and shows the grant once made', async () => {
+    setPaired();
+
     await installOptionsPage();
+    expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
+    click('#allowAllSites');
 
-    click('#advancedToggle');
-    expect(element('#advancedToggle', HTMLButtonElement).getAttribute('aria-expanded')).toBe('true');
-    expect(element('#advancedPanel', HTMLElement).style.height).toBe('auto');
-
-    click('#advancedToggle');
-    expect(element('#advancedPanel', HTMLElement).style.height).toBe('0px');
+    expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+    await vi.waitFor(() => {
+      expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Revoke all sites');
+    });
+    expect(element('#origins', HTMLElement).textContent).toBe('All sites');
   });
 
-  it('animates Advanced and settles its open height after the transition', async () => {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: vi.fn(() => {
-        return { matches: false };
-      }),
-    });
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
-      callback(0);
-      return 1;
-    }));
+  it('shows All sites in the approved list instead of the individual sites it makes redundant', async () => {
+    setPaired({ 'https://example.com': 'allow' });
+    browserFake.granted.add('<all_urls>');
+
     await installOptionsPage();
 
-    click('#advancedToggle');
-    const panel = element('#advancedPanel', HTMLElement);
-    finishTransition(panel, 'opacity');
-    expect(panel.style.height).not.toBe('auto');
-    finishTransition(panel, 'height');
-    expect(panel.style.height).toBe('auto');
+    const labels = [...document.querySelectorAll('#origins li')].map((row) => {
+      return row.textContent;
+    });
+    expect(labels).toEqual(['All sites']);
+  });
 
-    click('#advancedToggle');
-    finishTransition(panel, 'height');
-    expect(panel.style.height).toBe('0px');
+  it('reports when the browser declines all sites', async () => {
+    setPaired();
+    browserFake.grantOnRequest = false;
+
+    await installOptionsPage();
+    click('#allowAllSites');
+
+    await vi.waitFor(() => {
+      expect(element('#message', HTMLElement).textContent).toContain('All sites was not granted.');
+    });
+    expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
+  });
+
+  it('revokes all sites on a second click, clearing individually approved sites too', async () => {
+    setPaired({ 'https://example.com': 'allow' });
+    browserFake.granted.add('<all_urls>');
+    browserFake.granted.add('https://example.com/*');
+
+    await installOptionsPage();
+    expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Revoke all sites');
+    click('#allowAllSites');
+
+    await vi.waitFor(() => {
+      expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
+    });
+    expect(browserFake.granted.has('<all_urls>')).toBe(false);
+    expect(browserFake.granted.has('https://example.com/*')).toBe(false);
+    expect(browserFake.local.get('originPolicy')).toEqual({});
+    expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
+  });
+
+  it('revokes all sites when the connection is reset', async () => {
+    setPaired();
+    browserFake.granted.add('<all_urls>');
+
+    await installOptionsPage();
+    click('#unpair');
+
+    await vi.waitFor(() => {
+      expect(browserFake.granted.has('<all_urls>')).toBe(false);
+    });
+  });
+
+  it('shows Advanced settings directly in the tab', async () => {
+    await installOptionsPage();
+
+    expect(element('#advanced', HTMLElement).hidden).toBe(false);
+    expect(element('#allSettingsRow', HTMLElement).hidden).toBe(true);
+  });
+
+  it('links to the tab for All settings instead of showing Advanced in the popup', async () => {
+    browserFake.isPopup = true;
+    await installOptionsPage();
+
+    expect(element('#advanced', HTMLElement).hidden).toBe(true);
+    expect(element('#allSettingsRow', HTMLElement).hidden).toBe(false);
+
+    click('#allSettings');
+    expect(browser.runtime.openOptionsPage).toHaveBeenCalledOnce();
   });
 
   it('copies the setup command and reports success', async () => {
@@ -301,5 +347,108 @@ describe('installOptionsPage', () => {
     element('#status', HTMLElement).remove();
 
     await expect(installOptionsPage()).rejects.toThrow('missing #status');
+  });
+});
+
+describe('the standalone grant popup', () => {
+  const ORIGIN = 'https://example.com';
+
+  let close: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    window.history.pushState({}, '', `?prompt=${encodeURIComponent(ORIGIN)}`);
+    close = vi.spyOn(window, 'close').mockImplementation(() => {
+      return undefined;
+    });
+  });
+
+  it('shows only the requested origin, none of the tab or popup chrome', async () => {
+    await installOptionsPage();
+
+    expect(element('#prompt', HTMLElement).hidden).toBe(false);
+    expect(element('#promptOrigin', HTMLElement).textContent).toBe(ORIGIN);
+    expect(element('#setup', HTMLElement).hidden).toBe(true);
+  });
+
+  it('grants, records the origin and reports back before closing', async () => {
+    await installOptionsPage();
+
+    click('#promptAllow');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+    expect(browser.permissions.request).toHaveBeenCalledWith({ origins: [`${ORIGIN}/*`] });
+    expect(browserFake.local.get('originPolicy')).toEqual({ [ORIGIN]: 'allow' });
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      allowed: true,
+      origin: ORIGIN,
+      type: PERMISSION_PROMPT_RESULT,
+    });
+  });
+
+  it('reports a decline without recording anything, once the user refuses the browser prompt', async () => {
+    browserFake.grantOnRequest = false;
+
+    await installOptionsPage();
+    click('#promptAllow');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+    expect(browserFake.local.has('originPolicy')).toBe(false);
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      allowed: false,
+      origin: ORIGIN,
+      type: PERMISSION_PROMPT_RESULT,
+    });
+  });
+
+  it('reports a decline and closes without ever asking the browser, on Decline', async () => {
+    await installOptionsPage();
+
+    click('#promptDecline');
+
+    expect(browser.permissions.request).not.toHaveBeenCalled();
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      allowed: false,
+      origin: ORIGIN,
+      type: PERMISSION_PROMPT_RESULT,
+    });
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('grants all sites and reports this origin as allowed, on Allow all sites', async () => {
+    await installOptionsPage();
+
+    click('#promptAllowAll');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+    expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      allowed: true,
+      origin: ORIGIN,
+      type: PERMISSION_PROMPT_RESULT,
+    });
+  });
+
+  it('reports a decline when the browser refuses all sites', async () => {
+    browserFake.grantOnRequest = false;
+
+    await installOptionsPage();
+    click('#promptAllowAll');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      allowed: false,
+      origin: ORIGIN,
+      type: PERMISSION_PROMPT_RESULT,
+    });
   });
 });

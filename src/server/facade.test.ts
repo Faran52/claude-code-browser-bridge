@@ -16,7 +16,6 @@ import {
 } from 'vitest';
 
 import { createFacade, toContent } from './facade';
-import { CommandQueue } from './queue';
 
 import type {
   JsonValue,
@@ -24,6 +23,7 @@ import type {
   Result,
 } from '@lib/protocol';
 import type { ToolName } from '@lib/tools';
+import type { Submit } from './facade';
 
 interface Sent {
   args: JsonValue;
@@ -32,7 +32,6 @@ interface Sent {
 
 let sent: Sent[];
 let replies: Map<string, Result>;
-let queue: CommandQueue;
 let facade: ReturnType<typeof createFacade>;
 
 const ok = (data: JsonValue): Result => {
@@ -44,12 +43,11 @@ const failed = (message = 'nope'): Result => {
 };
 
 const facadeUnderTest = (): ReturnType<typeof createFacade> => {
-  queue = new CommandQueue();
-  vi.spyOn(queue, 'submit').mockImplementation((tool, args) => {
+  const submit: Submit = vi.fn((tool: string, args: JsonValue) => {
     sent.push({ args, tool });
     return Promise.resolve(replies.get(tool) ?? ok({ output: `${tool} done` }));
   });
-  return createFacade(queue, 1000);
+  return createFacade(submit);
 };
 
 beforeEach(() => {

@@ -48,6 +48,9 @@ interface FakeContext2D {
 }
 
 let browserFake: Controls;
+
+const SESSION = 'session-1';
+
 let painted: string[];
 let arcs: number[][];
 let canvasSizes: number[][];
@@ -118,7 +121,7 @@ const session = (): StoredSession | undefined => {
 
 beforeEach(() => {
   browserFake = installBrowserFake();
-  browserFake.session.set('groupTabs', [1]);
+  browserFake.session.set('groupTabs', [{ sessionId: SESSION, tabIds: [1] }]);
   browserFake.granted.add('https://example.com/*');
   browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
   browserFake.captureResult = 'data:image/jpeg;base64,aGk=';
@@ -138,7 +141,7 @@ describe('recording control', () => {
 
   it('stops and reports how many frames it holds', async () => {
     await gifCreator({ action: 'start_recording' });
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
 
     const result = await gifCreator({ action: 'stop_recording' });
 
@@ -148,7 +151,7 @@ describe('recording control', () => {
 
   it('discards frames on clear', async () => {
     await gifCreator({ action: 'start_recording' });
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
     await gifCreator({ action: 'clear' });
 
     expect(session()).toEqual({ frames: [], recording: false });
@@ -167,20 +170,20 @@ describe('recording control', () => {
 
 describe('captureFrame', () => {
   it('records nothing until a recording has started', async () => {
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
     expect(session()).toBeUndefined();
   });
 
   it('records the label and the click point', async () => {
     await gifCreator({ action: 'start_recording' });
-    await captureFrame(1, 'left click', [10, 20]);
+    await captureFrame(SESSION, 1, 'left click', [10, 20]);
 
     expect(session()?.frames[0]).toMatchObject({ click: [10, 20], label: 'left click' });
   });
 
   it('hides the overlay while photographing, then puts it back', async () => {
     await gifCreator({ action: 'start_recording' });
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
 
     const visibility = browserFake.sent
       .filter((entry) => {
@@ -196,7 +199,7 @@ describe('captureFrame', () => {
   it('stops collecting once it is full rather than growing without bound', async () => {
     await gifCreator({ action: 'start_recording' });
     for (let i = 0; i < 45; i += 1) {
-      await captureFrame(1, `action ${String(i)}`);
+      await captureFrame(SESSION, 1, `action ${String(i)}`);
     }
 
     expect(session()?.frames).toHaveLength(40);
@@ -204,7 +207,7 @@ describe('captureFrame', () => {
 
   it('says nothing when the tab has gone, because a recording must never fail an action', async () => {
     await gifCreator({ action: 'start_recording' });
-    await expect(captureFrame(404, 'left click')).resolves.toBeUndefined();
+    await expect(captureFrame(SESSION, 404, 'left click')).resolves.toBeUndefined();
     expect(session()?.frames).toHaveLength(0);
   });
 
@@ -212,7 +215,7 @@ describe('captureFrame', () => {
     browserFake.tabs = [fakeTab({ windowId: undefined })];
     await gifCreator({ action: 'start_recording' });
 
-    await expect(captureFrame(1, 'left click')).resolves.toBeUndefined();
+    await expect(captureFrame(SESSION, 1, 'left click')).resolves.toBeUndefined();
     expect(session()?.frames).toHaveLength(0);
   });
 
@@ -223,7 +226,7 @@ describe('captureFrame', () => {
     });
     await gifCreator({ action: 'start_recording' });
 
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
 
     expect(session()?.frames).toHaveLength(0);
   });
@@ -232,7 +235,7 @@ describe('captureFrame', () => {
     browserFake.tabs = [fakeTab({ active: false, id: 1 }), fakeTab({ active: true, id: 2 })];
     await gifCreator({ action: 'start_recording' });
 
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
     expect(session()?.frames).toHaveLength(0);
   });
 
@@ -240,7 +243,7 @@ describe('captureFrame', () => {
     browserFake.contentReplies.set('indicator', { error: { code: 'SCRIPT_ERROR', message: 'no' }, ok: false });
     await gifCreator({ action: 'start_recording' });
 
-    await captureFrame(1, 'left click');
+    await captureFrame(SESSION, 1, 'left click');
     expect(session()?.frames).toHaveLength(1);
   });
 });
@@ -249,7 +252,7 @@ describe('export', () => {
   const record = async (frames: number, click?: number[]): Promise<void> => {
     await gifCreator({ action: 'start_recording' });
     for (let i = 0; i < frames; i += 1) {
-      await captureFrame(1, `action ${String(i)}`, click);
+      await captureFrame(SESSION, 1, `action ${String(i)}`, click);
     }
   };
 

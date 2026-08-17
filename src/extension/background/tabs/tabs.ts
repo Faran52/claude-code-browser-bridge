@@ -1,7 +1,7 @@
 import { CommandFailure } from '@lib/protocol';
 
 import { assertInGroup } from './group';
-import { assertAllowed } from './permissions';
+import { assertAllowedInteractive } from './permissions';
 
 import type { ContentResponse, JsonValue } from '@lib/protocol';
 import type { ContentRequest } from '@lib/tools';
@@ -24,13 +24,13 @@ export const resolveTab = async (tabId?: number): Promise<IdentifiedTab> => {
   return { ...tab, id };
 };
 
-export const resolveAllowedTab = async (tabId?: number): Promise<AllowedTab> => {
+export const resolveAllowedTab = async (sessionId: string, tabId?: number): Promise<AllowedTab> => {
   const tab = await resolveTab(tabId);
-  await assertInGroup(tab.id);
+  await assertInGroup(sessionId, tab.id);
   if (tab.url === undefined) {
     throw new CommandFailure('TAB_GONE', 'Tab has no URL.');
   }
-  await assertAllowed(tab.url);
+  await assertAllowedInteractive(tab.url);
   return { ...tab, url: tab.url };
 };
 
@@ -56,8 +56,12 @@ const isContentResponse = (value: unknown): value is ContentResponse => {
 };
 
 // Forward a command to the page, after checking the tab is ours and its URL one the user approved.
-export const sendToContent = async (tabId: number | undefined, request: ContentRequest): Promise<JsonValue> => {
-  const tab = await resolveAllowedTab(tabId);
+export const sendToContent = async (
+  sessionId: string,
+  tabId: number | undefined,
+  request: ContentRequest,
+): Promise<JsonValue> => {
+  const tab = await resolveAllowedTab(sessionId, tabId);
 
   // `sendMessage` answers `any`; the guard below is what narrows it, and typing the local as the granted shape
   // would be the annotation the floor bans.

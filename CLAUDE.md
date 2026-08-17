@@ -25,7 +25,8 @@ disagreement rather than inventing a third behavior.
   snake_case `ref_id` and `max_chars`. Do not tidy them.
 - No code execution in the extension. No `eval`, no `Function`, no remotely supplied script.
 - Keep everything local. No telemetry, accounts, backend or remote runtime code. `<all_urls>` stays
-  in `optional_host_permissions` and is requested per site, inside the click's own task.
+  in `optional_host_permissions`, requested per site or, via Allow all sites, all at once — always
+  inside the click's own task, never silently at install.
 - Run `pnpm check` before committing implementation changes.
 - Stage only files you changed, by explicit path.
 - Touched files are brought fully into compliance, pre-existing debt included. A file you edited is

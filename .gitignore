@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-server/
+web-ext-artifacts/
 coverage/
 *.log
 *.tsbuildinfo

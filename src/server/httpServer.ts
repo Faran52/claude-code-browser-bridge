@@ -1,8 +1,10 @@
 import { createServer } from 'node:http';
 
 import {
+  COMMAND_TIMEOUT_MS,
   DEFAULT_HOST,
   DEFAULT_PORT,
+  isCallBody,
   isResult,
 } from '@lib/protocol';
 
@@ -16,6 +18,7 @@ import type { Credential } from './credential';
 import type { CommandQueue } from './queue';
 
 interface Options {
+  commandTimeoutMs?: number;
   credential: Credential;
   host?: string;
   port?: number;
@@ -28,6 +31,7 @@ const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const EXTENSION_ORIGIN = 'moz-extension://';
 
 export const createHttpServer = ({
+  commandTimeoutMs = COMMAND_TIMEOUT_MS,
   credential,
   host = DEFAULT_HOST,
   port = DEFAULT_PORT,
@@ -41,7 +45,7 @@ export const createHttpServer = ({
     // A client dropping mid-body rejects the iterator, which is routine: the event page suspends by design.
     void (async () => {
       try {
-        await route(req, res, credential, queue);
+        await route(req, res, credential, queue, commandTimeoutMs);
       }
       catch {
         if (res.headersSent) {
@@ -84,6 +88,7 @@ const route = async (
   res: ServerResponse,
   credential: Credential,
   queue: CommandQueue,
+  commandTimeoutMs: number,
 ): Promise<void> => {
   const url = parseTarget(req.url);
 
@@ -100,7 +105,7 @@ const route = async (
     return;
   }
 
-  await handleAuthed(req, res, url, queue);
+  await handleAuthed(req, res, url, queue, commandTimeoutMs);
 };
 
 // EventSource has no header API, so the stream authenticates by query parameter; loopback bounds the exposure.
@@ -120,6 +125,7 @@ const handleAuthed = async (
   res: ServerResponse,
   url: URL,
   queue: CommandQueue,
+  commandTimeoutMs: number,
 ): Promise<void> => {
   if (req.method === 'GET' && url.pathname === '/events') {
     openStream(req, res, queue);
@@ -133,6 +139,18 @@ const handleAuthed = async (
       return;
     }
     send(res, 200, { accepted: queue.settle(body) });
+    return;
+  }
+
+  // A follower forwarding a tool call it would otherwise have run against its own queue. See src/server/facade.ts.
+  if (req.method === 'POST' && url.pathname === '/call') {
+    const body = await readJson(req);
+    if (!isCallBody(body)) {
+      send(res, 400, { error: 'malformed call' });
+      return;
+    }
+    const result = await queue.submit(body.sessionId, body.tool, body.args, commandTimeoutMs);
+    send(res, 200, result);
     return;
   }
 
