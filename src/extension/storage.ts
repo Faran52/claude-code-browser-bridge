@@ -1,7 +1,9 @@
-// The one place that touches browser.storage's untyped bag. Every read says what it expects to find there.
-//
-// `JsonValue` throughout, because that is what the area holds: everything written here goes through the extension's
-// structured-clone boundary and comes back as data, never as a function or a class instance.
+/**
+ * The one place that touches browser.storage's untyped bag. Every read says what it expects to find there.
+ *
+ * `JsonValue` throughout, because that is what the area holds: everything written here goes through the extension's
+ * structured-clone boundary and comes back as data, never as a function or a class instance.
+ */
 import type { JsonValue } from '@lib/protocol';
 
 export const isNumber = (value: JsonValue): value is number => {

@@ -29,7 +29,12 @@ export const readOriginPolicy = async (): Promise<OriginPolicy> => {
 };
 
 export const setOriginPolicy = async (origin: string, value: 'allow' | 'deny'): Promise<void> => {
-  await browser.storage.local.set({ [KEY]: { ...await readOriginPolicy(), [origin]: value } });
+  await browser.storage.local.set({
+    [KEY]: {
+      ...await readOriginPolicy(),
+      [origin]: value,
+    },
+  });
 };
 
 export const clearOriginPolicy = async (origin: string): Promise<void> => {

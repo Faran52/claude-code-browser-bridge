@@ -67,11 +67,17 @@ const resource = (name: string, initiatorType: string): PerformanceResourceTimin
 };
 
 const fromPage = (event: PageEvent): void => {
-  send({ ...event, type: PAGE_BRIDGE }, window);
+  send({
+    ...event,
+    type: PAGE_BRIDGE,
+  }, window);
 };
 
 const send = (data: JsonValue, source: Window | null): void => {
-  window.dispatchEvent(new MessageEvent('message', { data, source }));
+  window.dispatchEvent(new MessageEvent('message', {
+    data,
+    source,
+  }));
 };
 
 let injected: Element | null = null;
@@ -147,28 +153,60 @@ describe('injection', () => {
 
 describe('the page bridge', () => {
   it('merges a console entry the page realm captured', () => {
-    fromPage({ entry: { at: Date.now(), level: 'warn', text: 'bridged-warning' }, kind: 'console' });
+    fromPage({
+      entry: {
+        at: Date.now(),
+        level: 'warn',
+        text: 'bridged-warning',
+      },
+      kind: 'console',
+    });
 
     expect(readConsole({ pattern: 'bridged-warning' })).toMatchObject([{ level: 'warn' }]);
   });
 
   it('merges a network entry, keeping the method and status only it knows', () => {
     fromPage({
-      entry: { at: Date.now(), durationMs: 3, method: 'POST', status: 201, url: '/api/bridged' },
+      entry: {
+        at: Date.now(),
+        durationMs: 3,
+        method: 'POST',
+        status: 201,
+        url: '/api/bridged',
+      },
       kind: 'request-end',
     });
 
-    expect(readNetwork({ urlPattern: '/api/bridged' })).toMatchObject([{ method: 'POST', status: 201 }]);
+    expect(readNetwork({ urlPattern: '/api/bridged' })).toMatchObject([{
+      method: 'POST',
+      status: 201,
+    }]);
   });
 
   it('ignores a message posted by anything other than this window', () => {
-    send({ entry: { at: 1, level: 'log', text: 'from-an-iframe' }, kind: 'console', type: PAGE_BRIDGE }, null);
+    send({
+      entry: {
+        at: 1,
+        level: 'log',
+        text: 'from-an-iframe',
+      },
+      kind: 'console',
+      type: PAGE_BRIDGE,
+    }, null);
 
     expect(readConsole({ pattern: 'from-an-iframe' })).toHaveLength(0);
   });
 
   it('ignores a message that is not tagged as ours', () => {
-    send({ entry: { at: 1, level: 'log', text: 'untagged' }, kind: 'console', type: 'other-extension' }, window);
+    send({
+      entry: {
+        at: 1,
+        level: 'log',
+        text: 'untagged',
+      },
+      kind: 'console',
+      type: 'other-extension',
+    }, window);
 
     expect(readConsole({ pattern: 'untagged' })).toHaveLength(0);
   });
@@ -183,15 +221,37 @@ describe('the page bridge', () => {
   });
 
   it('ignores a kind it does not know', () => {
-    send({ entry: { at: 1, level: 'log', text: 'novel-kind' }, kind: 'shutdown', type: PAGE_BRIDGE }, window);
+    send({
+      entry: {
+        at: 1,
+        level: 'log',
+        text: 'novel-kind',
+      },
+      kind: 'shutdown',
+      type: PAGE_BRIDGE,
+    }, window);
 
     expect(readConsole({ pattern: 'novel-kind' })).toHaveLength(0);
   });
 
   it('drops a forged entry whose fields are the wrong type', () => {
-    send({ entry: { at: 'now', level: 'log', text: 'forged-console' }, kind: 'console', type: PAGE_BRIDGE }, window);
     send({
-      entry: { at: 1, durationMs: 2, method: 'GET', status: '200', url: '/api/forged' },
+      entry: {
+        at: 'now',
+        level: 'log',
+        text: 'forged-console',
+      },
+      kind: 'console',
+      type: PAGE_BRIDGE,
+    }, window);
+    send({
+      entry: {
+        at: 1,
+        durationMs: 2,
+        method: 'GET',
+        status: '200',
+        url: '/api/forged',
+      },
       kind: 'request-end',
       type: PAGE_BRIDGE,
     }, window);
@@ -206,7 +266,10 @@ describe('in-flight accounting', () => {
     fromPage({ kind: 'request-start' });
     expect(inFlightCount()).toBe(1);
 
-    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
     expect(inFlightCount()).toBe(0);
   });
 
@@ -215,27 +278,42 @@ describe('in-flight accounting', () => {
     fromPage({ kind: 'request-start' });
     const before = quietSince();
 
-    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
 
     expect(inFlightCount()).toBe(1);
     expect(quietSince()).toBe(before);
 
-    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
 
     expect(inFlightCount()).toBe(0);
     expect(quietSince()).toBeGreaterThanOrEqual(before);
   });
 
   it('cannot be driven negative by an end nobody started', () => {
-    fromPage({ entry: null, kind: 'request-end' });
-    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
 
     expect(inFlightCount()).toBe(0);
 
     fromPage({ kind: 'request-start' });
     expect(inFlightCount()).toBe(1);
 
-    fromPage({ entry: null, kind: 'request-end' });
+    fromPage({
+      entry: null,
+      kind: 'request-end',
+    });
     expect(inFlightCount()).toBe(0);
   });
 });
@@ -291,17 +369,36 @@ describe('page errors, which do reach the content script', () => {
 describe('reading back', () => {
   it('keeps only errors when asked, and honours the limit, keeping the most recent', () => {
     for (const level of ['info', 'error', 'info'] as const) {
-      fromPage({ entry: { at: Date.now(), level, text: `filtered-${level}` }, kind: 'console' });
+      fromPage({
+        entry: {
+          at: Date.now(),
+          level,
+          text: `filtered-${level}`,
+        },
+        kind: 'console',
+      });
     }
 
-    expect(readConsole({ onlyErrors: true, pattern: '^filtered-' })).toHaveLength(1);
-    expect(readConsole({ limit: 1, pattern: '^filtered-' })[0]?.level).toBe('info');
+    expect(readConsole({
+      onlyErrors: true,
+      pattern: '^filtered-',
+    })).toHaveLength(1);
+    expect(readConsole({
+      limit: 1,
+      pattern: '^filtered-',
+    })[0]?.level).toBe('info');
     expect(readConsole({}).length).toBeGreaterThan(2);
   });
 
   it('matches a network url by substring, as Chrome\'s urlPattern does', () => {
     fromPage({
-      entry: { at: Date.now(), durationMs: 1, method: 'GET', status: 500, url: '/api/failed' },
+      entry: {
+        at: Date.now(),
+        durationMs: 1,
+        method: 'GET',
+        status: 500,
+        url: '/api/failed',
+      },
       kind: 'request-end',
     });
 
@@ -333,19 +430,38 @@ describe('reading back', () => {
 
 describe('clearing', () => {
   it('returns what was asked for and only then empties the console buffer', () => {
-    fromPage({ entry: { at: Date.now(), level: 'log', text: 'to-be-cleared' }, kind: 'console' });
+    fromPage({
+      entry: {
+        at: Date.now(),
+        level: 'log',
+        text: 'to-be-cleared',
+      },
+      kind: 'console',
+    });
 
-    expect(readConsole({ clear: true, pattern: 'to-be-cleared' })).toHaveLength(1);
+    expect(readConsole({
+      clear: true,
+      pattern: 'to-be-cleared',
+    })).toHaveLength(1);
     expect(readConsole({})).toHaveLength(0);
   });
 
   it('empties the network buffer the same way', () => {
     fromPage({
-      entry: { at: Date.now(), durationMs: 1, method: 'GET', status: 200, url: '/api/last' },
+      entry: {
+        at: Date.now(),
+        durationMs: 1,
+        method: 'GET',
+        status: 200,
+        url: '/api/last',
+      },
       kind: 'request-end',
     });
 
-    expect(readNetwork({ clear: true, urlPattern: '/api/last' })).toHaveLength(1);
+    expect(readNetwork({
+      clear: true,
+      urlPattern: '/api/last',
+    })).toHaveLength(1);
     expect(readNetwork({})).toHaveLength(0);
   });
 });
@@ -353,7 +469,14 @@ describe('clearing', () => {
 describe('the ring buffer', () => {
   it('keeps the newest 500 entries and drops the rest', () => {
     for (let i = 0; i < 501; i += 1) {
-      fromPage({ entry: { at: Date.now(), level: 'log', text: `flood-${String(i)}` }, kind: 'console' });
+      fromPage({
+        entry: {
+          at: Date.now(),
+          level: 'log',
+          text: `flood-${String(i)}`,
+        },
+        kind: 'console',
+      });
     }
 
     expect(readConsole({ limit: 500 })).toHaveLength(500);

@@ -55,7 +55,12 @@ const withTabIds = (all: SessionTabs[], sessionId: string, tabIds: number[]): Se
   const rest = all.filter((entry) => {
     return entry.sessionId !== sessionId;
   });
-  return tabIds.length === 0 ? rest : [...rest, { sessionId, tabIds }];
+  return tabIds.length === 0
+    ? rest
+    : [...rest, {
+        sessionId,
+        tabIds,
+      }];
 };
 
 const tabIdsOf = (all: SessionTabs[], sessionId: string): number[] => {
@@ -140,18 +145,27 @@ export const createTab = async (sessionId: string): Promise<number> => {
 export const context = async (sessionId: string, createIfEmpty: boolean): Promise<GroupContext> => {
   const existing = await members(sessionId);
   if (existing.length > 0 || !createIfEmpty) {
-    return { created: false, tabIds: existing };
+    return {
+      created: false,
+      tabIds: existing,
+    };
   }
 
   // A window of its own, as Chrome does, so the agent's tabs are visibly separate from the user's.
   const window = await browser.windows.create({});
   const opened = window.tabs?.[0]?.id;
   if (opened === undefined) {
-    return { created: true, tabIds: [await createTab(sessionId)] };
+    return {
+      created: true,
+      tabIds: [await createTab(sessionId)],
+    };
   }
 
   await remember(sessionId, opened);
-  return { created: true, tabIds: [opened] };
+  return {
+    created: true,
+    tabIds: [opened],
+  };
 };
 
 export const assertInGroup = async (sessionId: string, tabId: number): Promise<void> => {

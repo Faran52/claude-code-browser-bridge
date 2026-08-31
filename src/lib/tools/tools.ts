@@ -23,10 +23,12 @@ export type BackgroundTool
     | 'tabs_create_mcp';
 
 // One member per tool, so a switch on `tool` narrows `args` with it and nothing needs asserting.
-export type ParsedCommand = { [N in WireName]: { args: WireArgs<N>; tool: N } }[WireName];
+export type ParsedCommand = { [N in WireName]: { args: WireArgs<N>;
+  tool: N; } }[WireName];
 
 // A tool call as the MCP layer sees it, before the facade decomposes it into wire commands.
-export type ParsedTool = { [N in ToolName]: { args: ToolArgs<N>; tool: N } }[ToolName];
+export type ParsedTool = { [N in ToolName]: { args: ToolArgs<N>;
+  tool: N; } }[ToolName];
 
 // The background already validates its only sender, so the content bundle omits Zod.
 export type ContentRequest = ParsedCommand & { kind: 'command' };
@@ -401,8 +403,12 @@ export const isWireName = (name: string): name is WireName => {
 };
 
 // Zod proves the shape, but TypeScript cannot correlate indexed generic outputs; assert the pair once here.
-const paired = <T extends { args: JsonValue; tool: string }>(tool: T['tool'], args: T['args']): T => {
-  return { args, tool } as T;
+const paired = <T extends { args: JsonValue;
+  tool: string; }>(tool: T['tool'], args: T['args']): T => {
+  return {
+    args,
+    tool,
+  } as T;
 };
 
 const issuesOf = (error: z.ZodError): string => {
@@ -414,21 +420,36 @@ const issuesOf = (error: z.ZodError): string => {
 // `| undefined` because a call may omit arguments entirely, which is what the `?? {}` below is for.
 export const parseCommand = (tool: string, args: JsonValue | undefined): ParseFailure | ParseSuccess => {
   if (!isWireName(tool)) {
-    return { issues: `Unknown tool "${tool}".`, ok: false };
+    return {
+      issues: `Unknown tool "${tool}".`,
+      ok: false,
+    };
   }
 
   const parsed = WIRE_SCHEMAS[tool].safeParse(args ?? {});
   return parsed.success
-    ? { command: paired<ParsedCommand>(tool, parsed.data), ok: true }
-    : { issues: issuesOf(parsed.error), ok: false };
+    ? {
+        command: paired<ParsedCommand>(tool, parsed.data),
+        ok: true,
+      }
+    : {
+        issues: issuesOf(parsed.error),
+        ok: false,
+      };
 };
 
 // The same, one layer out: what the MCP client sent, before the facade decomposes it.
 export const parseTool = (tool: ToolName, args: JsonValue | undefined): ParseFailure | ToolParseSuccess => {
   const parsed = TOOL_SCHEMAS[tool].safeParse(args ?? {});
   return parsed.success
-    ? { call: paired<ParsedTool>(tool, parsed.data), ok: true }
-    : { issues: issuesOf(parsed.error), ok: false };
+    ? {
+        call: paired<ParsedTool>(tool, parsed.data),
+        ok: true,
+      }
+    : {
+        issues: issuesOf(parsed.error),
+        ok: false,
+      };
 };
 
 export const isToolName = (name: string): name is ToolName => {

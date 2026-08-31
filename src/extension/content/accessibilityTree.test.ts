@@ -33,10 +33,19 @@ const givePhysicalSize = (): void => {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const hidden = style?.display === 'none' || style?.visibility === 'hidden';
     const box = hidden ? 0 : 20;
-    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+    return {
+      bottom: box,
+      height: box,
+      left: 0,
+      right: box,
+      top: 0,
+      width: box,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
 };
 
@@ -317,9 +326,19 @@ describe('readPage', () => {
   it('drops elements outside the viewport when filtering', () => {
     render('<button>Below</button>');
     present(document.querySelector('button')).getBoundingClientRect = () => {
-      return { bottom: 9000, height: 20, left: 0, right: 20, toJSON: () => {
-        return {};
-      }, top: 8980, width: 20, x: 0, y: 8980 };
+      return {
+        bottom: 9000,
+        height: 20,
+        left: 0,
+        right: 20,
+        toJSON: () => {
+          return {};
+        },
+        top: 8980,
+        width: 20,
+        x: 0,
+        y: 8980,
+      };
     };
 
     expect(readPage(document, { filter: 'interactive' }).pageContent).not.toContain('Below');
@@ -337,7 +356,10 @@ describe('readPage', () => {
 
   it('reports the viewport it measured', () => {
     render('<p>hello there</p>');
-    expect(readPage(document).viewport).toEqual({ height: window.innerHeight, width: window.innerWidth });
+    expect(readPage(document).viewport).toEqual({
+      height: window.innerHeight,
+      width: window.innerWidth,
+    });
   });
 
   it('truncates at a line boundary with the full size named', () => {
@@ -351,7 +373,10 @@ describe('readPage', () => {
   it('advises differently when the read was already focused', () => {
     render('<main>' + '<button>A button</button>'.repeat(50) + '</main>');
     const ref = /main \[(ref_\d+)\]/.exec(readPage(document).pageContent)?.[1] ?? '';
-    const { pageContent } = readPage(document, { maxChars: 200, refId: ref });
+    const { pageContent } = readPage(document, {
+      maxChars: 200,
+      refId: ref,
+    });
 
     expect(pageContent).toContain('focus on a more specific child element');
   });

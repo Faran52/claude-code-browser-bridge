@@ -74,10 +74,8 @@ export const connect = (settings: Settings): void => {
   });
 };
 
-/**
- * `JSON.parse` on a line from a stream that may be truncated or not JSON at all: `null` says "nothing usable here"
- * rather than making every caller wrap its own try.
- */
+// `JSON.parse` on a line from a stream that may be truncated or not JSON at all: `null` says "nothing usable here"
+// rather than making every caller wrap its own try.
 const parseOrNull = (raw: string): JsonValue | null => {
   try {
     return JSON.parse(raw) as JsonValue;
@@ -123,7 +121,10 @@ export const handle = async (raw: string, settings: Settings): Promise<void> => 
 const post = async (result: Result, settings: Settings): Promise<Response> => {
   return await fetch(`http://${DEFAULT_HOST}:${String(settings.port)}/result`, {
     body: JSON.stringify(result),
-    headers: { 'Authorization': `Bearer ${settings.token}`, 'Content-Type': 'application/json' },
+    headers: {
+      'Authorization': `Bearer ${settings.token}`,
+      'Content-Type': 'application/json',
+    },
     method: 'POST',
   });
 };
@@ -148,7 +149,10 @@ export const loadSettings = async (): Promise<Settings | null> => {
   if (token === undefined || token === '') {
     return null;
   }
-  return { port: validPort(await readLocal('port', isNumber)), token };
+  return {
+    port: validPort(await readLocal('port', isNumber)),
+    token,
+  };
 };
 
 // A corrupt stored port would build `http://127.0.0.1:NaN/` and fail forever, unrecoverably.
@@ -198,7 +202,10 @@ const adoptFromHost = async (): Promise<Settings | null> => {
     return null;
   }
   // Normalised before it is stored, not after: this path is the one that skips loadSettings.
-  const adopted: Settings = { port: validPort(settings.port), token: settings.token };
+  const adopted: Settings = {
+    port: validPort(settings.port),
+    token: settings.token,
+  };
   await browser.storage.local.set(adopted);
   return adopted;
 };

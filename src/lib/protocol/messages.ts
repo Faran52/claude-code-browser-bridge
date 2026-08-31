@@ -2,8 +2,10 @@ import type { JsonObject } from '@lib/protocol';
 import type { CommandError, JsonValue } from './protocol';
 
 export type ContentResponse
-  = | { data: JsonValue; ok: true }
-    | { error: CommandError; ok: false };
+  = | { data: JsonValue;
+    ok: true; }
+    | { error: CommandError;
+      ok: false; };
 
 export interface ConsoleEntry extends JsonObject {
   at: number;
@@ -23,10 +25,12 @@ export interface NetworkEntry extends JsonObject {
 
 // What the page world reports. `request-end` carries a null entry for a request that failed.
 export type PageEvent
-  = | { entry: ConsoleEntry; kind: 'console' }
-    | { entry: NetworkEntry | null; kind: 'request-end' }
-    | { kind: 'ready' }
-    | { kind: 'request-start' };
+  = | { entry: ConsoleEntry;
+    kind: 'console'; }
+    | { entry: NetworkEntry | null;
+      kind: 'request-end'; }
+      | { kind: 'ready' }
+      | { kind: 'request-start' };
 
 export type PageMessage = PageEvent & { type: typeof PAGE_BRIDGE };
 

@@ -99,7 +99,11 @@ const stubWorkerGraphics = (): void => {
 
   vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
   vi.stubGlobal('createImageBitmap', vi.fn(() => {
-    return Promise.resolve({ close: vi.fn(), height: SIZE, width: SIZE });
+    return Promise.resolve({
+      close: vi.fn(),
+      height: SIZE,
+      width: SIZE,
+    });
   }));
   vi.stubGlobal('fetch', vi.fn(() => {
     return Promise.resolve({
@@ -121,7 +125,10 @@ const session = (): StoredSession | undefined => {
 
 beforeEach(() => {
   browserFake = installBrowserFake();
-  browserFake.session.set('groupTabs', [{ sessionId: SESSION, tabIds: [1] }]);
+  browserFake.session.set('groupTabs', [{
+    sessionId: SESSION,
+    tabIds: [1],
+  }]);
   browserFake.granted.add('https://example.com/*');
   browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
   browserFake.captureResult = 'data:image/jpeg;base64,aGk=';
@@ -136,7 +143,10 @@ afterEach(() => {
 describe('recording control', () => {
   it('starts a recording with no frames', async () => {
     await gifCreator({ action: 'start_recording' });
-    expect(session()).toEqual({ frames: [], recording: true });
+    expect(session()).toEqual({
+      frames: [],
+      recording: true,
+    });
   });
 
   it('stops and reports how many frames it holds', async () => {
@@ -154,7 +164,10 @@ describe('recording control', () => {
     await captureFrame(SESSION, 1, 'left click');
     await gifCreator({ action: 'clear' });
 
-    expect(session()).toEqual({ frames: [], recording: false });
+    expect(session()).toEqual({
+      frames: [],
+      recording: false,
+    });
   });
 
   it('refuses to export with nothing recorded', async () => {
@@ -162,7 +175,13 @@ describe('recording control', () => {
   });
 
   it('drops a recording stored before frames carried a scale, rather than drawing one at NaN', async () => {
-    browserFake.session.set('gifSession', { frames: [{ dataUrl: 'x', label: 'old' }], recording: true });
+    browserFake.session.set('gifSession', {
+      frames: [{
+        dataUrl: 'x',
+        label: 'old',
+      }],
+      recording: true,
+    });
 
     await expect(gifCreator({ action: 'export' })).rejects.toThrow('Nothing recorded yet');
   });
@@ -178,7 +197,10 @@ describe('captureFrame', () => {
     await gifCreator({ action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click', [10, 20]);
 
-    expect(session()?.frames[0]).toMatchObject({ click: [10, 20], label: 'left click' });
+    expect(session()?.frames[0]).toMatchObject({
+      click: [10, 20],
+      label: 'left click',
+    });
   });
 
   it('hides the overlay while photographing, then puts it back', async () => {
@@ -221,8 +243,14 @@ describe('captureFrame', () => {
 
   it('skips a tab the user brought out of front during the overlay round trip', async () => {
     browserFake.contentReplies.set('indicator', () => {
-      browserFake.tabs = [fakeTab({ active: false, id: 1 })];
-      return { data: null, ok: true };
+      browserFake.tabs = [fakeTab({
+        active: false,
+        id: 1,
+      })];
+      return {
+        data: null,
+        ok: true,
+      };
     });
     await gifCreator({ action: 'start_recording' });
 
@@ -232,7 +260,13 @@ describe('captureFrame', () => {
   });
 
   it('skips a tab that is not in front, because the capture would photograph whichever one is', async () => {
-    browserFake.tabs = [fakeTab({ active: false, id: 1 }), fakeTab({ active: true, id: 2 })];
+    browserFake.tabs = [fakeTab({
+      active: false,
+      id: 1,
+    }), fakeTab({
+      active: true,
+      id: 2,
+    })];
     await gifCreator({ action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
@@ -240,7 +274,13 @@ describe('captureFrame', () => {
   });
 
   it('says nothing when the page cannot answer the overlay command', async () => {
-    browserFake.contentReplies.set('indicator', { error: { code: 'SCRIPT_ERROR', message: 'no' }, ok: false });
+    browserFake.contentReplies.set('indicator', {
+      error: {
+        code: 'SCRIPT_ERROR',
+        message: 'no',
+      },
+      ok: false,
+    });
     await gifCreator({ action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
@@ -274,7 +314,15 @@ describe('export', () => {
 
   it('scales the indicator to the frame, which is device pixels while the click is css pixels', async () => {
     browserFake.contentReplies.set('page_info', {
-      data: { metrics: { devicePixelRatio: 2, scrollHeight: 20, scrollY: 0, viewportHeight: 10, viewportWidth: 10 } },
+      data: {
+        metrics: {
+          devicePixelRatio: 2,
+          scrollHeight: 20,
+          scrollY: 0,
+          viewportHeight: 10,
+          viewportWidth: 10,
+        },
+      },
       ok: true,
     });
     await record(1, [5, 5]);
@@ -295,7 +343,11 @@ describe('export', () => {
     await record(1, [5, 5]);
     await gifCreator({
       action: 'export',
-      options: { showActionLabels: false, showClickIndicators: false, showProgressBar: false },
+      options: {
+        showActionLabels: false,
+        showClickIndicators: false,
+        showProgressBar: false,
+      },
     });
 
     expect(painted).toEqual([]);
@@ -303,7 +355,11 @@ describe('export', () => {
 
   it('shrinks a device-resolution frame to a size a gif can actually carry', async () => {
     vi.stubGlobal('createImageBitmap', vi.fn(() => {
-      return Promise.resolve({ close: vi.fn(), height: 800, width: 1600 });
+      return Promise.resolve({
+        close: vi.fn(),
+        height: 800,
+        width: 1600,
+      });
     }));
 
     await record(1, [100, 50]);

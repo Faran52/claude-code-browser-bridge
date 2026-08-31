@@ -19,35 +19,34 @@ export interface Controls {
   alarms: Map<string, browser.alarms.Alarm>;
   captureResult: string;
   fireAlarm: (name: string) => void;
-  /** Drives `tabs.onUpdated`, which is how `waitForLoad` learns a navigation finished. */
+  // Drives `tabs.onUpdated`, which is how `waitForLoad` learns a navigation finished.
   fireTabUpdated: (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
-  /** How many `tabs.onUpdated` listeners are attached: a wait that settled must leave none. */
+  // How many `tabs.onUpdated` listeners are attached: a wait that settled must leave none.
   tabUpdatedListeners: () => number;
   granted: Set<string>;
   grantOnRequest: boolean;
-  /** Drives `extension.getViews({ type: 'popup' })`, which is how the options page tells popup from tab. */
+  // Drives `extension.getViews({ type: 'popup' })`, which is how the options page tells popup from tab.
   isPopup: boolean;
   local: Map<string, JsonValue>;
   managed: Map<string, JsonValue>;
-  /** How the simulated grant popup answers `windows.create`; 'silent' never answers, for the timeout test. */
+  // How the simulated grant popup answers `windows.create`; 'silent' never answers, for the timeout test.
   promptDecision: 'allow' | 'decline' | 'silent';
-  /**
-   * Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
-   * called with the request, for a tool whose answer depends on its arguments.
-   */
+  // Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
+  // called with the request, for a tool whose answer depends on its arguments.
   contentReplies: Map<string, ContentReply>;
   contentThrows: boolean;
-  /** `port.disconnect()` throwing models a host that already went away. */
+  // `port.disconnect()` throwing models a host that already went away.
   nativeDisconnectThrows: boolean;
   nativeReply: JsonValue;
-  /** A host that accepts the message and never answers, which is what the timeout is for. */
+  // A host that accepts the message and never answers, which is what the timeout is for.
   nativeSilent: boolean;
-  /** A host that answers and then exits, which is what a one-shot broker actually does. */
+  // A host that answers and then exits, which is what a one-shot broker actually does.
   nativeThenDisconnects: boolean;
   nativeThrows: boolean;
   session: Map<string, JsonValue>;
   tabs: browser.tabs.Tab[];
-  sent: { message: ContentRequest; tabId: number }[];
+  sent: { message: ContentRequest;
+    tabId: number; }[];
 }
 
 /**
@@ -155,7 +154,11 @@ export const installBrowserFake = (): Controls => {
     local: new Map(),
     managed: new Map(),
     nativeDisconnectThrows: false,
-    nativeReply: { ok: true, port: 8765, token: 'tok' },
+    nativeReply: {
+      ok: true,
+      port: 8765,
+      token: 'tok',
+    },
     nativeSilent: false,
     nativeThenDisconnects: false,
     nativeThrows: false,
@@ -171,7 +174,10 @@ export const installBrowserFake = (): Controls => {
   const alarmListeners: ((alarm: browser.alarms.Alarm) => void)[] = [];
   controls.fireAlarm = (name: string): void => {
     for (const listener of alarmListeners) {
-      listener({ name, scheduledTime: 0 });
+      listener({
+        name,
+        scheduledTime: 0,
+      });
     }
   };
 
@@ -206,7 +212,11 @@ export const installBrowserFake = (): Controls => {
       controls.granted.add(`${origin}/*`);
       controls.local.set('originPolicy', { [origin]: 'allow' });
     }
-    dispatchRuntimeMessage({ allowed, origin, type: PERMISSION_PROMPT_RESULT });
+    dispatchRuntimeMessage({
+      allowed,
+      origin,
+      type: PERMISSION_PROMPT_RESULT,
+    });
   };
 
   const fake = {
@@ -221,11 +231,17 @@ export const installBrowserFake = (): Controls => {
 
     alarms: {
       create: vi.fn((name: string, info: { periodInMinutes?: number }) => {
-        controls.alarms.set(name, { name, scheduledTime: 0, ...info });
+        controls.alarms.set(name, {
+          name,
+          scheduledTime: 0,
+          ...info,
+        });
       }),
-      onAlarm: { addListener: (fn: (alarm: browser.alarms.Alarm) => void) => {
-        return alarmListeners.push(fn);
-      } },
+      onAlarm: {
+        addListener: (fn: (alarm: browser.alarms.Alarm) => void) => {
+          return alarmListeners.push(fn);
+        },
+      },
     },
 
     extension: {
@@ -270,12 +286,16 @@ export const installBrowserFake = (): Controls => {
               throw new Error('Attempt to postMessage on disconnected port');
             }
           }),
-          onDisconnect: { addListener: (fn: () => void) => {
-            return disconnectListeners.push(fn);
-          } },
-          onMessage: { addListener: (fn: (message: JsonValue) => void) => {
-            return messageListeners.push(fn);
-          } },
+          onDisconnect: {
+            addListener: (fn: () => void) => {
+              return disconnectListeners.push(fn);
+            },
+          },
+          onMessage: {
+            addListener: (fn: (message: JsonValue) => void) => {
+              return messageListeners.push(fn);
+            },
+          },
           postMessage: vi.fn(() => {
             if (controls.nativeSilent) {
               return;
@@ -340,8 +360,13 @@ export const installBrowserFake = (): Controls => {
       captureVisibleTab: vi.fn(resolved(() => {
         return controls.captureResult;
       })),
-      create: vi.fn(resolved((props: { active?: boolean; url?: string }) => {
-        const tab = fakeTab({ active: props.active ?? true, id: 99, url: props.url });
+      create: vi.fn(resolved((props: { active?: boolean;
+        url?: string; }) => {
+        const tab = fakeTab({
+          active: props.active ?? true,
+          id: 99,
+          url: props.url,
+        });
         controls.tabs.push(tab);
         return tab;
       })),
@@ -362,7 +387,8 @@ export const installBrowserFake = (): Controls => {
           updatedListeners.delete(fn);
         }),
       },
-      query: vi.fn(resolved((info: { active?: boolean; windowId?: number }) => {
+      query: vi.fn(resolved((info: { active?: boolean;
+        windowId?: number; }) => {
         return controls.tabs.filter((tab) => {
           const wantedWindow = info.windowId === undefined || tab.windowId === info.windowId;
           return (info.active !== true || tab.active) && wantedWindow;
@@ -388,7 +414,10 @@ export const installBrowserFake = (): Controls => {
         }
       })),
       sendMessage: vi.fn(resolved((tabId: number, message: ContentRequest) => {
-        controls.sent.push({ message, tabId });
+        controls.sent.push({
+          message,
+          tabId,
+        });
         if (controls.contentThrows) {
           throw new Error('Could not establish connection');
         }
@@ -396,12 +425,16 @@ export const installBrowserFake = (): Controls => {
         // `has`, not `??`: a reply explicitly set to undefined models a content script that
         // answered with nothing, which is a case the router has to handle.
         if (!controls.contentReplies.has(tool)) {
-          return { data: null, ok: true };
+          return {
+            data: null,
+            ok: true,
+          };
         }
         const reply = controls.contentReplies.get(tool);
         return typeof reply === 'function' ? reply(message) : reply;
       })),
-      update: vi.fn(resolved((id: number, props: { active?: boolean; url?: string }) => {
+      update: vi.fn(resolved((id: number, props: { active?: boolean;
+        url?: string; }) => {
         const tab = controls.tabs.find((candidate) => {
           return candidate.id === id;
         });
@@ -421,10 +454,17 @@ export const installBrowserFake = (): Controls => {
     windows: {
       WINDOW_ID_CURRENT: -2,
       create: vi.fn(resolved((props: { url?: string }) => {
-        const tab = fakeTab({ id: 200, url: 'about:blank', windowId: 20 });
+        const tab = fakeTab({
+          id: 200,
+          url: 'about:blank',
+          windowId: 20,
+        });
         controls.tabs.push(tab);
         simulatePromptResponse(props.url);
-        return { id: 20, tabs: [tab] };
+        return {
+          id: 20,
+          tabs: [tab],
+        };
       })),
       remove: vi.fn(resolved(() => {
         return undefined;

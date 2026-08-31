@@ -155,7 +155,10 @@ const handleAuthed = async (
   }
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    send(res, 200, { connected: queue.connected, depth: queue.depth });
+    send(res, 200, {
+      connected: queue.connected,
+      depth: queue.depth,
+    });
     return;
   }
 

@@ -19,7 +19,10 @@ import type { Waited } from './waiting';
 type Settled = CommandFailure | Waited;
 
 const network = vi.hoisted(() => {
-  return { inFlight: 0, quietAt: 0 };
+  return {
+    inFlight: 0,
+    quietAt: 0,
+  };
 });
 
 vi.mock('./observers', () => {
@@ -38,10 +41,19 @@ const givePhysicalSize = (): void => {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const hidden = style?.display === 'none';
     const box = hidden ? 0 : 20;
-    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+    return {
+      bottom: box,
+      height: box,
+      left: 0,
+      right: box,
+      top: 0,
+      width: box,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
 };
 
@@ -184,7 +196,10 @@ describe('networkIdle', () => {
   it('is not requested when networkIdle is false', async () => {
     network.inFlight = 5;
 
-    await expect(waitFor({ networkIdle: false, text: '' })).resolves.toEqual({ waited: true });
+    await expect(waitFor({
+      networkIdle: false,
+      text: '',
+    })).resolves.toEqual({ waited: true });
   });
 });
 
@@ -193,7 +208,10 @@ describe('composition', () => {
     document.body.innerHTML = '<div class="ready">ok</div>';
     network.inFlight = 1;
 
-    const failure = await failureOf(settle({ element: '.ready', networkIdle: true }));
+    const failure = await failureOf(settle({
+      element: '.ready',
+      networkIdle: true,
+    }));
 
     expect(failure.message).toBe('Timed out after 10000ms waiting for network idle.');
   });
@@ -215,7 +233,10 @@ describe('composition', () => {
   });
 
   it('honours a custom timeout and reports it', async () => {
-    const failure = await failureOf(settle({ text: 'never', timeoutMs: 300 }), 300);
+    const failure = await failureOf(settle({
+      text: 'never',
+      timeoutMs: 300,
+    }), 300);
 
     expect(failure.message).toContain('after 300ms');
   });

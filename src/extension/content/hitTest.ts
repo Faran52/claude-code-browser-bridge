@@ -45,7 +45,11 @@ const descend = (
     }
   }
 
-  return { element: found, x, y };
+  return {
+    element: found,
+    x,
+    y,
+  };
 };
 
 export const elementAt = (doc: Document, x: number, y: number): Hit => {

@@ -21,7 +21,10 @@ const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
 
 // '/' is "this window's origin" without naming it: location.origin is "null" in a sandboxed frame.
 const post = (event: PageEvent): void => {
-  window.postMessage({ ...event, type: PAGE_BRIDGE }, '/');
+  window.postMessage({
+    ...event,
+    type: PAGE_BRIDGE,
+  }, '/');
 };
 
 const asText = (args: Loggable[]): string => {
@@ -58,7 +61,14 @@ const captureConsole = (): void => {
     const original = globalThis.console[level].bind(globalThis.console);
 
     globalThis.console[level] = (...args: Loggable[]): void => {
-      post({ entry: { at: Date.now(), level, text: asText(args) }, kind: 'console' });
+      post({
+        entry: {
+          at: Date.now(),
+          level,
+          text: asText(args),
+        },
+        kind: 'console',
+      });
       original(...args);
     };
   }
@@ -88,7 +98,10 @@ const captureFetch = (): void => {
       return response;
     }
     catch (error) {
-      post({ entry: null, kind: 'request-end' });
+      post({
+        entry: null,
+        kind: 'request-end',
+      });
       throw error;
     }
   };
@@ -104,7 +117,11 @@ const captureXhr = (): void => {
     if (existing !== undefined) {
       return existing;
     }
-    const created: RequestState = { at: 0, method: '', url: '' };
+    const created: RequestState = {
+      at: 0,
+      method: '',
+      url: '',
+    };
     states.set(xhr, created);
     return created;
   };

@@ -44,7 +44,11 @@ describe('the replay invariant', () => {
 
     const revived = afterPageDeath();
 
-    await expect(revived.recall('c1')).resolves.toEqual({ data: { clicked: true }, id: 'c1', ok: true });
+    await expect(revived.recall('c1')).resolves.toEqual({
+      data: { clicked: true },
+      id: 'c1',
+      ok: true,
+    });
   });
 
   it('re-runs a command that was interrupted mid-dispatch', async () => {
@@ -63,9 +67,23 @@ describe('the replay invariant', () => {
 
   it('re-runs rather than answering from a record that no longer holds results', async () => {
     for (const corrupt of [
-      { order: ['c9'], results: { c9: { id: 'c9', ok: 'yes' } } },
-      { order: [7], results: { c9: ok('c9', null) } },
-      { order: ['c9'], results: 'not an object' },
+      {
+        order: ['c9'],
+        results: {
+          c9: {
+            id: 'c9',
+            ok: 'yes',
+          },
+        },
+      },
+      {
+        order: [7],
+        results: { c9: ok('c9', null) },
+      },
+      {
+        order: ['c9'],
+        results: 'not an object',
+      },
     ]) {
       browserFake.session.set('handled', corrupt);
 
@@ -105,7 +123,10 @@ describe('record', () => {
     await ledger.record(fail('b', 'TIMEOUT', 'too slow'));
 
     expect(stored()?.order).toEqual(['a', 'b']);
-    await expect(ledger.recall('b')).resolves.toMatchObject({ error: { code: 'TIMEOUT' }, ok: false });
+    await expect(ledger.recall('b')).resolves.toMatchObject({
+      error: { code: 'TIMEOUT' },
+      ok: false,
+    });
   });
 
   it('evicts the oldest once 200 results are held', async () => {

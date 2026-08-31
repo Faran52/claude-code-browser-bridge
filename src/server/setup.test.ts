@@ -24,7 +24,10 @@ import { fieldOf, HOST_NAME } from '@lib/protocol';
 import type { JsonValue } from '@lib/protocol';
 
 const os = vi.hoisted(() => {
-  return { home: '', platform: 'darwin' };
+  return {
+    home: '',
+    platform: 'darwin',
+  };
 });
 
 vi.mock('node:os', async (importOriginal) => {
@@ -69,7 +72,10 @@ afterEach(() => {
   else {
     process.env.APPDATA = appData;
   }
-  rmSync(os.home, { force: true, recursive: true });
+  rmSync(os.home, {
+    force: true,
+    recursive: true,
+  });
 });
 
 const manifest = (path: string): JsonValue => {

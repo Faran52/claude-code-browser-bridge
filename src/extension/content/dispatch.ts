@@ -127,11 +127,17 @@ const clickAction = async (args: WireArgs<'computer'>, action: ClickAction): Pro
   };
 
   if (args.ref !== undefined) {
-    await click({ ...shared, ref: args.ref });
+    await click({
+      ...shared,
+      ref: args.ref,
+    });
     return { output: `${verb} on element ${args.ref}` };
   }
   if (args.coordinate !== undefined) {
-    await click({ ...shared, point: args.coordinate });
+    await click({
+      ...shared,
+      point: args.coordinate,
+    });
     return { output: `${verb} at ${at(args.coordinate)}` };
   }
 
@@ -147,7 +153,10 @@ const computer = async (args: WireArgs<'computer'>): Promise<CommandResult> => {
       return await clickAction(args, args.action);
     }
     case 'hover': {
-      await hover({ point: args.coordinate, ref: args.ref });
+      await hover({
+        point: args.coordinate,
+        ref: args.ref,
+      });
       return { output: 'Moved the cursor' };
     }
     case 'type': {
@@ -157,14 +166,21 @@ const computer = async (args: WireArgs<'computer'>): Promise<CommandResult> => {
     }
     case 'key': {
       const text = required(args.text, 'Text parameter is required for key action');
-      pressKey({ key: text, repeat: args.repeat });
+      pressKey({
+        key: text,
+        repeat: args.repeat,
+      });
       const times = (args.repeat ?? 1) > 1 ? ` (repeated ${String(args.repeat)} times)` : '';
       return { output: `Pressed keys: ${text}${times}` };
     }
     case 'scroll': {
       const coordinate = required(args.coordinate, 'Coordinate parameter is required for scroll action');
       const direction = required(args.scroll_direction, 'Scroll direction is required for scroll action');
-      return scroll({ amount: args.scroll_amount, direction, point: coordinate });
+      return scroll({
+        amount: args.scroll_amount,
+        direction,
+        point: coordinate,
+      });
     }
     case 'left_click_drag': {
       const from = required(args.start_coordinate, 'start_coordinate parameter is required for left_click_drag action');
@@ -198,7 +214,15 @@ export const execute = async (command: ParsedCommand): Promise<CommandResult> =>
         max_chars: maxChars,
         ref_id: refId,
       } = command.args;
-      return { ...readPage(document, { depth, filter, maxChars, refId }), url: location.href };
+      return {
+        ...readPage(document, {
+          depth,
+          filter,
+          maxChars,
+          refId,
+        }),
+        url: location.href,
+      };
     }
     case 'get_page_text': {
       return getPageText(document, command.args.max_chars);
@@ -208,7 +232,10 @@ export const execute = async (command: ParsedCommand): Promise<CommandResult> =>
     }
     case 'form_input': {
       const { ref, value } = command.args;
-      return formInput({ ref, value });
+      return formInput({
+        ref,
+        value,
+      });
     }
     case 'read_console_messages': {
       return readConsole(command.args);
@@ -228,13 +255,20 @@ export const execute = async (command: ParsedCommand): Promise<CommandResult> =>
         files,
         ref,
       } = command.args;
-      return upload({ coordinate, files, ref });
+      return upload({
+        coordinate,
+        files,
+        ref,
+      });
     }
     case 'indicator': {
       return conceal(command.args.visible);
     }
     case 'scroll_page': {
-      window.scrollTo({ behavior: 'instant', top: command.args.y });
+      window.scrollTo({
+        behavior: 'instant',
+        top: command.args.y,
+      });
       return { scrollY: window.scrollY };
     }
     default: {
@@ -247,13 +281,28 @@ export const execute = async (command: ParsedCommand): Promise<CommandResult> =>
 export const respond = async (command: ParsedCommand): Promise<ContentResponse> => {
   setBusy(true);
   try {
-    return { data: await execute(command), ok: true };
+    return {
+      data: await execute(command),
+      ok: true,
+    };
   }
   catch (error) {
     if (error instanceof CommandFailure) {
-      return { error: { code: error.code, message: error.message }, ok: false };
+      return {
+        error: {
+          code: error.code,
+          message: error.message,
+        },
+        ok: false,
+      };
     }
-    return { error: { code: 'SCRIPT_ERROR', message: messageOf(error) }, ok: false };
+    return {
+      error: {
+        code: 'SCRIPT_ERROR',
+        message: messageOf(error),
+      },
+      ok: false,
+    };
   }
   finally {
     setBusy(false);

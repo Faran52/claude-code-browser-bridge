@@ -24,17 +24,26 @@ const OPENING: Step = {
 const script = (tabId: number): Step[] => {
   return [
     {
-      args: { tabId, url: 'https://example.com' },
+      args: {
+        tabId,
+        url: 'https://example.com',
+      },
       expect: 'that tab navigates. It stops here unless you allowed the site in the popup',
       tool: 'navigate',
     },
     {
-      args: { filter: 'interactive', tabId },
+      args: {
+        filter: 'interactive',
+        tabId,
+      },
       expect: 'the page comes back as an accessibility tree, with a ref for each element',
       tool: 'read_page',
     },
     {
-      args: { action: 'screenshot', tabId },
+      args: {
+        action: 'screenshot',
+        tabId,
+      },
       expect: 'a screenshot is captured and reported with its size',
       tool: 'computer',
     },

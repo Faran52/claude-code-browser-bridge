@@ -19,10 +19,19 @@ beforeEach(() => {
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const box = style?.display === 'none' ? 0 : 20;
-    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+    return {
+      bottom: box,
+      height: box,
+      left: 0,
+      right: box,
+      top: 0,
+      width: box,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
 });
 

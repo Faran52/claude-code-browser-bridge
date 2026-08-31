@@ -29,7 +29,8 @@ export interface Content extends JsonObject {
     mimeType: string;
     type: 'image';
   }
-  | { text: string; type: 'text' })[];
+  | { text: string;
+    type: 'text'; })[];
   isError?: boolean;
 }
 
@@ -50,7 +51,14 @@ const sleep = (ms: number): Promise<void> => {
 };
 
 const refuse = (id: string, message: string): Result => {
-  return { error: { code: 'INVALID_ARGS', message }, id, ok: false };
+  return {
+    error: {
+      code: 'INVALID_ARGS',
+      message,
+    },
+    id,
+    ok: false,
+  };
 };
 
 // Everything a tool returned, flattened into MCP content blocks.
@@ -60,14 +68,22 @@ export const toContent = (results: Result[]): Content => {
 
   for (const result of results) {
     if (!result.ok) {
-      content.push({ text: `${result.error.code}: ${result.error.message}`, type: 'text' });
+      content.push({
+        text: `${result.error.code}: ${result.error.message}`,
+        type: 'text',
+      });
       failed = true;
       continue;
     }
     content.push(...parts(result.data));
   }
 
-  return failed ? { content, isError: true } : { content };
+  return failed
+    ? {
+        content,
+        isError: true,
+      }
+    : { content };
 };
 
 // `output` is Chrome's own field for the one-line summary a tool reports back.
@@ -80,19 +96,35 @@ const parts = (data: JsonValue): Content['content'] => {
     return data.map(toBlock);
   }
   if (typeof data === 'string') {
-    return [{ text: data, type: 'text' }];
+    return [{
+      text: data,
+      type: 'text',
+    }];
   }
   const output = outputOf(data);
   if (typeof output === 'string') {
-    return [{ text: output, type: 'text' }];
+    return [{
+      text: output,
+      type: 'text',
+    }];
   }
-  return [{ text: JSON.stringify(data, null, 2), type: 'text' }];
+  return [{
+    text: JSON.stringify(data, null, 2),
+    type: 'text',
+  }];
 };
 
 const toBlock = (part: Part): Content['content'][number] => {
   return part.kind === 'image'
-    ? { data: part.base64, mimeType: part.mimeType, type: 'image' }
-    : { text: part.text, type: 'text' };
+    ? {
+        data: part.base64,
+        mimeType: part.mimeType,
+        type: 'image',
+      }
+    : {
+        text: part.text,
+        type: 'text',
+      };
 };
 
 // A leader wires submit to its own queue; a follower posts to the leader's /call. The facade needs only the shape.
@@ -108,7 +140,10 @@ export const createFacade = (submit: Submit) => {
     return await dispatch(parsed.call, images, submit, run);
   };
 
-  return { run, submit };
+  return {
+    run,
+    submit,
+  };
 };
 
 const dispatch = async (call: ParsedTool, images: Images, submit: Submit, run: Run): Promise<Result[]> => {
@@ -190,13 +225,19 @@ const navigate = async (args: ToolArgs<'navigate'>, submit: Submit): Promise<Res
   const tabId = firstTabId(context.data);
   if (tabId === undefined) {
     return [{
-      error: { code: 'TAB_GONE', message: 'No tab available to navigate.' },
+      error: {
+        code: 'TAB_GONE',
+        message: 'No tab available to navigate.',
+      },
       id: 'navigate',
       ok: false,
     }];
   }
 
-  return [await submit('navigate', { ...args, tabId }), context];
+  return [await submit('navigate', {
+    ...args,
+    tabId,
+  }), context];
 };
 
 const computer = async (args: ToolArgs<'computer'>, images: Images, submit: Submit): Promise<Result[]> => {

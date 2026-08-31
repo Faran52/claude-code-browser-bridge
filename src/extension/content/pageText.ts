@@ -53,7 +53,10 @@ const pickContainer = (doc: Document): Picked | null => {
         best = candidate;
       }
     }
-    return { element: best, source: selector };
+    return {
+      element: best,
+      source: selector,
+    };
   }
   return null;
 };
@@ -90,7 +93,10 @@ export const getPageText = (doc: Document, maxChars = DEFAULT_MAX_CHARS): PageTe
   }
 
   if (text.length <= maxChars) {
-    return { ...base, text };
+    return {
+      ...base,
+      text,
+    };
   }
 
   const boundary = text.lastIndexOf('\n', maxChars);

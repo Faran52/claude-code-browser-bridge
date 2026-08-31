@@ -87,11 +87,21 @@ describe('parseTool', () => {
   it('treats a call with no arguments as a call with empty ones', () => {
     const parsed = parseTool('tabs_context_mcp', undefined);
 
-    expect(parsed).toMatchObject({ call: { args: {}, tool: 'tabs_context_mcp' }, ok: true });
+    expect(parsed).toMatchObject({
+      call: {
+        args: {},
+        tool: 'tabs_context_mcp',
+      },
+      ok: true,
+    });
   });
 
   it('reports what was wrong rather than passing it on', () => {
-    const parsed = parseTool('resize_window', { height: 10, tabId: 1, width: 800 });
+    const parsed = parseTool('resize_window', {
+      height: 10,
+      tabId: 1,
+      width: 800,
+    });
 
     expect(parsed.ok).toBe(false);
   });

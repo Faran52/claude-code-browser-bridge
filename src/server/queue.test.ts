@@ -26,10 +26,15 @@ let lastEmit: (seq: number, command: Command) => void = () => {
   return undefined;
 };
 
-const collect = (queue: CommandQueue): { command: Command; seq: number }[] => {
-  const seen: { command: Command; seq: number }[] = [];
+const collect = (queue: CommandQueue): { command: Command;
+  seq: number; }[] => {
+  const seen: { command: Command;
+    seq: number; }[] = [];
   lastEmit = (seq, command) => {
-    seen.push({ command, seq });
+    seen.push({
+      command,
+      seq,
+    });
   };
   queue.attach(lastEmit);
   return seen;
@@ -56,7 +61,10 @@ describe('CommandQueue', () => {
 
     await vi.advanceTimersByTimeAsync(1000);
 
-    await expect(pending).resolves.toMatchObject({ error: { code: 'EXTENSION_UNREACHABLE' }, ok: false });
+    await expect(pending).resolves.toMatchObject({
+      error: { code: 'EXTENSION_UNREACHABLE' },
+      ok: false,
+    });
   });
 
   it('fails with TIMEOUT when the extension is attached but silent', async () => {
@@ -66,7 +74,10 @@ describe('CommandQueue', () => {
 
     await vi.advanceTimersByTimeAsync(1000);
 
-    await expect(pending).resolves.toMatchObject({ error: { code: 'TIMEOUT' }, ok: false });
+    await expect(pending).resolves.toMatchObject({
+      error: { code: 'TIMEOUT' },
+      ok: false,
+    });
   });
 
   it('replays only commands the client has not already seen', () => {
@@ -162,7 +173,10 @@ describe('CommandQueue', () => {
 
     queue.drain();
 
-    await expect(pending).resolves.toMatchObject({ error: { code: 'EXTENSION_UNREACHABLE' }, ok: false });
+    await expect(pending).resolves.toMatchObject({
+      error: { code: 'EXTENSION_UNREACHABLE' },
+      ok: false,
+    });
     expect(queue.depth).toBe(0);
   });
 });

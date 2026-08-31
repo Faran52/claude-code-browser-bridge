@@ -13,9 +13,11 @@ const PROMPT_TIMEOUT_MS = 30_000;
 // A call already waiting on this origin is reused, so a second command never stacks a second window.
 const inFlight = new Map<string, Promise<boolean>>();
 
-// Opens the grant popup and waits for it to answer or time out. The listener is added per call, not at module load,
-// since the fake `browser` global a test installs does not exist yet when this file is first imported. The message is
-// trusted the way `content/index.ts` trusts one: only our own options page ever sends it, on this channel.
+/**
+ * Opens the grant popup and waits for it to answer or time out. The listener is added per call, not at module load,
+ * since the fake `browser` global a test installs does not exist yet when this file is first imported. The message is
+ * trusted the way `content/index.ts` trusts one: only our own options page ever sends it, on this channel.
+ */
 const promptForAccess = async (origin: string): Promise<boolean> => {
   const waiting = inFlight.get(origin);
   if (waiting !== undefined) {
@@ -183,9 +185,11 @@ export const assertAllowed = async (url: string): Promise<void> => {
   }
 };
 
-// `assertAllowed` alone for a site nobody has ever decided about: a passive listing such as `describe()` must
-// never pop a window just to report a tab's title. `navigate` and `resolveAllowedTab` want the popup, so they call
-// this instead, which pauses for a decision before falling through to the same checks and the same error text.
+/**
+ * `assertAllowed` alone for a site nobody has ever decided about: a passive listing such as `describe()` must
+ * never pop a window just to report a tab's title. `navigate` and `resolveAllowedTab` want the popup, so they call
+ * this instead, which pauses for a decision before falling through to the same checks and the same error text.
+ */
 export const assertAllowedInteractive = async (url: string): Promise<void> => {
   const origin = originOf(url);
   if (origin !== null && await decide(url) === 'prompt') {

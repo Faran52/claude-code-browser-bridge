@@ -7,7 +7,8 @@ declare module 'gifenc' {
       index: Uint8Array,
       width: number,
       height: number,
-      options: { delay?: number; palette: number[][] },
+      options: { delay?: number;
+        palette: number[][]; },
     ) => void;
   }
 

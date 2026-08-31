@@ -80,7 +80,10 @@ beforeAll(async () => {
       HOME: home,
     },
   });
-  client = new Client({ name: 'test', version: '0' });
+  client = new Client({
+    name: 'test',
+    version: '0',
+  });
   await client.connect(transport);
   token = await readState('token');
   port = Number(await readState('port'));
@@ -88,7 +91,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await client.close();
-  rmSync(home, { force: true, recursive: true });
+  rmSync(home, {
+    force: true,
+    recursive: true,
+  });
 });
 
 describe('mcp surface', () => {
@@ -111,7 +117,10 @@ describe('mcp surface', () => {
   });
 
   it('reports a tool call as an error when no extension is connected', async () => {
-    const result = await client.callTool({ arguments: {}, name: 'tabs_context_mcp' });
+    const result = await client.callTool({
+      arguments: {},
+      name: 'tabs_context_mcp',
+    });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('EXTENSION_UNREACHABLE');
   });
@@ -123,7 +132,13 @@ describe('full round trip', () => {
     const reader = present(stream.body).getReader();
     const decoder = new TextDecoder();
 
-    const call = client.callTool({ arguments: { depth: 5, tabId: 1 }, name: 'read_page' });
+    const call = client.callTool({
+      arguments: {
+        depth: 5,
+        tabId: 1,
+      },
+      name: 'read_page',
+    });
 
     let buffer = '';
     let command: Command | undefined;
@@ -137,11 +152,21 @@ describe('full round trip', () => {
     }
 
     expect(command.tool).toBe('read_page');
-    expect(command.args).toMatchObject({ depth: 5, tabId: 1 });
+    expect(command.args).toMatchObject({
+      depth: 5,
+      tabId: 1,
+    });
 
     await fetch(`http://127.0.0.1:${String(port)}/result`, {
-      body: JSON.stringify({ data: { pageContent: 'button "Save"' }, id: command.id, ok: true }),
-      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: { pageContent: 'button "Save"' },
+        id: command.id,
+        ok: true,
+      }),
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
 
@@ -171,7 +196,10 @@ describe('a second session on the same port', () => {
         HOME: home,
       },
     });
-    const followerClient = new Client({ name: 'test-follower', version: '0' });
+    const followerClient = new Client({
+      name: 'test-follower',
+      version: '0',
+    });
     await followerClient.connect(followerTransport);
 
     try {
@@ -179,8 +207,20 @@ describe('a second session on the same port', () => {
       const reader = present(stream.body).getReader();
       const decoder = new TextDecoder();
 
-      const leaderCall = client.callTool({ arguments: { depth: 1, tabId: 1 }, name: 'read_page' });
-      const followerCall = followerClient.callTool({ arguments: { depth: 1, tabId: 2 }, name: 'read_page' });
+      const leaderCall = client.callTool({
+        arguments: {
+          depth: 1,
+          tabId: 1,
+        },
+        name: 'read_page',
+      });
+      const followerCall = followerClient.callTool({
+        arguments: {
+          depth: 1,
+          tabId: 2,
+        },
+        name: 'read_page',
+      });
 
       const seen: Command[] = [];
       let buffer = '';
@@ -205,8 +245,15 @@ describe('a second session on the same port', () => {
 
       for (const command of seen) {
         await fetch(`http://127.0.0.1:${String(port)}/result`, {
-          body: JSON.stringify({ data: { pageContent: 'ok' }, id: command.id, ok: true }),
-          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            data: { pageContent: 'ok' },
+            id: command.id,
+            ok: true,
+          }),
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
           method: 'POST',
         });
       }

@@ -13,7 +13,11 @@ import { present } from '@mocks/present';
 import { readPage, resetRefs } from './accessibilityTree';
 import { upload } from './upload';
 
-const FILE = { base64: btoa('hello'), mimeType: 'text/plain', name: 'note.txt' };
+const FILE = {
+  base64: btoa('hello'),
+  mimeType: 'text/plain',
+  name: 'note.txt',
+};
 
 const render = (html: string): void => {
   document.body.innerHTML = html;
@@ -32,10 +36,19 @@ const refFor = (selector: string): string => {
 beforeEach(() => {
   resetRefs();
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
-    return { bottom: 20, height: 20, left: 0, right: 20, top: 0, width: 20, x: 0, y: 0,
+    return {
+      bottom: 20,
+      height: 20,
+      left: 0,
+      right: 20,
+      top: 0,
+      width: 20,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
 });
 
@@ -50,7 +63,10 @@ describe('upload', () => {
       });
     }
 
-    const result = upload({ files: [FILE], ref: refFor('input') });
+    const result = upload({
+      files: [FILE],
+      ref: refFor('input'),
+    });
 
     expect(result).toMatchObject({ uploaded: 1 });
     expect(input.files?.[0]?.name).toBe('note.txt');
@@ -59,7 +75,10 @@ describe('upload', () => {
 
   it('carries the mime type through', () => {
     render('<input type="file" aria-label="marker-b" data-marker="marker-b">');
-    upload({ files: [FILE], ref: refFor('input') });
+    upload({
+      files: [FILE],
+      ref: refFor('input'),
+    });
 
     expect((present(document.querySelector('input'))).files?.[0]?.type).toBe('text/plain');
   });
@@ -67,7 +86,10 @@ describe('upload', () => {
   it('uploads several files at once', () => {
     render('<input type="file" aria-label="marker-c" data-marker="marker-c">');
     const result = upload({
-      files: [FILE, { ...FILE, name: 'other.txt' }],
+      files: [FILE, {
+        ...FILE,
+        name: 'other.txt',
+      }],
       ref: refFor('input'),
     });
 
@@ -77,14 +99,20 @@ describe('upload', () => {
   it('refuses an element that is not a file input', () => {
     render('<button aria-label="marker-d" data-marker="marker-d">Upload</button>');
     expect(() => {
-      return upload({ files: [FILE], ref: refFor('button') });
+      return upload({
+        files: [FILE],
+        ref: refFor('button'),
+      });
     }).toThrow(CommandFailure);
   });
 
   it('refuses a text input', () => {
     render('<input type="text" aria-label="marker-e" data-marker="marker-e">');
     expect(() => {
-      return upload({ files: [FILE], ref: refFor('input') });
+      return upload({
+        files: [FILE],
+        ref: refFor('input'),
+      });
     }).toThrow('is not a file input');
   });
 
@@ -93,7 +121,10 @@ describe('upload', () => {
       readonly dataTransfer: DataTransfer | null;
 
       constructor(type: string, init: { dataTransfer?: DataTransfer } = {}) {
-        super(type, { bubbles: true, cancelable: true });
+        super(type, {
+          bubbles: true,
+          cancelable: true,
+        });
         this.dataTransfer = init.dataTransfer ?? null;
       }
     }
@@ -113,7 +144,10 @@ describe('upload', () => {
       });
     }
 
-    const result = upload({ coordinate: [5, 5], files: [FILE] });
+    const result = upload({
+      coordinate: [5, 5],
+      files: [FILE],
+    });
 
     expect(result).toMatchObject({ dropped: 1 });
     expect(seen).toEqual(['dragenter', 'dragover', 'drop']);
@@ -127,7 +161,10 @@ describe('upload', () => {
 
   it('decodes the bytes rather than passing base64 through', async () => {
     render('<input type="file" aria-label="marker-f" data-marker="marker-f">');
-    upload({ files: [FILE], ref: refFor('input') });
+    upload({
+      files: [FILE],
+      ref: refFor('input'),
+    });
 
     const stored = present(present((present(document.querySelector('input'))).files)[0]);
     expect(await stored.text()).toBe('hello');

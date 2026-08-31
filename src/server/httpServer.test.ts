@@ -44,7 +44,11 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'claude-firefox-http-'));
   credential = new Credential(dir);
   queue = new CommandQueue();
-  http = createHttpServer({ credential, port: 0, queue });
+  http = createHttpServer({
+    credential,
+    port: 0,
+    queue,
+  });
   await http.listen();
   base = `http://127.0.0.1:${String(listeningPort())}`;
   token = readFileSync(join(dir, 'token'), 'utf8').trim();
@@ -52,7 +56,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await http.close();
-  rmSync(dir, { force: true, recursive: true });
+  rmSync(dir, {
+    force: true,
+    recursive: true,
+  });
 });
 
 const auth = (): Record<string, string> => {
@@ -72,19 +79,33 @@ describe('auth', () => {
   });
 
   it('rejects a request claiming a non-extension origin', async () => {
-    const response = await fetch(`${base}/health`, { headers: { ...auth(), Origin: 'https://evil.example' } });
+    const response = await fetch(`${base}/health`, {
+      headers: {
+        ...auth(),
+        Origin: 'https://evil.example',
+      },
+    });
     expect(response.status).toBe(403);
   });
 
   it('lets an extension origin through', async () => {
-    const response = await fetch(`${base}/health`, { headers: { ...auth(), Origin: EXTENSION_ORIGIN } });
+    const response = await fetch(`${base}/health`, {
+      headers: {
+        ...auth(),
+        Origin: EXTENSION_ORIGIN,
+      },
+    });
     expect(response.status).toBe(200);
   });
 
   it('has no pairing route to hand a credential out on', async () => {
     const response = await fetch(`${base}/pair`, {
       body: JSON.stringify({ code: '000000' }),
-      headers: { ...auth(), 'Content-Type': 'application/json', 'Origin': EXTENSION_ORIGIN },
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+        'Origin': EXTENSION_ORIGIN,
+      },
       method: 'POST',
     });
     expect(response.status).toBe(404);
@@ -94,7 +115,10 @@ describe('auth', () => {
 describe('routes', () => {
   it('reports health', async () => {
     const response = await fetch(`${base}/health`, { headers: auth() });
-    await expect(response.json()).resolves.toEqual({ connected: false, depth: 0 });
+    await expect(response.json()).resolves.toEqual({
+      connected: false,
+      depth: 0,
+    });
   });
 
   it('404s an unknown path', async () => {
@@ -104,7 +128,10 @@ describe('routes', () => {
   it('rejects a malformed result body', async () => {
     const response = await fetch(`${base}/result`, {
       body: 'not json',
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
     expect(response.status).toBe(400);
@@ -112,8 +139,15 @@ describe('routes', () => {
 
   it('reports that an unknown result id was not accepted', async () => {
     const response = await fetch(`${base}/result`, {
-      body: JSON.stringify({ data: null, id: 'ghost', ok: true }),
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: null,
+        id: 'ghost',
+        ok: true,
+      }),
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
     await expect(response.json()).resolves.toEqual({ accepted: false });
@@ -129,7 +163,8 @@ describe('command round trip', () => {
     const pending = queue.submit('session-1', 'browser_tabs', {}, 5000);
 
     let buffer = '';
-    let command: { id: string; tool: string }
+    let command: { id: string;
+      tool: string; }
       | undefined;
     while (command === undefined) {
       const { value } = await reader.read();
@@ -145,12 +180,22 @@ describe('command round trip', () => {
     expect(buffer).toMatch(/^id: 1$/m);
 
     await fetch(`${base}/result`, {
-      body: JSON.stringify({ data: [{ id: 7 }], id: command.id, ok: true }),
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: [{ id: 7 }],
+        id: command.id,
+        ok: true,
+      }),
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
 
-    await expect(pending).resolves.toMatchObject({ data: [{ id: 7 }], ok: true });
+    await expect(pending).resolves.toMatchObject({
+      data: [{ id: 7 }],
+      ok: true,
+    });
 
     await reader.cancel();
   });
@@ -161,8 +206,15 @@ describe('command round trip', () => {
     const decoder = new TextDecoder();
 
     const called = fetch(`${base}/call`, {
-      body: JSON.stringify({ args: {}, sessionId: 'follower-1', tool: 'browser_tabs' }),
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        args: {},
+        sessionId: 'follower-1',
+        tool: 'browser_tabs',
+      }),
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
 
@@ -179,14 +231,24 @@ describe('command round trip', () => {
     expect(command.sessionId).toBe('follower-1');
 
     await fetch(`${base}/result`, {
-      body: JSON.stringify({ data: [{ id: 9 }], id: command.id, ok: true }),
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: [{ id: 9 }],
+        id: command.id,
+        ok: true,
+      }),
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
 
     const response = await called;
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ data: [{ id: 9 }], ok: true });
+    await expect(response.json()).resolves.toMatchObject({
+      data: [{ id: 9 }],
+      ok: true,
+    });
 
     await reader.cancel();
   });
@@ -194,7 +256,10 @@ describe('command round trip', () => {
   it('rejects a malformed call body', async () => {
     const response = await fetch(`${base}/call`, {
       body: 'not json',
-      headers: { ...auth(), 'Content-Type': 'application/json' },
+      headers: {
+        ...auth(),
+        'Content-Type': 'application/json',
+      },
       method: 'POST',
     });
     expect(response.status).toBe(400);
@@ -203,11 +268,15 @@ describe('command round trip', () => {
 
 const openEvents = async (headers: Record<string, string> = {}): Promise<{
   close: () => Promise<void>;
-  nextCommand: () => Promise<{ id: string; tool: string }>;
+  nextCommand: () => Promise<{ id: string;
+    tool: string; }>;
   readUntil: (needle: string) => Promise<string>;
 }> => {
   const controller = new AbortController();
-  const response = await fetch(`${base}/events?token=${token}`, { headers, signal: controller.signal });
+  const response = await fetch(`${base}/events?token=${token}`, {
+    headers,
+    signal: controller.signal,
+  });
   const reader = present(response.body).getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -276,7 +345,10 @@ const health = async (): Promise<JsonValue> => {
 const postResult = async (body: JsonValue): Promise<Response> => {
   return await fetch(`${base}/result`, {
     body: typeof body === 'string' ? body : JSON.stringify(body),
-    headers: { ...auth(), 'Content-Type': 'application/json' },
+    headers: {
+      ...auth(),
+      'Content-Type': 'application/json',
+    },
     method: 'POST',
   });
 };
@@ -316,7 +388,11 @@ describe('two streams at once', () => {
     const command = await second.nextCommand();
     expect(command.tool).toBe('browser_tabs');
 
-    await postResult({ data: [], id: command.id, ok: true });
+    await postResult({
+      data: [],
+      id: command.id,
+      ok: true,
+    });
     await expect(pending).resolves.toMatchObject({ ok: true });
     await second.close();
   });
@@ -332,7 +408,11 @@ describe('two streams at once', () => {
     const reopened = await openEvents();
     const command = await reopened.nextCommand();
 
-    await postResult({ data: [], id: command.id, ok: true });
+    await postResult({
+      data: [],
+      id: command.id,
+      ok: true,
+    });
     await expect(pending).resolves.toMatchObject({ ok: true });
     await reopened.close();
   });
@@ -347,7 +427,11 @@ describe('resume', () => {
     const command = await stream.nextCommand();
 
     expect(command.tool).toBe('browser_tabs');
-    await postResult({ data: [], id: command.id, ok: true });
+    await postResult({
+      data: [],
+      id: command.id,
+      ok: true,
+    });
     await expect(second).resolves.toMatchObject({ ok: true });
     expect(await health()).toMatchObject({ depth: 1 });
     await stream.close();
@@ -363,7 +447,11 @@ describe('resume', () => {
     const command = await stream.nextCommand();
 
     expect(command.tool).toBe('browser_snapshot');
-    await postResult({ data: [], id: command.id, ok: true });
+    await postResult({
+      data: [],
+      id: command.id,
+      ok: true,
+    });
     await expect(pending).resolves.toMatchObject({ ok: true });
     await stream.close();
   });
@@ -376,22 +464,45 @@ describe('result validation', () => {
     const command = await stream.nextCommand();
 
     const response = await postResult({
-      error: { code: 'STALE_REF', message: 'e12 is gone' },
+      error: {
+        code: 'STALE_REF',
+        message: 'e12 is gone',
+      },
       id: command.id,
       ok: false,
     });
 
     await expect(response.json()).resolves.toEqual({ accepted: true });
-    await expect(pending).resolves.toMatchObject({ error: { code: 'STALE_REF' }, ok: false });
+    await expect(pending).resolves.toMatchObject({
+      error: { code: 'STALE_REF' },
+      ok: false,
+    });
     await stream.close();
   });
 
   it.each([
-    ['no error object', { id: 'x', ok: false }],
-    ['an error with no code', { error: { message: 'why' }, id: 'x', ok: false }],
-    ['an error with no message', { error: { code: 'TIMEOUT' }, id: 'x', ok: false }],
-    ['no id', { data: null, ok: true }],
-    ['no ok flag', { data: null, id: 'x' }],
+    ['no error object', {
+      id: 'x',
+      ok: false,
+    }],
+    ['an error with no code', {
+      error: { message: 'why' },
+      id: 'x',
+      ok: false,
+    }],
+    ['an error with no message', {
+      error: { code: 'TIMEOUT' },
+      id: 'x',
+      ok: false,
+    }],
+    ['no id', {
+      data: null,
+      ok: true,
+    }],
+    ['no ok flag', {
+      data: null,
+      id: 'x',
+    }],
   ])('rejects a result with %s', async (_label, body) => {
     expect((await postResult(body)).status).toBe(400);
   });
@@ -401,13 +512,21 @@ describe('result validation', () => {
   });
 
   it('rejects a body past the cap without reading it all into memory', async () => {
-    const oversized = JSON.stringify({ data: 'x'.repeat(33 * 1024 * 1024), id: 'big', ok: true });
+    const oversized = JSON.stringify({
+      data: 'x'.repeat(33 * 1024 * 1024),
+      id: 'big',
+      ok: true,
+    });
 
     expect((await postResult(oversized)).status).toBe(400);
   });
 
   it('accepts a body the size a gif export reaches, which the old cap refused', async () => {
-    const exported = JSON.stringify({ data: 'x'.repeat(12 * 1024 * 1024), id: 'gif', ok: true });
+    const exported = JSON.stringify({
+      data: 'x'.repeat(12 * 1024 * 1024),
+      id: 'gif',
+      ok: true,
+    });
 
     expect((await postResult(exported)).status).toBe(200);
   });
@@ -447,7 +566,11 @@ describe('resilience', () => {
       }
     }
 
-    const broken = createHttpServer({ credential, port: 0, queue: new BrokenQueue() });
+    const broken = createHttpServer({
+      credential,
+      port: 0,
+      queue: new BrokenQueue(),
+    });
     await broken.listen();
     const address = broken.server.address();
     const port = typeof address === 'object' && address !== null ? address.port : 0;

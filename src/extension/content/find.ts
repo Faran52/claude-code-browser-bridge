@@ -138,7 +138,11 @@ const score = (candidate: Candidate, tokens: string[], phrase: string): Scored =
     total += INTERACTIVE_BONUS;
   }
 
-  return { candidate, matched, score: total };
+  return {
+    candidate,
+    matched,
+    score: total,
+  };
 };
 
 const LIMIT = 20;

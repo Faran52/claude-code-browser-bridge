@@ -32,8 +32,14 @@ beforeEach(() => {
 
 afterEach(() => {
   process.chdir(cwd);
-  rmSync(root, { force: true, recursive: true });
-  rmSync(outside, { force: true, recursive: true });
+  rmSync(root, {
+    force: true,
+    recursive: true,
+  });
+  rmSync(outside, {
+    force: true,
+    recursive: true,
+  });
 });
 
 const write = (dir: string, name: string, body = 'hello'): string => {

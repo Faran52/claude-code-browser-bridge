@@ -85,8 +85,15 @@ const callLeader = async ({
   tool,
 }: CallLeaderOptions): Promise<Result> => {
   const response = await fetch(`http://${host}:${String(port)}/call`, {
-    body: JSON.stringify({ args, sessionId, tool }),
-    headers: { 'Authorization': `Bearer ${credential.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      args,
+      sessionId,
+      tool,
+    }),
+    headers: {
+      'Authorization': `Bearer ${credential.token}`,
+      'Content-Type': 'application/json',
+    },
     method: 'POST',
   });
   const body = await response.json() as JsonValue;
@@ -106,7 +113,8 @@ export const createSubmit = async ({
   port,
   queue,
   sessionId,
-}: CreateSubmitOptions): Promise<{ role: Role; submit: Submit }> => {
+}: CreateSubmitOptions): Promise<{ role: Role;
+  submit: Submit; }> => {
   let leading = (await becomeLeaderOrFollower(http)) === 'leader';
 
   const asLeader: Submit = (tool, args) => {
@@ -115,7 +123,14 @@ export const createSubmit = async ({
 
   const asFollower: Submit = async (tool, args) => {
     try {
-      return await callLeader({ args, credential, host, port, sessionId, tool });
+      return await callLeader({
+        args,
+        credential,
+        host,
+        port,
+        sessionId,
+        tool,
+      });
     }
     catch (error) {
       if (!isNetworkFailure(error) || (await becomeLeaderOrFollower(http)) !== 'leader') {
@@ -130,5 +145,8 @@ export const createSubmit = async ({
     return (leading ? asLeader : asFollower)(tool, args);
   };
 
-  return { role: leading ? 'leader' : 'follower', submit };
+  return {
+    role: leading ? 'leader' : 'follower',
+    submit,
+  };
 };

@@ -21,11 +21,19 @@ let said: string[];
 let calls: ToolName[];
 
 const ok = (data: JsonValue): Result[] => {
-  return [{ data, id: 'x', ok: true }];
+  return [{
+    data,
+    id: 'x',
+    ok: true,
+  }];
 };
 
 const opened = (data: JsonValue): Result[] => {
-  return ok({ created: true, tabIds: [7], ...isJsonObject(data) ? data : {} });
+  return ok({
+    created: true,
+    tabIds: [7],
+    ...isJsonObject(data) ? data : {},
+  });
 };
 
 const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<typeof runDemo>[0] => {
@@ -75,7 +83,14 @@ describe('runDemo', () => {
   it('stops at the first failure and names the usual cause', async () => {
     const code = await runDemo(deps((tool) => {
       if (tool === 'navigate') {
-        return [{ error: { code: 'PERMISSION_REQUIRED', message: 'not allowed' }, id: 'x', ok: false }];
+        return [{
+          error: {
+            code: 'PERMISSION_REQUIRED',
+            message: 'not allowed',
+          },
+          id: 'x',
+          ok: false,
+        }];
       }
       return tool === 'tabs_context_mcp' ? opened({}) : ok({ output: 'done' });
     }));
@@ -87,8 +102,15 @@ describe('runDemo', () => {
 
   it('names an image rather than printing a megabyte of base64', async () => {
     const parts: Part[] = [
-      { kind: 'text', text: 'Screenshot 800x600' },
-      { base64: 'A'.repeat(50_000), kind: 'image', mimeType: 'image/jpeg' },
+      {
+        kind: 'text',
+        text: 'Screenshot 800x600',
+      },
+      {
+        base64: 'A'.repeat(50_000),
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      },
     ];
     await runDemo(deps(() => {
       return ok(parts);
@@ -153,7 +175,14 @@ describe('an opening step that names no tab', () => {
 
   it('says the same when the opening step failed outright', async () => {
     const code = await runDemo(deps(() => {
-      return [{ error: { code: 'EXTENSION_UNREACHABLE', message: 'gone' }, id: 'x', ok: false }];
+      return [{
+        error: {
+          code: 'EXTENSION_UNREACHABLE',
+          message: 'gone',
+        },
+        id: 'x',
+        ok: false,
+      }];
     }));
 
     expect(code).toBe(1);

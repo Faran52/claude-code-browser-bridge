@@ -31,7 +31,10 @@ const tokenIn = (dir: string): string => {
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
-    rmSync(dir, { force: true, recursive: true });
+    rmSync(dir, {
+      force: true,
+      recursive: true,
+    });
   }
 });
 

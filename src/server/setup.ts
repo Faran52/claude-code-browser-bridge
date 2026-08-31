@@ -30,7 +30,10 @@ export const manifestDir = (os: string = platform()): string => {
 export const installHost = (os: string = platform()): string => {
   const broker = fileURLToPath(new URL('broker.js', import.meta.url));
   const dir = manifestDir(os);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, {
+    recursive: true,
+    mode: 0o700,
+  });
   const launcher = os === 'win32' ? writeBatLauncher(dir, broker) : writeShLauncher(broker);
 
   const manifestPath = join(dir, `${HOST_NAME}.json`);
@@ -69,7 +72,14 @@ export const setup = (): number => {
     + `  claude mcp add claude-firefox -- ${process.execPath} ${entry}\n\n`
     + 'or add this to your MCP config by hand:\n\n'
     + `${JSON.stringify(
-      { mcpServers: { 'claude-firefox': { args: [entry], command: process.execPath } } },
+      {
+        mcpServers: {
+          'claude-firefox': {
+            args: [entry],
+            command: process.execPath,
+          },
+        },
+      },
       null,
       2,
     )}\n`,
@@ -98,7 +108,10 @@ export const setup = (): number => {
 
 const writeShLauncher = (broker: string): string => {
   const dir = join(homedir(), '.claude-firefox');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, {
+    recursive: true,
+    mode: 0o700,
+  });
   const path = join(dir, 'broker.sh');
   writeFileSync(path, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(broker)}\n`);
   chmodSync(path, 0o700);

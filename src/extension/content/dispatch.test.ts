@@ -62,15 +62,27 @@ beforeEach(() => {
   resetRefs();
   render('');
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
-    return { bottom: 20, height: 20, left: 0, right: 20, top: 0, width: 20, x: 0, y: 0,
+    return {
+      bottom: 20,
+      height: 20,
+      left: 0,
+      right: 20,
+      top: 0,
+      width: 20,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
   Element.prototype.scrollIntoView = (): void => {
     return undefined;
   };
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  });
 });
 
 describe('the tools that read', () => {
@@ -84,7 +96,10 @@ describe('the tools that read', () => {
 
   it('passes read_page its snake_case parameters', async () => {
     render('<main><button>Deep</button></main>');
-    const result = await run('read_page', { filter: 'interactive', tabId: 1 });
+    const result = await run('read_page', {
+      filter: 'interactive',
+      tabId: 1,
+    });
 
     expect(JSON.stringify(result)).toContain('Deep');
     expect(JSON.stringify(result)).not.toContain('main');
@@ -99,7 +114,10 @@ describe('the tools that read', () => {
 
   it('finds elements', async () => {
     render('<button>Check out</button>');
-    const result = await run('find', { query: 'checkout', tabId: 1 });
+    const result = await run('find', {
+      query: 'checkout',
+      tabId: 1,
+    });
 
     expect(outputOf(result)).toContain('Check out');
   });
@@ -118,7 +136,10 @@ describe('the tools that read', () => {
 
   it('waits for a condition', async () => {
     render('<p>ready</p>');
-    await expect(run('wait_for', { tabId: 1, text: 'ready' })).resolves.toEqual({ waited: true });
+    await expect(run('wait_for', {
+      tabId: 1,
+      text: 'ready',
+    })).resolves.toEqual({ waited: true });
   });
 });
 
@@ -151,21 +172,36 @@ describe('computer', () => {
     render('<button>Save</button>');
     const ref = refOf('button');
 
-    const double = await run('computer', { action: 'double_click', ref, tabId: 1 });
-    const triple = await run('computer', { action: 'triple_click', ref, tabId: 1 });
+    const double = await run('computer', {
+      action: 'double_click',
+      ref,
+      tabId: 1,
+    });
+    const triple = await run('computer', {
+      action: 'triple_click',
+      ref,
+      tabId: 1,
+    });
 
     expect(outputOf(double)).toContain('Double-clicked');
     expect(outputOf(triple)).toContain('Triple-clicked');
   });
 
   it('requires a target for a click, in Chrome\'s words', async () => {
-    await expect(errorOf(run('computer', { action: 'left_click', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'left_click',
+      tabId: 1,
+    })))
       .resolves.toBe('Either ref or coordinate parameter is required for click action');
   });
 
   it('hovers', async () => {
     render('<div id="m">Menu</div>');
-    await expect(run('computer', { action: 'hover', ref: refOf('#m'), tabId: 1 }))
+    await expect(run('computer', {
+      action: 'hover',
+      ref: refOf('#m'),
+      tabId: 1,
+    }))
       .resolves.toMatchObject({ output: 'Moved the cursor' });
   });
 
@@ -173,14 +209,21 @@ describe('computer', () => {
     render('<input>');
     present(document.querySelector('input')).focus();
 
-    const result = await run('computer', { action: 'type', tabId: 1, text: 'hello' });
+    const result = await run('computer', {
+      action: 'type',
+      tabId: 1,
+      text: 'hello',
+    });
 
     expect(outputOf(result)).toBe('Typed "hello"');
     expect((present(document.querySelector('input'))).value).toBe('hello');
   });
 
   it('requires text to type', async () => {
-    await expect(errorOf(run('computer', { action: 'type', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'type',
+      tabId: 1,
+    })))
       .resolves.toBe('Text parameter is required for type action');
   });
 
@@ -188,7 +231,11 @@ describe('computer', () => {
     render('<input>');
     present(document.querySelector('input')).focus();
 
-    const once = await run('computer', { action: 'key', tabId: 1, text: 'Enter' });
+    const once = await run('computer', {
+      action: 'key',
+      tabId: 1,
+      text: 'Enter',
+    });
     const many = await run('computer', {
       action: 'key',
       repeat: 3,
@@ -201,7 +248,10 @@ describe('computer', () => {
   });
 
   it('requires text for a key press', async () => {
-    await expect(errorOf(run('computer', { action: 'key', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'key',
+      tabId: 1,
+    })))
       .resolves.toBe('Text parameter is required for key action');
   });
 
@@ -215,13 +265,23 @@ describe('computer', () => {
       coordinate: [5, 5],
       scroll_direction: 'down',
       tabId: 1,
-    })).resolves.toEqual({ scrollX: 0, scrollY: 0 });
+    })).resolves.toEqual({
+      scrollX: 0,
+      scrollY: 0,
+    });
   });
 
   it('requires a coordinate and a direction to scroll', async () => {
-    await expect(errorOf(run('computer', { action: 'scroll', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'scroll',
+      tabId: 1,
+    })))
       .resolves.toBe('Coordinate parameter is required for scroll action');
-    await expect(errorOf(run('computer', { action: 'scroll', coordinate: [1, 1], tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'scroll',
+      coordinate: [1, 1],
+      tabId: 1,
+    })))
       .resolves.toBe('Scroll direction is required for scroll action');
   });
 
@@ -241,25 +301,42 @@ describe('computer', () => {
   });
 
   it('requires both ends of a drag', async () => {
-    await expect(errorOf(run('computer', { action: 'left_click_drag', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'left_click_drag',
+      tabId: 1,
+    })))
       .resolves.toContain('start_coordinate parameter is required');
-    await expect(errorOf(run('computer', { action: 'left_click_drag', start_coordinate: [0, 0], tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'left_click_drag',
+      start_coordinate: [0, 0],
+      tabId: 1,
+    })))
       .resolves.toContain('coordinate parameter (end position) is required');
   });
 
   it('scrolls a ref into view', async () => {
     render('<button>Far</button>');
-    await expect(run('computer', { action: 'scroll_to', ref: refOf('button'), tabId: 1 }))
+    await expect(run('computer', {
+      action: 'scroll_to',
+      ref: refOf('button'),
+      tabId: 1,
+    }))
       .resolves.toMatchObject({ scrolled: true });
   });
 
   it('requires a ref to scroll to', async () => {
-    await expect(errorOf(run('computer', { action: 'scroll_to', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'scroll_to',
+      tabId: 1,
+    })))
       .resolves.toBe('Ref parameter is required for scroll_to action');
   });
 
   it('refuses the actions the background owns', async () => {
-    await expect(errorOf(run('computer', { action: 'screenshot', tabId: 1 })))
+    await expect(errorOf(run('computer', {
+      action: 'screenshot',
+      tabId: 1,
+    })))
       .resolves.toBe('screenshot is not a page action.');
   });
 });
@@ -267,7 +344,11 @@ describe('computer', () => {
 describe('the tools that act', () => {
   it('sets a form value', async () => {
     render('<input>');
-    await run('form_input', { ref: refOf('input'), tabId: 1, value: 'typed' });
+    await run('form_input', {
+      ref: refOf('input'),
+      tabId: 1,
+      value: 'typed',
+    });
 
     expect((present(document.querySelector('input'))).value).toBe('typed');
   });
@@ -275,7 +356,11 @@ describe('the tools that act', () => {
   it('uploads bytes to a file input', async () => {
     render('<input type="file">');
     const result = await run('file_upload', {
-      files: [{ base64: btoa('x'), mimeType: 'text/plain', name: 'a.txt' }],
+      files: [{
+        base64: btoa('x'),
+        mimeType: 'text/plain',
+        name: 'a.txt',
+      }],
       ref: refOf('input'),
       tabId: 1,
     });
@@ -284,9 +369,15 @@ describe('the tools that act', () => {
   });
 
   it('hides and shows the automation overlay', async () => {
-    await expect(run('indicator', { tabId: 1, visible: false }))
+    await expect(run('indicator', {
+      tabId: 1,
+      visible: false,
+    }))
       .resolves.toEqual({ indicator: 'hidden' });
-    await expect(run('indicator', { tabId: 1, visible: true }))
+    await expect(run('indicator', {
+      tabId: 1,
+      visible: true,
+    }))
       .resolves.toEqual({ indicator: 'visible' });
   });
 });
@@ -316,7 +407,11 @@ describe('a right click', () => {
       });
     }
 
-    await run('computer', { action: 'right_click', ref: refOf('button'), tabId: 1 });
+    await run('computer', {
+      action: 'right_click',
+      ref: refOf('button'),
+      tabId: 1,
+    });
 
     expect(seen).toEqual(['contextmenu']);
   });
@@ -327,9 +422,15 @@ describe('the internal page scroll', () => {
     const scrollTo = vi.fn();
     window.scrollTo = scrollTo;
 
-    await expect(run('scroll_page', { tabId: 1, y: 800 }))
+    await expect(run('scroll_page', {
+      tabId: 1,
+      y: 800,
+    }))
       .resolves.toEqual({ scrollY: window.scrollY });
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 800 });
+    expect(scrollTo).toHaveBeenCalledWith({
+      behavior: 'instant',
+      top: 800,
+    });
   });
 });
 
@@ -346,12 +447,18 @@ describe('respond', () => {
     render('<article>Something worth reading here.</article>');
 
     await expect(answer('get_page_text', { tabId: 1 }))
-      .resolves.toMatchObject({ data: { text: 'Something worth reading here.' }, ok: true });
+      .resolves.toMatchObject({
+        data: { text: 'Something worth reading here.' },
+        ok: true,
+      });
   });
 
   it('turns a refusal into a coded response rather than a rejected promise', async () => {
     await expect(answer('tabs_context_mcp', {})).resolves.toEqual({
-      error: { code: 'INVALID_ARGS', message: 'tabs_context_mcp is not a content tool.' },
+      error: {
+        code: 'INVALID_ARGS',
+        message: 'tabs_context_mcp is not a content tool.',
+      },
       ok: false,
     });
   });
@@ -363,7 +470,10 @@ describe('respond', () => {
     });
 
     await expect(answer('get_page_text', { tabId: 1 })).resolves.toEqual({
-      error: { code: 'SCRIPT_ERROR', message: 'the page blew up' },
+      error: {
+        code: 'SCRIPT_ERROR',
+        message: 'the page blew up',
+      },
       ok: false,
     });
   });

@@ -50,7 +50,10 @@ describe('planStrips', () => {
   });
 
   it('scales the canvas by the device pixel ratio', () => {
-    const plan = planStrips(page({ devicePixelRatio: 2, scrollHeight: 1600 }));
+    const plan = planStrips(page({
+      devicePixelRatio: 2,
+      scrollHeight: 1600,
+    }));
 
     expect(plan.canvasWidth).toBe(2000);
     expect(plan.canvasHeight).toBe(3200);

@@ -5,10 +5,10 @@
   "license": "MIT",
   "author": "Faran Ali",
   "type": "module",
-  "packageManager": "pnpm@11.21.0",
+  "packageManager": "pnpm@12.1.0",
   "engines": {
-    "node": ">=24.19.0",
-    "pnpm": ">=11.21.0"
+    "node": ">=26.8.1",
+    "pnpm": ">=12.1.0"
   },
   "bin": {
     "claude-firefox": "./dist-server/index.js"
@@ -20,11 +20,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest --watch",
-    "check": "pnpm lint && pnpm lint:css && pnpm typecheck && pnpm test:coverage && pnpm build",
+    "check": "pnpm lint && pnpm lint:types && pnpm lint:css && pnpm typecheck && pnpm test:coverage && pnpm build",
     "start": "web-ext run --source-dir dist --no-reload",
     "lint:css": "stylelint \"src/**/*.css\" --allow-empty-input",
     "test:coverage": "vitest run --coverage",
-    "prepare": "husky"
+    "prepare": "husky",
+    "lint:types": "find src -type f \\( -name '*.ts' -o -name '*.tsx' \\) -exec node scripts/checkBannedPatterns.ts {} +",
+    "lint:css:fix": "stylelint \"src/**/*.css\" --fix --allow-empty-input"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
@@ -32,26 +34,26 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@html-eslint/eslint-plugin": "^0.64.0",
-    "@html-eslint/parser": "^0.64.0",
-    "@linteljs/eslint-config": "^1.4.5",
-    "@types/firefox-webext-browser": "^143.0.0",
-    "@types/node": "^24.13.3",
-    "@vitest/coverage-v8": "^4.1.10",
-    "@vitest/eslint-plugin": "^1.6.27",
-    "eslint": "^10.8.1",
-    "happy-dom": "^20.11.2",
-    "typescript": "~6.0.3",
-    "vite": "8.2.1",
-    "vitest": "^4.1.10",
-    "web-ext": "^10.6.0",
     "@commitlint/cli": "^21.2.2",
     "@commitlint/config-conventional": "^21.2.2",
     "@crxjs/vite-plugin": "^2.7.1",
+    "@html-eslint/eslint-plugin": "^0.65.0",
+    "@html-eslint/parser": "^0.65.0",
+    "@linteljs/eslint-config": "^1.5.3",
+    "@types/firefox-webext-browser": "^143.0.0",
+    "@types/node": "^26.4.0",
+    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/eslint-plugin": "^1.6.27",
+    "eslint": "^10.9.1",
+    "happy-dom": "^20.11.2",
     "husky": "^9.1.7",
     "lint-staged": "^17.3.0",
     "stylelint": "^17.14.1",
     "stylelint-config-recess-order": "^7.8.0",
-    "stylelint-config-standard": "^40.0.0"
+    "stylelint-config-standard": "^40.0.0",
+    "typescript": "~6.0.3",
+    "vite": "8.2.1",
+    "vitest": "^4.1.11",
+    "web-ext": "^10.6.0"
   }
 }

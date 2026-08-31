@@ -118,12 +118,19 @@ const route = async (command: ParsedCommand, sessionId: string): Promise<JsonVal
   }
 
   if (command.tool !== 'computer') {
-    return await sendToContent(sessionId, tabId, { ...command, kind: 'command' });
+    return await sendToContent(sessionId, tabId, {
+      ...command,
+      kind: 'command',
+    });
   }
 
   const { tabId: target } = command.args;
   const forwarded = await mapCoordinates(command.args, target);
-  const data = await sendToContent(sessionId, target, { args: forwarded, kind: 'command', tool: 'computer' });
+  const data = await sendToContent(sessionId, target, {
+    args: forwarded,
+    kind: 'command',
+    tool: 'computer',
+  });
   await captureFrame(sessionId, target, label(forwarded), forwarded.coordinate);
   return data;
 };
@@ -167,7 +174,10 @@ const navigate = async (
     // The destination is only known after the step, and history can land on an origin nobody approved.
     const reached = (await browser.tabs.get(tab.id)).url;
     const visible = reached !== undefined && await allowed(reached);
-    return { tabId: tab.id, ...visible ? { url: reached } : { withheld: true } };
+    return {
+      tabId: tab.id,
+      ...visible ? { url: reached } : { withheld: true },
+    };
   }
 
   const url = withScheme(args.url);
@@ -178,7 +188,10 @@ const navigate = async (
     return browser.tabs.update(tab.id, { url });
   });
   await forgetViewport(tab.id);
-  return { tabId: tab.id, url };
+  return {
+    tabId: tab.id,
+    url,
+  };
 };
 
 const screenshot = async (args: WireArgs<'computer'>, tabId: number, sessionId: string): Promise<Part[]> => {
@@ -255,20 +268,32 @@ const runInBackground = async (
       if (tab.windowId === undefined) {
         throw new CommandFailure('TAB_GONE', 'Tab has no window.');
       }
-      await browser.windows.update(tab.windowId, { height, width });
+      await browser.windows.update(tab.windowId, {
+        height,
+        width,
+      });
       await forgetViewport(tab.id);
-      return { height, width };
+      return {
+        height,
+        width,
+      };
     }
 
     case 'tabs_context_mcp': {
       const { createIfEmpty } = command.args;
       const group = await context(sessionId, createIfEmpty === true);
-      return { ...group, tabs: await describe(group.tabIds) };
+      return {
+        ...group,
+        tabs: await describe(group.tabIds),
+      };
     }
 
     case 'tabs_create_mcp': {
       const created = await createTab(sessionId);
-      return { tabId: created, tabs: await describe(await members(sessionId)) };
+      return {
+        tabId: created,
+        tabs: await describe(await members(sessionId)),
+      };
     }
 
     case 'gif_creator': {
@@ -295,7 +320,12 @@ const describe = async (tabIds: number[]): Promise<TabSummary[]> => {
       active: tab.active,
       id,
       windowId: tab.windowId,
-      ...visible ? { title: tab.title, url: tab.url } : { withheld: true },
+      ...visible
+        ? {
+            title: tab.title,
+            url: tab.url,
+          }
+        : { withheld: true },
     };
   }));
 };

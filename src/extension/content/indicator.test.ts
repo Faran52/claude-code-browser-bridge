@@ -53,7 +53,15 @@ const elementAt = (rect: Partial<DOMRect>): Element => {
   const element = document.createElement('div');
   document.body.appendChild(element);
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
-    bottom: 0, height: 0, left: 0, right: 0, top: 0, width: 0, x: 0, y: 0, ...rect,
+    bottom: 0,
+    height: 0,
+    left: 0,
+    right: 0,
+    top: 0,
+    width: 0,
+    x: 0,
+    y: 0,
+    ...rect,
     toJSON: () => {
       return {};
     },
@@ -140,7 +148,10 @@ describe('setBusy', () => {
 
   it('puts the glow out and takes the cursor with it', async () => {
     const { pointAt, setBusy } = await load();
-    await pointAt(elementAt({ height: 10, width: 10 }));
+    await pointAt(elementAt({
+      height: 10,
+      width: 10,
+    }));
 
     setBusy(false);
 
@@ -153,7 +164,12 @@ describe('pointAt', () => {
   it('shows the cursor at the centre of the target', async () => {
     const { pointAt } = await load();
 
-    await pointAt(elementAt({ height: 40, left: 10, top: 20, width: 100 }));
+    await pointAt(elementAt({
+      height: 40,
+      left: 10,
+      top: 20,
+      width: 100,
+    }));
 
     const cursor = shadow().querySelector<HTMLElement>('.cursor');
     expect(cursor?.classList.contains('on')).toBe(true);

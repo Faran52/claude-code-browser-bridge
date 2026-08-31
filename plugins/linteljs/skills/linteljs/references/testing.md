@@ -1,3 +1,5 @@
+*Shipped verbatim into generated projects.*
+
 # Testing Rules
 
 Use these rules when touching tests, mocks, or test setup.
@@ -24,6 +26,8 @@ Use these rules when touching tests, mocks, or test setup.
 - A content script and a background worker never share a realm. Test the message contract between
   them as data (build the message, assert the handler's response), not by wiring them together.
 
+
+*Shipped verbatim into generated projects; this workspace's own copy lives under .claude/rules/*.
 
 ## Standard
 

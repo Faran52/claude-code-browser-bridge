@@ -19,9 +19,11 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObj
  * JSON values", and naming it once here is what removed seventy `unknown`s from the files that read a payload.
  */
 export interface JsonObject {
-  // `| undefined` because an optional property is the normal shape of a payload built in TypeScript, and it is also
-  // what indexing already answers under `noUncheckedIndexedAccess`. Serialisation drops those keys, which is the
-  // same thing said at runtime.
+  /**
+   * `| undefined` because an optional property is the normal shape of a payload built in TypeScript, and it is also
+   * what indexing already answers under `noUncheckedIndexedAccess`. Serialisation drops those keys, which is the
+   * same thing said at runtime.
+   */
   [key: string]: JsonValue | undefined;
 }
 
@@ -165,11 +167,22 @@ export const messageOf = (error: unknown): string => {
 };
 
 export const ok = (id: string, data: JsonValue): Result => {
-  return { data, id, ok: true };
+  return {
+    data,
+    id,
+    ok: true,
+  };
 };
 
 export const fail = (id: string, code: ErrorCode, message: string): Result => {
-  return { error: { code, message }, id, ok: false };
+  return {
+    error: {
+      code,
+      message,
+    },
+    id,
+    ok: false,
+  };
 };
 
 // Thrown inside the extension and converted to a `Result` at the router boundary.

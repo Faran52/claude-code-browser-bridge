@@ -28,9 +28,11 @@ interface Session extends JsonObject {
 }
 
 export type GifResult
-  = | { base64: string; frames: number }
-    | { frames: number; output: string }
-    | { output: string };
+  = | { base64: string;
+    frames: number; }
+    | { frames: number;
+      output: string; }
+      | { output: string };
 
 interface Overlay {
   height: number;
@@ -73,7 +75,10 @@ const isSession = (value: JsonValue): value is Session => {
 };
 
 const read = async (): Promise<Session> => {
-  return await readSession(KEY, isSession) ?? { frames: [], recording: false };
+  return await readSession(KEY, isSession) ?? {
+    frames: [],
+    recording: false,
+  };
 };
 
 const write = async (session: Session): Promise<void> => {
@@ -82,7 +87,14 @@ const write = async (session: Session): Promise<void> => {
 
 const withIndicatorHidden = async <T>(sessionId: string, tabId: number, work: () => Promise<T>): Promise<T> => {
   try {
-    await sendToContent(sessionId, tabId, { args: { tabId, visible: false }, kind: 'command', tool: 'indicator' });
+    await sendToContent(sessionId, tabId, {
+      args: {
+        tabId,
+        visible: false,
+      },
+      kind: 'command',
+      tool: 'indicator',
+    });
   }
   catch {
     // A page with no content script still photographs fine.
@@ -92,7 +104,14 @@ const withIndicatorHidden = async <T>(sessionId: string, tabId: number, work: ()
   }
   finally {
     try {
-      await sendToContent(sessionId, tabId, { args: { tabId, visible: true }, kind: 'command', tool: 'indicator' });
+      await sendToContent(sessionId, tabId, {
+        args: {
+          tabId,
+          visible: true,
+        },
+        kind: 'command',
+        tool: 'indicator',
+      });
     }
     catch {
       // Same again: nothing here is worth failing the recording over.
@@ -134,14 +153,20 @@ export const captureFrame = async (
       if (!(await browser.tabs.get(tabId)).active) {
         return null;
       }
-      return await browser.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 70 });
+      return await browser.tabs.captureVisibleTab(windowId, {
+        format: 'jpeg',
+        quality: 70,
+      });
     });
     if (dataUrl === null) {
       return;
     }
 
     session.frames.push({
-      dataUrl, label, scale: await ratioOf(sessionId, tabId), ...click === undefined ? {} : { click },
+      dataUrl,
+      label,
+      scale: await ratioOf(sessionId, tabId),
+      ...click === undefined ? {} : { click },
     });
     await write(session);
   }
@@ -207,12 +232,19 @@ const encode = async (frames: [Frame, ...Frame[]], options: ExportOptions): Prom
     bitmap.close();
 
     // Two steps out of css pixels: the frame was captured in device pixels, then shrunk to fit the gif.
-    const canvasSize = { height, scale: frame.scale * shrink, width };
+    const canvasSize = {
+      height,
+      scale: frame.scale * shrink,
+      width,
+    };
     decorate(context, frame, (index + 1) / frames.length, options, canvasSize);
 
     const { data } = context.getImageData(0, 0, width, height);
     const palette = quantize(data, 256);
-    encoder.writeFrame(applyPalette(data, palette), width, height, { delay: FRAME_DELAY_MS, palette });
+    encoder.writeFrame(applyPalette(data, palette), width, height, {
+      delay: FRAME_DELAY_MS,
+      palette,
+    });
   }
   encoder.finish();
 
@@ -235,18 +267,27 @@ export const gifCreator = async (args: {
 
   switch (args.action) {
     case 'start_recording': {
-      await write({ frames: [], recording: true });
+      await write({
+        frames: [],
+        recording: true,
+      });
       return { output: 'Recording started. Take a screenshot now to capture the opening frame.' };
     }
     case 'stop_recording': {
-      await write({ ...session, recording: false });
+      await write({
+        ...session,
+        recording: false,
+      });
       return {
         frames: session.frames.length,
         output: `Recording stopped with ${String(session.frames.length)} frames.`,
       };
     }
     case 'clear': {
-      await write({ frames: [], recording: false });
+      await write({
+        frames: [],
+        recording: false,
+      });
       return { output: 'Frames discarded.' };
     }
     default: {
@@ -255,7 +296,10 @@ export const gifCreator = async (args: {
         throw new CommandFailure('NOT_FOUND', 'Nothing recorded yet. Call start_recording, act, then export.');
       }
       const base64 = await encode([first, ...rest], args.options ?? {});
-      return { base64, frames: session.frames.length };
+      return {
+        base64,
+        frames: session.frames.length,
+      };
     }
   }
 };

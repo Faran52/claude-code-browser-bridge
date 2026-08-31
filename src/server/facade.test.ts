@@ -35,16 +35,30 @@ let replies: Map<string, Result>;
 let facade: ReturnType<typeof createFacade>;
 
 const ok = (data: JsonValue): Result => {
-  return { data, id: 'x', ok: true };
+  return {
+    data,
+    id: 'x',
+    ok: true,
+  };
 };
 
 const failed = (message = 'nope'): Result => {
-  return { error: { code: 'NOT_FOUND', message }, id: 'x', ok: false };
+  return {
+    error: {
+      code: 'NOT_FOUND',
+      message,
+    },
+    id: 'x',
+    ok: false,
+  };
 };
 
 const facadeUnderTest = (): ReturnType<typeof createFacade> => {
   const submit: Submit = vi.fn((tool: string, args: JsonValue) => {
-    sent.push({ args, tool });
+    sent.push({
+      args,
+      tool,
+    });
     return Promise.resolve(replies.get(tool) ?? ok({ output: `${tool} done` }));
   });
   return createFacade(submit);
@@ -67,22 +81,42 @@ const run = (tool: ToolName, args: JsonValue = {}): Promise<Result[]> => {
 // The store lives inside the facade, so an id only exists once a capture has passed through it.
 const captureOnce = async (): Promise<void> => {
   const parts: Part[] = [
-    { kind: 'text', text: 'Screenshot' },
-    { base64: 'AAAA', kind: 'image', mimeType: 'image/png' },
+    {
+      kind: 'text',
+      text: 'Screenshot',
+    },
+    {
+      base64: 'AAAA',
+      kind: 'image',
+      mimeType: 'image/png',
+    },
   ];
   replies.set('computer', ok(parts));
-  await run('computer', { action: 'screenshot', tabId: 1 });
+  await run('computer', {
+    action: 'screenshot',
+    tabId: 1,
+  });
   replies.delete('computer');
 };
 
 describe('toContent', () => {
   it('turns a string into one text block', () => {
-    expect(toContent([ok('plain')])).toEqual({ content: [{ text: 'plain', type: 'text' }] });
+    expect(toContent([ok('plain')])).toEqual({
+      content: [{
+        text: 'plain',
+        type: 'text',
+      }],
+    });
   });
 
   it('lifts Chrome\'s `output` field out rather than dumping the whole object', () => {
     expect(toContent([ok({ output: 'Clicked at (1, 2)' })]))
-      .toEqual({ content: [{ text: 'Clicked at (1, 2)', type: 'text' }] });
+      .toEqual({
+        content: [{
+          text: 'Clicked at (1, 2)',
+          type: 'text',
+        }],
+      });
   });
 
   it('falls back to formatted JSON for anything else', () => {
@@ -92,13 +126,27 @@ describe('toContent', () => {
 
   it('emits an image as an image block, which is the whole point', () => {
     const parts: Part[] = [
-      { kind: 'text', text: 'Screenshot 800x600' },
-      { base64: 'AAAA', kind: 'image', mimeType: 'image/jpeg' },
+      {
+        kind: 'text',
+        text: 'Screenshot 800x600',
+      },
+      {
+        base64: 'AAAA',
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      },
     ];
 
     expect(toContent([ok(parts)]).content).toEqual([
-      { text: 'Screenshot 800x600', type: 'text' },
-      { data: 'AAAA', mimeType: 'image/jpeg', type: 'image' },
+      {
+        text: 'Screenshot 800x600',
+        type: 'text',
+      },
+      {
+        data: 'AAAA',
+        mimeType: 'image/jpeg',
+        type: 'image',
+      },
     ]);
   });
 
@@ -106,7 +154,10 @@ describe('toContent', () => {
     const content = toContent([failed('gone')]);
 
     expect(content.isError).toBe(true);
-    expect(content.content[0]).toEqual({ text: 'NOT_FOUND: gone', type: 'text' });
+    expect(content.content[0]).toEqual({
+      text: 'NOT_FOUND: gone',
+      type: 'text',
+    });
   });
 
   it('keeps every result, in order, when several were produced', () => {
@@ -116,48 +167,89 @@ describe('toContent', () => {
 
 describe('pass-through', () => {
   it('submits an ordinary tool unchanged', async () => {
-    await run('read_page', { depth: 5, tabId: 1 });
-    expect(sent).toEqual([{ args: { depth: 5, tabId: 1 }, tool: 'read_page' }]);
+    await run('read_page', {
+      depth: 5,
+      tabId: 1,
+    });
+    expect(sent).toEqual([{
+      args: {
+        depth: 5,
+        tabId: 1,
+      },
+      tool: 'read_page',
+    }]);
   });
 });
 
 describe('computer', () => {
   it('sleeps for a wait without troubling the browser', async () => {
     vi.useFakeTimers();
-    const pending = run('computer', { action: 'wait', duration: 2, tabId: 1 });
+    const pending = run('computer', {
+      action: 'wait',
+      duration: 2,
+      tabId: 1,
+    });
     await vi.advanceTimersByTimeAsync(2000);
 
-    expect(await pending).toMatchObject([{ data: { output: 'Waited for 2 seconds' }, ok: true }]);
+    expect(await pending).toMatchObject([{
+      data: { output: 'Waited for 2 seconds' },
+      ok: true,
+    }]);
     expect(sent).toHaveLength(0);
   });
 
   it('says "second" for one', async () => {
     vi.useFakeTimers();
-    const pending = run('computer', { action: 'wait', duration: 1, tabId: 1 });
+    const pending = run('computer', {
+      action: 'wait',
+      duration: 1,
+      tabId: 1,
+    });
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(JSON.stringify(await pending)).toContain('Waited for 1 second"');
   });
 
   it('refuses a wait with no positive duration', async () => {
-    await expect(run('computer', { action: 'wait', tabId: 1 })).resolves.toMatchObject([{ ok: false }]);
-    await expect(run('computer', { action: 'wait', duration: 99, tabId: 1 })).resolves.toMatchObject([{ ok: false }]);
+    await expect(run('computer', {
+      action: 'wait',
+      tabId: 1,
+    })).resolves.toMatchObject([{ ok: false }]);
+    await expect(run('computer', {
+      action: 'wait',
+      duration: 99,
+      tabId: 1,
+    })).resolves.toMatchObject([{ ok: false }]);
   });
 
   it('files a screenshot so it can be referred to by id', async () => {
     const parts: Part[] = [
-      { kind: 'text', text: 'Screenshot 800x600' },
-      { base64: 'AAAA', kind: 'image', mimeType: 'image/jpeg' },
+      {
+        kind: 'text',
+        text: 'Screenshot 800x600',
+      },
+      {
+        base64: 'AAAA',
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      },
     ];
     replies.set('computer', ok(parts));
 
-    const [result] = await run('computer', { action: 'screenshot', tabId: 1 });
+    const [result] = await run('computer', {
+      action: 'screenshot',
+      tabId: 1,
+    });
     expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('ss_1');
   });
 
   it('leaves a click result alone', async () => {
     replies.set('computer', ok({ output: 'Clicked' }));
-    const [result] = await run('computer', { action: 'left_click', coordinate: [1, 2], tabId: 1 });
+    const [result] = await run('computer', {
+      action: 'left_click',
+      coordinate: [1, 2],
+      tabId: 1,
+    });
 
     expect(result).toMatchObject({ data: { output: 'Clicked' } });
   });
@@ -165,17 +257,38 @@ describe('computer', () => {
 
 describe('navigate', () => {
   it('submits directly when told which tab', async () => {
-    await run('navigate', { tabId: 4, url: 'https://example.com' });
-    expect(sent).toEqual([{ args: { tabId: 4, url: 'https://example.com' }, tool: 'navigate' }]);
+    await run('navigate', {
+      tabId: 4,
+      url: 'https://example.com',
+    });
+    expect(sent).toEqual([{
+      args: {
+        tabId: 4,
+        url: 'https://example.com',
+      },
+      tool: 'navigate',
+    }]);
   });
 
   it('finds a tab first when not told, and hands the context back too', async () => {
-    replies.set('tabs_context_mcp', ok({ created: true, tabIds: [7] }));
+    replies.set('tabs_context_mcp', ok({
+      created: true,
+      tabIds: [7],
+    }));
 
     const results = await run('navigate', { url: 'https://example.com' });
 
-    expect(sent[0]).toEqual({ args: { createIfEmpty: true }, tool: 'tabs_context_mcp' });
-    expect(sent[1]).toEqual({ args: { tabId: 7, url: 'https://example.com' }, tool: 'navigate' });
+    expect(sent[0]).toEqual({
+      args: { createIfEmpty: true },
+      tool: 'tabs_context_mcp',
+    });
+    expect(sent[1]).toEqual({
+      args: {
+        tabId: 7,
+        url: 'https://example.com',
+      },
+      tool: 'navigate',
+    });
     expect(results).toHaveLength(2);
   });
 
@@ -190,7 +303,10 @@ describe('navigate', () => {
     replies.set('tabs_context_mcp', ok({ tabIds: [] }));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
-    expect(result).toMatchObject({ error: { code: 'TAB_GONE' }, ok: false });
+    expect(result).toMatchObject({
+      error: { code: 'TAB_GONE' },
+      ok: false,
+    });
   });
 });
 
@@ -198,8 +314,17 @@ describe('browser_batch', () => {
   it('runs each action in order and keeps every result', async () => {
     const results = await run('browser_batch', {
       actions: [
-        { input: { tabId: 1, url: 'https://example.com' }, name: 'navigate' },
-        { input: { tabId: 1 }, name: 'read_page' },
+        {
+          input: {
+            tabId: 1,
+            url: 'https://example.com',
+          },
+          name: 'navigate',
+        },
+        {
+          input: { tabId: 1 },
+          name: 'read_page',
+        },
       ],
     });
 
@@ -214,8 +339,17 @@ describe('browser_batch', () => {
 
     const results = await run('browser_batch', {
       actions: [
-        { input: { tabId: 1, url: 'https://example.com' }, name: 'navigate' },
-        { input: { tabId: 1 }, name: 'read_page' },
+        {
+          input: {
+            tabId: 1,
+            url: 'https://example.com',
+          },
+          name: 'navigate',
+        },
+        {
+          input: { tabId: 1 },
+          name: 'read_page',
+        },
       ],
     });
 
@@ -226,14 +360,27 @@ describe('browser_batch', () => {
   });
 
   it('refuses a tool it does not know', async () => {
-    const results = await run('browser_batch', { actions: [{ input: {}, name: 'teleport' }] });
+    const results = await run('browser_batch', {
+      actions: [{
+        input: {},
+        name: 'teleport',
+      }],
+    });
 
-    expect(results[0]).toMatchObject({ error: { code: 'INVALID_ARGS' }, ok: false });
+    expect(results[0]).toMatchObject({
+      error: { code: 'INVALID_ARGS' },
+      ok: false,
+    });
     expect(sent).toHaveLength(0);
   });
 
   it('refuses to nest', async () => {
-    const results = await run('browser_batch', { actions: [{ input: {}, name: 'browser_batch' }] });
+    const results = await run('browser_batch', {
+      actions: [{
+        input: {},
+        name: 'browser_batch',
+      }],
+    });
 
     expect(JSON.stringify(results)).toContain('cannot be used inside browser_batch');
   });
@@ -242,10 +389,16 @@ describe('browser_batch', () => {
     replies.set('tabs_context_mcp', ok({ tabIds: [3] }));
 
     const results = await run('browser_batch', {
-      actions: [{ input: { url: 'https://example.com' }, name: 'navigate' }],
+      actions: [{
+        input: { url: 'https://example.com' },
+        name: 'navigate',
+      }],
     });
 
-    expect(results[0]).toMatchObject({ error: { code: 'INVALID_ARGS' }, ok: false });
+    expect(results[0]).toMatchObject({
+      error: { code: 'INVALID_ARGS' },
+      ok: false,
+    });
     expect(sent).toHaveLength(0);
   });
 });
@@ -262,35 +415,62 @@ describe('uploads', () => {
 
   afterEach(() => {
     process.chdir(cwd);
-    rmSync(root, { force: true, recursive: true });
+    rmSync(root, {
+      force: true,
+      recursive: true,
+    });
   });
 
   it('reads the file and sends bytes, not a path', async () => {
     writeFileSync(join(root, 'note.txt'), 'hello');
 
-    await run('file_upload', { paths: [join(root, 'note.txt')], ref: 'ref_1', tabId: 1 });
+    await run('file_upload', {
+      paths: [join(root, 'note.txt')],
+      ref: 'ref_1',
+      tabId: 1,
+    });
 
     expect(sent[0]?.tool).toBe('file_upload');
     expect(sent[0]?.args).toMatchObject({
-      files: [{ base64: Buffer.from('hello').toString('base64'), name: 'note.txt' }],
+      files: [{
+        base64: Buffer.from('hello').toString('base64'),
+        name: 'note.txt',
+      }],
       ref: 'ref_1',
     });
   });
 
   it('reports a refused path as bad arguments rather than throwing', async () => {
-    const results = await run('file_upload', { paths: ['/etc/shadow'], ref: 'ref_1', tabId: 1 });
+    const results = await run('file_upload', {
+      paths: ['/etc/shadow'],
+      ref: 'ref_1',
+      tabId: 1,
+    });
 
-    expect(results[0]).toMatchObject({ error: { code: 'INVALID_ARGS' }, ok: false });
+    expect(results[0]).toMatchObject({
+      error: { code: 'INVALID_ARGS' },
+      ok: false,
+    });
     expect(sent).toHaveLength(0);
   });
 
   it('turns an imageId back into bytes and folds it into a file upload', async () => {
     await captureOnce();
 
-    await run('upload_image', { imageId: 'ss_1', ref: 'ref_2', tabId: 1 });
+    await run('upload_image', {
+      imageId: 'ss_1',
+      ref: 'ref_2',
+      tabId: 1,
+    });
 
     expect(sent[1]).toMatchObject({
-      args: { files: [{ base64: 'AAAA', name: 'image.png' }], ref: 'ref_2' },
+      args: {
+        files: [{
+          base64: 'AAAA',
+          name: 'image.png',
+        }],
+        ref: 'ref_2',
+      },
       tool: 'file_upload',
     });
   });
@@ -298,26 +478,53 @@ describe('uploads', () => {
   it('carries a drop coordinate through', async () => {
     await captureOnce();
 
-    await run('upload_image', { coordinate: [10, 20], imageId: 'ss_1', tabId: 1 });
+    await run('upload_image', {
+      coordinate: [10, 20],
+      imageId: 'ss_1',
+      tabId: 1,
+    });
     expect(sent[1]?.args).toMatchObject({ coordinate: [10, 20] });
   });
 
   it('reports an unknown imageId', async () => {
-    const results = await run('upload_image', { imageId: 'ss_99', ref: 'ref_1', tabId: 1 });
-    expect(results[0]).toMatchObject({ error: { code: 'INVALID_ARGS' }, ok: false });
+    const results = await run('upload_image', {
+      imageId: 'ss_99',
+      ref: 'ref_1',
+      tabId: 1,
+    });
+    expect(results[0]).toMatchObject({
+      error: { code: 'INVALID_ARGS' },
+      ok: false,
+    });
   });
 });
 
 describe('gif_creator', () => {
   it('forwards recording control untouched', async () => {
-    await run('gif_creator', { action: 'start_recording', tabId: 1 });
-    expect(sent).toEqual([{ args: { action: 'start_recording', tabId: 1 }, tool: 'gif_creator' }]);
+    await run('gif_creator', {
+      action: 'start_recording',
+      tabId: 1,
+    });
+    expect(sent).toEqual([{
+      args: {
+        action: 'start_recording',
+        tabId: 1,
+      },
+      tool: 'gif_creator',
+    }]);
   });
 
   it('writes the bytes to disk on export', async () => {
-    replies.set('gif_creator', ok({ base64: Buffer.from('GIF89a').toString('base64'), frames: 2 }));
+    replies.set('gif_creator', ok({
+      base64: Buffer.from('GIF89a').toString('base64'),
+      frames: 2,
+    }));
 
-    const [result] = await run('gif_creator', { action: 'export', filename: 'run.gif', tabId: 1 });
+    const [result] = await run('gif_creator', {
+      action: 'export',
+      filename: 'run.gif',
+      tabId: 1,
+    });
 
     expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('run.gif');
   });
@@ -325,33 +532,53 @@ describe('gif_creator', () => {
 
 describe('results with nothing in them', () => {
   it('formats a null payload without falling over', () => {
-    expect(toContent([ok(null)]).content).toEqual([{ text: 'null', type: 'text' }]);
+    expect(toContent([ok(null)]).content).toEqual([{
+      text: 'null',
+      type: 'text',
+    }]);
   });
 
   it('reports no tab when the context came back without a list', async () => {
     replies.set('tabs_context_mcp', ok({}));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
-    expect(result).toMatchObject({ error: { code: 'TAB_GONE' }, ok: false });
+    expect(result).toMatchObject({
+      error: { code: 'TAB_GONE' },
+      ok: false,
+    });
   });
 
   it('says the same when the context comes back as something other than a tab list', async () => {
     replies.set('tabs_context_mcp', ok('no tabs here'));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
-    expect(result).toMatchObject({ error: { code: 'TAB_GONE' }, ok: false });
+    expect(result).toMatchObject({
+      error: { code: 'TAB_GONE' },
+      ok: false,
+    });
   });
 });
 
 describe('zoom', () => {
   it('is filed like any other capture, so save_to_disk and upload_image can reach it', async () => {
     const parts: Part[] = [
-      { kind: 'text', text: 'Screenshot 400x300' },
-      { base64: 'ZZZZ', kind: 'image', mimeType: 'image/jpeg' },
+      {
+        kind: 'text',
+        text: 'Screenshot 400x300',
+      },
+      {
+        base64: 'ZZZZ',
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      },
     ];
     replies.set('computer', ok(parts));
 
-    const [result] = await run('computer', { action: 'zoom', region: [0, 0, 10, 10], tabId: 1 });
+    const [result] = await run('computer', {
+      action: 'zoom',
+      region: [0, 0, 10, 10],
+      tabId: 1,
+    });
 
     expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('ss_1');
   });

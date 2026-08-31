@@ -21,8 +21,15 @@ const LIMIT = 500;
 // Initiators the page-world script reports itself, once it says it is listening.
 const BRIDGED_INITIATORS = new Set(['fetch', 'xmlhttprequest']);
 
-const ENVELOPE_SHAPE = { kind: 'string', type: 'string' };
-const CONSOLE_SHAPE = { at: 'number', level: 'string', text: 'string' };
+const ENVELOPE_SHAPE = {
+  kind: 'string',
+  type: 'string',
+};
+const CONSOLE_SHAPE = {
+  at: 'number',
+  level: 'string',
+  text: 'string',
+};
 const NETWORK_SHAPE = {
   at: 'number',
   durationMs: 'number',
@@ -142,17 +149,28 @@ const observeResources = (): void => {
     }
   });
 
-  observer.observe({ buffered: true, type: 'resource' });
+  observer.observe({
+    buffered: true,
+    type: 'resource',
+  });
 };
 
 export const installObservers = (): void => {
   // Error events reach the sandbox, which shares the page's window. Console and the network globals do not.
   window.addEventListener('error', (event) => {
-    push(consoleLog, { at: Date.now(), level: 'error', text: event.message });
+    push(consoleLog, {
+      at: Date.now(),
+      level: 'error',
+      text: event.message,
+    });
   });
 
   window.addEventListener('unhandledrejection', (event) => {
-    push(consoleLog, { at: Date.now(), level: 'error', text: `Unhandled rejection: ${String(event.reason)}` });
+    push(consoleLog, {
+      at: Date.now(),
+      level: 'error',
+      text: `Unhandled rejection: ${String(event.reason)}`,
+    });
   });
 
   window.addEventListener('message', onBridgeMessage);

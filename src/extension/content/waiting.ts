@@ -36,7 +36,8 @@ export const waitFor = async (args: WaitArgs): Promise<Waited> => {
   const timeoutMs = args.timeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
 
-  const conditions: { met: () => boolean; name: string }[] = [];
+  const conditions: { met: () => boolean;
+    name: string; }[] = [];
 
   if (args.element !== undefined) {
     const selector = checked(args.element);

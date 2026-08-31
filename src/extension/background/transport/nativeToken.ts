@@ -33,7 +33,10 @@ const paired = (raw: object): Settings | null => {
   if (ok !== true || typeof port !== 'number' || !Number.isInteger(port) || typeof token !== 'string') {
     return null;
   }
-  return { port, token };
+  return {
+    port,
+    token,
+  };
 };
 
 const TIMEOUT_MS = 3000;
@@ -45,7 +48,10 @@ export const tokenFromHost = async (): Promise<HostResult> => {
     port = browser.runtime.connectNative(HOST_NAME);
   }
   catch {
-    return { outcome: 'no-host', settings: null };
+    return {
+      outcome: 'no-host',
+      settings: null,
+    };
   }
 
   return new Promise<HostResult>((resolve) => {
@@ -68,19 +74,31 @@ export const tokenFromHost = async (): Promise<HostResult> => {
 
     // A missing host surfaces as onDisconnect rather than a throw above.
     const timer = setTimeout(() => {
-      finish({ outcome: 'no-host', settings: null });
+      finish({
+        outcome: 'no-host',
+        settings: null,
+      });
     }, TIMEOUT_MS);
 
     port.onDisconnect.addListener(() => {
-      finish({ outcome: 'no-host', settings: null });
+      finish({
+        outcome: 'no-host',
+        settings: null,
+      });
     });
 
     port.onMessage.addListener((raw) => {
       const settings = paired(raw);
       // An installed host that cannot answer means the server has never run.
       finish(settings === null
-        ? { outcome: 'no-server', settings: null }
-        : { outcome: 'paired', settings });
+        ? {
+            outcome: 'no-server',
+            settings: null,
+          }
+        : {
+            outcome: 'paired',
+            settings,
+          });
     });
 
     port.postMessage({ type: 'get-connection' });

@@ -63,7 +63,10 @@ export const createLedger = (): Ledger => {
       const handled = await readSession(KEY, isHandled);
       const order = [...handled?.order ?? [], result.id].slice(-LIMIT);
       const keep = new Set(order);
-      const all = { ...handled?.results, [result.id]: result };
+      const all = {
+        ...handled?.results,
+        [result.id]: result,
+      };
 
       // Keep what survived eviction rather than deleting what did not: same outcome, no mutation.
       const results = Object.fromEntries(
@@ -72,7 +75,12 @@ export const createLedger = (): Ledger => {
         }),
       );
 
-      await browser.storage.session.set({ [KEY]: { order, results } });
+      await browser.storage.session.set({
+        [KEY]: {
+          order,
+          results,
+        },
+      });
     },
   };
 };

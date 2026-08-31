@@ -35,10 +35,19 @@ const refOf = (selector: string): string => {
 
 const boxAt = (element: Element, left: number, top: number, size = 20): void => {
   element.getBoundingClientRect = () => {
-    return { bottom: top + size, height: size, left, right: left + size, top, width: size,
-      x: left, y: top, toJSON: () => {
+    return {
+      bottom: top + size,
+      height: size,
+      left,
+      right: left + size,
+      top,
+      width: size,
+      x: left,
+      y: top,
+      toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
 };
 
@@ -63,15 +72,27 @@ beforeEach(() => {
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const box = style?.display === 'none' ? 0 : 20;
-    return { bottom: box, height: box, left: 0, right: box, top: 0, width: box, x: 0, y: 0,
+    return {
+      bottom: box,
+      height: box,
+      left: 0,
+      right: box,
+      top: 0,
+      width: box,
+      x: 0,
+      y: 0,
       toJSON: () => {
         return {};
-      } };
+      },
+    };
   };
   Element.prototype.scrollIntoView = (): void => {
     return undefined;
   };
-  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  });
 });
 
 afterEach(() => {
@@ -80,7 +101,10 @@ afterEach(() => {
 
 describe('modifierFlags', () => {
   it('parses Chrome\'s "+"-joined spelling', () => {
-    expect(modifierFlags('ctrl+shift')).toEqual({ ctrlKey: true, shiftKey: true });
+    expect(modifierFlags('ctrl+shift')).toEqual({
+      ctrlKey: true,
+      shiftKey: true,
+    });
     expect(modifierFlags('cmd')).toEqual({ metaKey: true });
     expect(modifierFlags('Alt')).toEqual({ altKey: true });
   });
@@ -102,7 +126,10 @@ describe('place', () => {
     render('<button>Save</button>');
     boxAt(present(document.querySelector('button')), 100, 50);
 
-    await expect(place({ ref: refOf('button') })).resolves.toMatchObject({ x: 110, y: 60 });
+    await expect(place({ ref: refOf('button') })).resolves.toMatchObject({
+      x: 110,
+      y: 60,
+    });
   });
 
   it('takes a coordinate at face value', async () => {
@@ -110,7 +137,11 @@ describe('place', () => {
     const button = present(document.querySelector('button'));
     placeAt(new Map([['7,9', button]]));
 
-    await expect(place({ point: [7, 9] })).resolves.toEqual({ element: button, x: 7, y: 9 });
+    await expect(place({ point: [7, 9] })).resolves.toEqual({
+      element: button,
+      x: 7,
+      y: 9,
+    });
   });
 
   it('refuses to guess with neither', async () => {
@@ -138,7 +169,10 @@ describe('click', () => {
     const result = await click({ point: [40, 60] });
 
     expect(seen).toEqual(['click']);
-    expect(result).toMatchObject({ x: 40, y: 60 });
+    expect(result).toMatchObject({
+      x: 40,
+      y: 60,
+    });
   });
 
   it('clicks an SVG node, which takes no focus', async () => {
@@ -156,13 +190,24 @@ describe('click', () => {
     render('<button>Save</button>');
     const button = present(document.querySelector('button'));
     boxAt(button, 200, 300);
-    let point = { x: 0, y: 0 };
+    let point = {
+      x: 0,
+      y: 0,
+    };
     button.addEventListener('click', (event) => {
-      point = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : point;
+      point = event instanceof MouseEvent
+        ? {
+            x: event.clientX,
+            y: event.clientY,
+          }
+        : point;
     });
 
     await click({ ref: refOf('button') });
-    expect(point).toEqual({ x: 210, y: 310 });
+    expect(point).toEqual({
+      x: 210,
+      y: 310,
+    });
   });
 
   it('carries modifiers onto the event', async () => {
@@ -173,7 +218,10 @@ describe('click', () => {
       event = received;
     });
 
-    await click({ modifiers: 'ctrl+shift', ref: refOf('button') });
+    await click({
+      modifiers: 'ctrl+shift',
+      ref: refOf('button'),
+    });
 
     expect(event?.ctrlKey).toBe(true);
     expect(event?.shiftKey).toBe(true);
@@ -184,7 +232,10 @@ describe('click', () => {
     const button = present(document.querySelector('button'));
     const seen = record(button, ['click', 'contextmenu']);
 
-    await click({ button: 'right', ref: refOf('button') });
+    await click({
+      button: 'right',
+      ref: refOf('button'),
+    });
 
     expect(seen).toEqual(['contextmenu']);
   });
@@ -199,7 +250,10 @@ describe('click', () => {
       }
     });
 
-    await click({ clickCount: 3, ref: refOf('button') });
+    await click({
+      clickCount: 3,
+      ref: refOf('button'),
+    });
 
     expect(details).toEqual([1, 2, 3]);
   });
@@ -226,7 +280,10 @@ describe('click', () => {
 
   it('settles after moving when someone is watching', async () => {
     vi.useFakeTimers();
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
     render('<button>Save</button>');
     const seen = record(present(document.querySelector('button')), ['mousemove', 'click']);
 
@@ -400,7 +457,10 @@ describe('pressKey', () => {
       downs += 1;
     });
 
-    const result = pressKey({ key: 'ArrowDown', repeat: 4 });
+    const result = pressKey({
+      key: 'ArrowDown',
+      repeat: 4,
+    });
 
     expect(downs).toBe(4);
     expect(result).toMatchObject({ repeated: 4 });
@@ -413,14 +473,20 @@ describe('formInput', () => {
     const input = present(document.querySelector('input'));
     const seen = record(input, ['input', 'change']);
 
-    expect(formInput({ ref: refOf('input'), value: 'typed' })).toEqual({ set: true });
+    expect(formInput({
+      ref: refOf('input'),
+      value: 'typed',
+    })).toEqual({ set: true });
     expect(input.value).toBe('typed');
     expect(seen).toEqual(['input', 'change']);
   });
 
   it('stringifies a number', () => {
     render('<input>');
-    formInput({ ref: refOf('input'), value: 42 });
+    formInput({
+      ref: refOf('input'),
+      value: 42,
+    });
 
     expect((present(document.querySelector('input'))).value).toBe('42');
   });
@@ -430,10 +496,16 @@ describe('formInput', () => {
     const box = present(document.querySelector('input'));
     const ref = refOf('input');
 
-    expect(formInput({ ref, value: true })).toEqual({ checked: true });
+    expect(formInput({
+      ref,
+      value: true,
+    })).toEqual({ checked: true });
     expect(box.checked).toBe(true);
 
-    expect(formInput({ ref, value: false })).toEqual({ checked: false });
+    expect(formInput({
+      ref,
+      value: false,
+    })).toEqual({ checked: false });
     expect(box.checked).toBe(false);
   });
 
@@ -442,7 +514,10 @@ describe('formInput', () => {
     const ref = refOf('input');
 
     for (const value of ['false', '0', '', 0, false]) {
-      expect(formInput({ ref, value })).toEqual({ checked: false });
+      expect(formInput({
+        ref,
+        value,
+      })).toEqual({ checked: false });
     }
   });
 
@@ -451,20 +526,29 @@ describe('formInput', () => {
     const ref = refOf('input');
 
     for (const value of ['true', 'no', 1, true]) {
-      expect(formInput({ ref, value })).toEqual({ checked: true });
+      expect(formInput({
+        ref,
+        value,
+      })).toEqual({ checked: true });
     }
   });
 
   it('chooses an option by value', () => {
     render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
-    formInput({ ref: refOf('select'), value: 'b' });
+    formInput({
+      ref: refOf('select'),
+      value: 'b',
+    });
 
     expect((present(document.querySelector('select'))).value).toBe('b');
   });
 
   it('chooses an option by its label, which is what a tree shows', () => {
     render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
-    formInput({ ref: refOf('select'), value: 'Banana' });
+    formInput({
+      ref: refOf('select'),
+      value: 'Banana',
+    });
 
     expect((present(document.querySelector('select'))).value).toBe('b');
   });
@@ -472,7 +556,10 @@ describe('formInput', () => {
   it('refuses an option that is not there', () => {
     render('<select><option value="a">Apple</option></select>');
     expect(() => {
-      return formInput({ ref: refOf('select'), value: 'Durian' });
+      return formInput({
+        ref: refOf('select'),
+        value: 'Durian',
+      });
     }).toThrow('No option matches Durian');
   });
 });
@@ -483,15 +570,26 @@ describe('scroll', () => {
     window.scrollBy = by;
 
     scroll({ direction: 'down' });
-    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 300 });
+    expect(by).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: 0,
+      top: 300,
+    });
   });
 
   it('turns ticks into pixels', () => {
     const by = vi.fn();
     window.scrollBy = by;
 
-    scroll({ amount: 5, direction: 'up' });
-    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: -500 });
+    scroll({
+      amount: 5,
+      direction: 'up',
+    });
+    expect(by).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: 0,
+      top: -500,
+    });
   });
 
   it('scrolls horizontally', () => {
@@ -499,21 +597,38 @@ describe('scroll', () => {
     window.scrollBy = by;
 
     scroll({ direction: 'right' });
-    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 300, top: 0 });
+    expect(by).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: 300,
+      top: 0,
+    });
 
     scroll({ direction: 'left' });
-    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: -300, top: 0 });
+    expect(by).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: -300,
+      top: 0,
+    });
   });
 
   it('scrolls the nearest scrollable box under the point, not the page', () => {
     render('<div id="pane"><p>tall</p></div>');
     const pane = present(document.querySelector('#pane'));
-    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 900 });
-    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(pane, 'scrollHeight', {
+      configurable: true,
+      value: 900,
+    });
+    Object.defineProperty(pane, 'clientHeight', {
+      configurable: true,
+      value: 100,
+    });
     pane.scrollTop = 0;
     placeAt(new Map([['10,10', present(document.querySelector('p'))]]));
 
-    expect(scroll({ direction: 'down', point: [10, 10] })).toMatchObject({ scrollTop: 300 });
+    expect(scroll({
+      direction: 'down',
+      point: [10, 10],
+    })).toMatchObject({ scrollTop: 300 });
   });
 
   it('falls back to the page when nothing under the point can scroll', () => {
@@ -522,7 +637,10 @@ describe('scroll', () => {
     window.scrollBy = by;
     placeAt(new Map([['10,10', present(document.querySelector('p'))]]));
 
-    scroll({ direction: 'down', point: [10, 10] });
+    scroll({
+      direction: 'down',
+      point: [10, 10],
+    });
     expect(by).toHaveBeenCalled();
   });
 
@@ -531,7 +649,11 @@ describe('scroll', () => {
     window.scrollBy = by;
 
     scroll({});
-    expect(by).toHaveBeenCalledWith({ behavior: 'instant', left: 0, top: 300 });
+    expect(by).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: 0,
+      top: 300,
+    });
   });
 });
 
@@ -543,7 +665,11 @@ describe('scrollTo', () => {
     const into = vi.fn();
     button.scrollIntoView = into;
 
-    await expect(scrollTo(refOf('button'))).resolves.toEqual({ scrolled: true, x: 20, y: 30 });
+    await expect(scrollTo(refOf('button'))).resolves.toEqual({
+      scrolled: true,
+      x: 20,
+      y: 30,
+    });
     expect(into).toHaveBeenCalled();
   });
 });
@@ -557,7 +683,10 @@ describe('a field with no value setter on its prototype', () => {
       render('<input>');
       const input = present(document.querySelector('input'));
 
-      formInput({ ref: refOf('input'), value: 'assigned' });
+      formInput({
+        ref: refOf('input'),
+        value: 'assigned',
+      });
       expect(input.value).toBe('assigned');
     }
     finally {
@@ -578,7 +707,10 @@ describe('the remaining corners', () => {
 
   it('falls back to the body when nothing at all has focus', () => {
     render('<p>no fields here</p>');
-    Object.defineProperty(document, 'activeElement', { configurable: true, value: null });
+    Object.defineProperty(document, 'activeElement', {
+      configurable: true,
+      value: null,
+    });
 
     try {
       expect(() => {
@@ -594,7 +726,10 @@ describe('the remaining corners', () => {
     render('<button>Save</button>');
     const seen = record(present(document.querySelector('button')), ['click']);
 
-    await click({ button: 'middle', ref: refOf('button') });
+    await click({
+      button: 'middle',
+      ref: refOf('button'),
+    });
     expect(seen).toEqual(['click']);
   });
 });

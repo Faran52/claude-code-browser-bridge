@@ -38,7 +38,10 @@ const extensionFor = (mimeType: string): string => {
 
 const outputDir = (): string => {
   const dir = join(stateDir(), 'screenshots');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, {
+    recursive: true,
+    mode: 0o700,
+  });
   return dir;
 };
 
@@ -60,7 +63,11 @@ export const createImageStore = () => {
 
     counter += 1;
     const id = `ss_${String(counter)}`;
-    kept.push({ base64: image.base64, id, mimeType: image.mimeType });
+    kept.push({
+      base64: image.base64,
+      id,
+      mimeType: image.mimeType,
+    });
     while (kept.length > CAPACITY) {
       kept.shift();
     }
@@ -73,9 +80,17 @@ export const createImageStore = () => {
     }
 
     const annotated = found.map((part) => {
-      return part.kind === 'text' ? { kind: 'text' as const, text: `${part.text}. ${notes.join('. ')}` } : part;
+      return part.kind === 'text'
+        ? {
+            kind: 'text' as const,
+            text: `${part.text}. ${notes.join('. ')}`,
+          }
+        : part;
     });
-    return { ...result, data: annotated };
+    return {
+      ...result,
+      data: annotated,
+    };
   };
 
   const resolve = (imageId: string, filename: string | undefined): UploadFile => {
@@ -95,7 +110,10 @@ export const createImageStore = () => {
     };
   };
 
-  return { remember, resolve };
+  return {
+    remember,
+    resolve,
+  };
 };
 
 // A path the model can read beats the download tray, and avoids the downloads permission.
@@ -115,5 +133,12 @@ export const writeGif = (result: Result, filename: string | undefined): Result =
   const path = join(outputDir(), name.endsWith('.gif') ? name : `${name}.gif`);
   writeFileSync(path, Buffer.from(encoded, 'base64'), { mode: 0o600 });
 
-  return { ...result, data: { frames: count, output: `Exported ${String(count)} frames to ${path}`, path } };
+  return {
+    ...result,
+    data: {
+      frames: count,
+      output: `Exported ${String(count)} frames to ${path}`,
+      path,
+    },
+  };
 };

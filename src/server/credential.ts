@@ -40,7 +40,10 @@ const loadOrCreateToken = (dir: string): string => {
   }
 
   const minted = randomBytes(32).toString('hex');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, {
+    recursive: true,
+    mode: 0o700,
+  });
   writeFileSync(path, minted, { mode: 0o600 });
   chmodSync(path, 0o600);
   return minted;

@@ -27,7 +27,11 @@ describe('elementAt', () => {
     const button = present(document.querySelector('#go'));
     placeAt(document, new Map([['10,20', button]]));
 
-    expect(elementAt(document, 10, 20)).toEqual({ element: button, x: 10, y: 20 });
+    expect(elementAt(document, 10, 20)).toEqual({
+      element: button,
+      x: 10,
+      y: 20,
+    });
   });
 
   it('fails with the coordinate named when nothing is there', () => {
@@ -68,24 +72,40 @@ describe('elementAt', () => {
     document.body.innerHTML = '<iframe id="f"></iframe>';
     const frame = present(document.querySelector<HTMLIFrameElement>('#f'));
     frame.getBoundingClientRect = () => {
-      return { bottom: 0, height: 0, left: 100, right: 0, toJSON: () => {
-        return {};
-      }, top: 50, width: 0, x: 100, y: 50 };
+      return {
+        bottom: 0,
+        height: 0,
+        left: 100,
+        right: 0,
+        toJSON: () => {
+          return {};
+        },
+        top: 50,
+        width: 0,
+        x: 100,
+        y: 50,
+      };
     };
 
     const inner = present(frame.contentDocument).createElement('a');
     placeAt(document, new Map([['150,80', frame]]));
     placeAt(present(frame.contentDocument), new Map([['50,30', inner]]));
 
-    expect(elementAt(document, 150, 80)).toEqual({ element: inner, x: 50, y: 30 });
+    expect(elementAt(document, 150, 80)).toEqual({
+      element: inner,
+      x: 50,
+      y: 30,
+    });
   });
 
   it('returns the frame itself when the frame has no document yet', () => {
     document.body.innerHTML = '<iframe id="f"></iframe>';
     const frame = present(document.querySelector<HTMLIFrameElement>('#f'));
-    Object.defineProperty(frame, 'contentDocument', { get: () => {
-      return null;
-    } });
+    Object.defineProperty(frame, 'contentDocument', {
+      get: () => {
+        return null;
+      },
+    });
 
     placeAt(document, new Map([['7,8', frame]]));
     expect(elementAt(document, 7, 8).element).toBe(frame);
@@ -95,9 +115,19 @@ describe('elementAt', () => {
     document.body.innerHTML = '<iframe id="f"></iframe>';
     const frame = present(document.querySelector<HTMLIFrameElement>('#f'));
     frame.getBoundingClientRect = () => {
-      return { bottom: 0, height: 0, left: 0, right: 0, toJSON: () => {
-        return {};
-      }, top: 0, width: 0, x: 0, y: 0 };
+      return {
+        bottom: 0,
+        height: 0,
+        left: 0,
+        right: 0,
+        toJSON: () => {
+          return {};
+        },
+        top: 0,
+        width: 0,
+        x: 0,
+        y: 0,
+      };
     };
 
     placeAt(document, new Map([['3,3', frame]]));

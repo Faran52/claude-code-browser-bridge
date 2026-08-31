@@ -59,7 +59,10 @@ export const rememberViewport = async (tabId: number, map: ViewportMap): Promise
   const others = (await readAll()).filter((record) => {
     return record.tabId !== tabId;
   });
-  await writeSession(KEY, [...others, { map, tabId }]);
+  await writeSession(KEY, [...others, {
+    map,
+    tabId,
+  }]);
 };
 
 export const recall = async (tabId: number): Promise<ViewportMap | undefined> => {

@@ -49,7 +49,13 @@ const ontoPoint = (point: number[], transfer: DataTransfer): Dropped => {
   const [x = 0, y = 0] = point;
   const { element } = elementAt(document, x, y);
 
-  const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer };
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    dataTransfer: transfer,
+  };
   for (const name of ['dragenter', 'dragover', 'drop']) {
     element.dispatchEvent(new DragEvent(name, init));
   }

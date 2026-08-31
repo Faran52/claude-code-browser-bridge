@@ -29,8 +29,15 @@ const reply = (): void => {
   const token = read('token');
   process.stdout.write(encode(
     token === null
-      ? { error: 'no token yet. Start a Claude Code session so the server can mint one', ok: false }
-      : { ok: true, port: storedPort(), token },
+      ? {
+          error: 'no token yet. Start a Claude Code session so the server can mint one',
+          ok: false,
+        }
+      : {
+          ok: true,
+          port: storedPort(),
+          token,
+        },
   ));
 };
 

@@ -55,19 +55,33 @@ const sessionId = randomUUID();
 const queue = new CommandQueue();
 const credential = new Credential();
 const http = createHttpServer({
-  commandTimeoutMs, credential, port, queue,
+  commandTimeoutMs,
+  credential,
+  port,
+  queue,
 });
-const mcp = new McpServer({ name: 'claude-firefox', version: '0.1.0' });
+const mcp = new McpServer({
+  name: 'claude-firefox',
+  version: '0.1.0',
+});
 
 const { role, submit } = await createSubmit({
-  commandTimeoutMs, credential, http, port, queue, sessionId,
+  commandTimeoutMs,
+  credential,
+  http,
+  port,
+  queue,
+  sessionId,
 });
 const facade = createFacade(submit);
 
 for (const name of TOOL_NAMES) {
   mcp.registerTool(
     name,
-    { description: TOOL_DESCRIPTIONS[name], inputSchema: TOOL_SCHEMAS[name].shape },
+    {
+      description: TOOL_DESCRIPTIONS[name],
+      inputSchema: TOOL_SCHEMAS[name].shape,
+    },
     async (args: JsonObject) => {
       return toContent(await facade.run(name, args));
     },
@@ -101,7 +115,10 @@ else {
   const address = http.server.address();
   const boundPort = typeof address === 'object' && address !== null ? address.port : port;
 
-  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  mkdirSync(stateDir(), {
+    recursive: true,
+    mode: 0o700,
+  });
   writeFileSync(join(stateDir(), 'port'), String(boundPort), { mode: 0o600 });
 
   console.error(

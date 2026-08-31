@@ -1,4 +1,5 @@
 {
+  "includeCoAuthoredBy": false,
   "enabledPlugins": {
     "linteljs@linteljs": true,
     "ponytail@ponytail": true,

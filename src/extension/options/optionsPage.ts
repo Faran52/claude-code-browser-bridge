@@ -49,7 +49,11 @@ const installPromptView = (origin: string): void => {
 
   // Awaited before closing: the window disappearing mid-send is exactly the kind of drop no unit test can catch.
   const respond = async (allowed: boolean): Promise<void> => {
-    await browser.runtime.sendMessage({ allowed, origin, type: PERMISSION_PROMPT_RESULT });
+    await browser.runtime.sendMessage({
+      allowed,
+      origin,
+      type: PERMISSION_PROMPT_RESULT,
+    });
     window.close();
   };
 
@@ -114,7 +118,10 @@ export const installOptionsPage = async (): Promise<void> => {
 
   // Null in the options tab, whose own "current site" is itself and never worth offering.
   const siteInFront = async (): Promise<string | null> => {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await browser.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
     if (tab?.url === undefined || tab.url.startsWith('moz-extension://')) {
       return null;
     }

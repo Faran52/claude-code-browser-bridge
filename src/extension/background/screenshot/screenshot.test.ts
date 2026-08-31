@@ -39,7 +39,8 @@ let drawn: {
   x: number;
   y: number;
 }[];
-let canvasSize: { height: number; width: number };
+let canvasSize: { height: number;
+  width: number; };
 let qualities: (number | undefined)[];
 let blobBytes: number;
 
@@ -53,13 +54,19 @@ const METRICS = {
 
 const stubWorkerGraphics = (): void => {
   drawn = [];
-  canvasSize = { height: 0, width: 0 };
+  canvasSize = {
+    height: 0,
+    width: 0,
+  };
   qualities = [];
   blobBytes = 10;
 
   class FakeOffscreenCanvas {
     constructor(width: number, height: number) {
-      canvasSize = { height, width };
+      canvasSize = {
+        height,
+        width,
+      };
     }
 
     convertToBlob = (options?: { quality?: number }): Promise<Blob> => {
@@ -76,7 +83,12 @@ const stubWorkerGraphics = (): void => {
           width: number,
           height: number,
         ) => {
-          drawn.push({ height, width, x, y });
+          drawn.push({
+            height,
+            width,
+            x,
+            y,
+          });
         }),
       };
     };
@@ -100,7 +112,14 @@ const stubWorkerGraphics = (): void => {
 };
 
 const tabOf = (props: Partial<browser.tabs.Tab> = {}): IdentifiedTab => {
-  return { ...fakeTab({ url: 'https://example.com/page', windowId: 10, ...props }), id: 1 };
+  return {
+    ...fakeTab({
+      url: 'https://example.com/page',
+      windowId: 10,
+      ...props,
+    }),
+    id: 1,
+  };
 };
 
 const codeOf = async <T>(run: Promise<T>): Promise<string> => {
@@ -115,11 +134,17 @@ const codeOf = async <T>(run: Promise<T>): Promise<string> => {
 
 beforeEach(() => {
   browserFake = installBrowserFake();
-  browserFake.session.set('groupTabs', [{ sessionId: SESSION, tabIds: [1] }]);
+  browserFake.session.set('groupTabs', [{
+    sessionId: SESSION,
+    tabIds: [1],
+  }]);
   browserFake.granted.add('https://example.com/*');
   browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
   browserFake.captureResult = 'data:image/png;base64,aGk=';
-  browserFake.contentReplies.set('page_info', { data: { metrics: METRICS }, ok: true });
+  browserFake.contentReplies.set('page_info', {
+    data: { metrics: METRICS },
+    ok: true,
+  });
   stubWorkerGraphics();
 });
 
@@ -153,14 +178,20 @@ describe('capture', () => {
 
     await capture(SESSION, tabOf());
 
-    expect(shot).toHaveBeenCalledWith(10, { format: 'png', scale: METRICS.devicePixelRatio });
+    expect(shot).toHaveBeenCalledWith(10, {
+      format: 'png',
+      scale: METRICS.devicePixelRatio,
+    });
   });
 
   it('records the mapping from the picture back to the page', async () => {
     await capture(SESSION, tabOf());
     const map = await recall(1);
 
-    expect(map).toMatchObject({ viewportHeight: 1000, viewportWidth: 800 });
+    expect(map).toMatchObject({
+      viewportHeight: 1000,
+      viewportWidth: 800,
+    });
     expect(map?.screenshotWidth).toBe(canvasSize.width);
     expect(map?.screenshotHeight).toBe(canvasSize.height);
   });
@@ -196,15 +227,31 @@ describe('capture', () => {
   });
 
   it('carries on when the page cannot answer the overlay command', async () => {
-    browserFake.contentReplies.set('indicator', { error: { code: 'SCRIPT_ERROR', message: 'no' }, ok: false });
+    browserFake.contentReplies.set('indicator', {
+      error: {
+        code: 'SCRIPT_ERROR',
+        message: 'no',
+      },
+      ok: false,
+    });
 
     await expect(capture(SESSION, tabOf())).resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
   });
 
   it('focuses the tab it is photographing, then restores the one that was active', async () => {
     browserFake.tabs = [
-      fakeTab({ active: true, id: 2, url: 'https://example.com/other', windowId: 10 }),
-      fakeTab({ active: false, id: 1, url: 'https://example.com/page', windowId: 10 }),
+      fakeTab({
+        active: true,
+        id: 2,
+        url: 'https://example.com/other',
+        windowId: 10,
+      }),
+      fakeTab({
+        active: false,
+        id: 1,
+        url: 'https://example.com/page',
+        windowId: 10,
+      }),
     ];
     const update = vi.spyOn(browser.tabs, 'update');
 
@@ -219,19 +266,33 @@ describe('capture', () => {
   });
 
   it('reports a page that measures no viewport', async () => {
-    browserFake.contentReplies.set('page_info', { data: { metrics: { ...METRICS, viewportWidth: 0 } }, ok: true });
+    browserFake.contentReplies.set('page_info', {
+      data: {
+        metrics: {
+          ...METRICS,
+          viewportWidth: 0,
+        },
+      },
+      ok: true,
+    });
 
     await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('reports a page that reports no metrics at all', async () => {
-    browserFake.contentReplies.set('page_info', { data: {}, ok: true });
+    browserFake.contentReplies.set('page_info', {
+      data: {},
+      ok: true,
+    });
 
     await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('reports a page that answers with something other than an object', async () => {
-    browserFake.contentReplies.set('page_info', { data: 'nothing measurable', ok: true });
+    browserFake.contentReplies.set('page_info', {
+      data: 'nothing measurable',
+      ok: true,
+    });
 
     await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
   });
@@ -256,7 +317,12 @@ describe('a region', () => {
   it('crops in device pixels from a region given in css pixels', async () => {
     await capture(SESSION, tabOf(), { region: [100, 50, 300, 250] });
 
-    expect(drawn[0]).toMatchObject({ height: 400, width: 400, x: 200, y: 100 });
+    expect(drawn[0]).toMatchObject({
+      height: 400,
+      width: 400,
+      x: 200,
+      y: 100,
+    });
   });
 
   it('holds a region that runs off the edge inside the picture, rather than drawing black past it', async () => {
@@ -264,7 +330,12 @@ describe('a region', () => {
 
     const bitmapWidth = METRICS.viewportWidth * METRICS.devicePixelRatio;
     const bitmapHeight = METRICS.viewportHeight * METRICS.devicePixelRatio;
-    expect(drawn[0]).toMatchObject({ height: bitmapHeight, width: bitmapWidth, x: 0, y: 0 });
+    expect(drawn[0]).toMatchObject({
+      height: bitmapHeight,
+      width: bitmapWidth,
+      x: 0,
+      y: 0,
+    });
   });
 
   it('does not record a mapping, since a crop is not what a click is measured against', async () => {
@@ -280,7 +351,10 @@ describe('a region', () => {
 describe('a full page', () => {
   beforeEach(() => {
     browserFake.contentReplies.set('scroll_page', (request) => {
-      return { data: { scrollY: 'y' in request.args ? request.args.y : 0 }, ok: true };
+      return {
+        data: { scrollY: 'y' in request.args ? request.args.y : 0 },
+        ok: true,
+      };
     });
   });
 
@@ -313,7 +387,13 @@ describe('a full page', () => {
 
   it('takes a single capture when the page fits in one screen', async () => {
     browserFake.contentReplies.set('page_info', {
-      data: { metrics: { ...METRICS, scrollHeight: 900, scrollY: 0 } },
+      data: {
+        metrics: {
+          ...METRICS,
+          scrollHeight: 900,
+          scrollY: 0,
+        },
+      },
       ok: true,
     });
 
@@ -329,9 +409,18 @@ describe('a full page', () => {
     browserFake.contentReplies.set('scroll_page', () => {
       calls += 1;
       if (calls > 3) {
-        return { error: { code: 'SCRIPT_ERROR', message: 'gone' }, ok: false };
+        return {
+          error: {
+            code: 'SCRIPT_ERROR',
+            message: 'gone',
+          },
+          ok: false,
+        };
       }
-      return { data: { scrollY: 0 }, ok: true };
+      return {
+        data: { scrollY: 0 },
+        ok: true,
+      };
     });
 
     await expect(capture(SESSION, tabOf(), { fullPage: true }))
@@ -339,7 +428,10 @@ describe('a full page', () => {
   });
 
   it('falls back to the requested offset when the page does not say where it landed', async () => {
-    browserFake.contentReplies.set('scroll_page', { data: {}, ok: true });
+    browserFake.contentReplies.set('scroll_page', {
+      data: {},
+      ok: true,
+    });
 
     await expect(capture(SESSION, tabOf(), { fullPage: true }))
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
@@ -348,7 +440,10 @@ describe('a full page', () => {
 
 describe('a canvas the stitcher cannot draw on', () => {
   it('is reported rather than producing a blank picture', async () => {
-    browserFake.contentReplies.set('scroll_page', { data: { scrollY: 0 }, ok: true });
+    browserFake.contentReplies.set('scroll_page', {
+      data: { scrollY: 0 },
+      ok: true,
+    });
     vi.stubGlobal('OffscreenCanvas', class {
       convertToBlob = (): Promise<Blob> => {
         return Promise.resolve(new Blob());
@@ -366,7 +461,12 @@ describe('a canvas the stitcher cannot draw on', () => {
 describe('a page that reports no pixel ratio', () => {
   it('is refused, because every size downstream is measured against that ratio', async () => {
     browserFake.contentReplies.set('page_info', {
-      data: { metrics: { ...METRICS, devicePixelRatio: 0 } },
+      data: {
+        metrics: {
+          ...METRICS,
+          devicePixelRatio: 0,
+        },
+      },
       ok: true,
     });
 
@@ -377,10 +477,19 @@ describe('a page that reports no pixel ratio', () => {
 describe('a page too tall to photograph in full', () => {
   it('is stitched as far as the plan allows and not mapped for clicking', async () => {
     browserFake.contentReplies.set('page_info', {
-      data: { metrics: { ...METRICS, scrollHeight: 100_000, scrollY: 0 } },
+      data: {
+        metrics: {
+          ...METRICS,
+          scrollHeight: 100_000,
+          scrollY: 0,
+        },
+      },
       ok: true,
     });
-    browserFake.contentReplies.set('scroll_page', { data: { scrollY: 0 }, ok: true });
+    browserFake.contentReplies.set('scroll_page', {
+      data: { scrollY: 0 },
+      ok: true,
+    });
 
     await expect(capture(SESSION, tabOf(), { fullPage: true }))
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
@@ -391,10 +500,19 @@ describe('a page too tall to photograph in full', () => {
 describe('a page cropped by the strip limit', () => {
   it('says so, rather than reporting a partial capture as complete', async () => {
     browserFake.contentReplies.set('page_info', {
-      data: { metrics: { ...METRICS, scrollHeight: 100_000, scrollY: 0 } },
+      data: {
+        metrics: {
+          ...METRICS,
+          scrollHeight: 100_000,
+          scrollY: 0,
+        },
+      },
       ok: true,
     });
-    browserFake.contentReplies.set('scroll_page', { data: { scrollY: 0 }, ok: true });
+    browserFake.contentReplies.set('scroll_page', {
+      data: { scrollY: 0 },
+      ok: true,
+    });
 
     const [text] = await capture(SESSION, tabOf(), { fullPage: true });
 

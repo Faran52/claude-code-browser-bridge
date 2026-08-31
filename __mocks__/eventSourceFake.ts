@@ -35,13 +35,16 @@ export class FakeEventSource {
     this.readyState = FakeEventSource.CLOSED;
   }
 
-  /** Fire a listener the way the browser would. `data` is only meaningful for `message`. */
+  // Fire a listener the way the browser would. `data` is only meaningful for `message`.
   emit(type: string, data = ''): void {
     if (type === 'open') {
       this.readyState = FakeEventSource.OPEN;
     }
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, type });
+      listener({
+        data,
+        type,
+      });
     }
   }
 }

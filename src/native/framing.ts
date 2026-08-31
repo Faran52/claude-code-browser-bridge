@@ -1,7 +1,9 @@
-// 32-bit length then that many UTF-8 JSON bytes. The protocol says native order; Firefox ships only little-endian.
-//
-// `JsonValue` throughout: the payload here is the body of a `JSON.stringify`/`JSON.parse` round trip by definition,
-// so nothing else can be framed or come back out.
+/**
+ * 32-bit length then that many UTF-8 JSON bytes. The protocol says native order; Firefox ships only little-endian.
+ *
+ * `JsonValue` throughout: the payload here is the body of a `JSON.stringify`/`JSON.parse` round trip by definition,
+ * so nothing else can be framed or come back out.
+ */
 import type { JsonValue } from '@lib/protocol';
 
 export interface Decoded {
@@ -35,5 +37,8 @@ export const decode = (buffer: Buffer): Decoded => {
     offset += 4 + length;
   }
 
-  return { messages, rest: buffer.subarray(offset) };
+  return {
+    messages,
+    rest: buffer.subarray(offset),
+  };
 };

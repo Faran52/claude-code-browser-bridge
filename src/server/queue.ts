@@ -36,7 +36,12 @@ export class CommandQueue {
   submit(sessionId: string, tool: string, args: JsonValue, timeoutMs = COMMAND_TIMEOUT_MS): Promise<Result> {
     this.seq += 1;
     const seq = this.seq;
-    const command: Command = { args, id: randomUUID(), sessionId, tool };
+    const command: Command = {
+      args,
+      id: randomUUID(),
+      sessionId,
+      tool,
+    };
 
     return new Promise<Result>((resolve) => {
       const timer = setTimeout(() => {
@@ -46,7 +51,12 @@ export class CommandQueue {
           : fail(command.id, 'TIMEOUT', `${tool} did not answer within ${String(timeoutMs)}ms.`));
       }, timeoutMs);
 
-      this.waiting.set(command.id, { command, seq, settle: resolve, timer });
+      this.waiting.set(command.id, {
+        command,
+        seq,
+        settle: resolve,
+        timer,
+      });
       this.send(seq, command);
     });
   }

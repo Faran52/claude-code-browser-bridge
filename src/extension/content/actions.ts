@@ -46,8 +46,10 @@ export interface ScrolledTo extends JsonObject {
   y: number;
 }
 
-export type ScrollResult = { scrollLeft: number; scrollTop: number }
-  | { scrollX: number; scrollY: number };
+export type ScrollResult = { scrollLeft: number;
+  scrollTop: number; }
+  | { scrollX: number;
+    scrollY: number; };
 
 interface Placed {
   element: Element;
@@ -59,18 +61,29 @@ type ModifierFlag = 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey';
 
 type Direction = 'down' | 'left' | 'right' | 'up';
 
-const centreOf = (element: Element): { x: number; y: number } => {
+const centreOf = (element: Element): { x: number;
+  y: number; } => {
   const rect = element.getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  return {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+  };
 };
 
 // A ref is scrolled into view and clicked at its centre, as Chrome does; a coordinate is taken as given.
 export const place = async (target: Target): Promise<Placed> => {
   if (target.ref !== undefined) {
     const element = resolveRef(target.ref);
-    element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+    element.scrollIntoView({
+      behavior: 'instant',
+      block: 'center',
+      inline: 'center',
+    });
     await pointAt(element);
-    return { element, ...centreOf(element) };
+    return {
+      element,
+      ...centreOf(element),
+    };
   }
 
   if (target.point !== undefined) {
@@ -127,17 +140,33 @@ const focus = (element: Element): void => {
   }
 };
 
-const BUTTONS: Record<'left' | 'middle' | 'right', number> = { left: 0, middle: 1, right: 2 };
+const BUTTONS: Record<'left' | 'middle' | 'right', number> = {
+  left: 0,
+  middle: 1,
+  right: 2,
+};
 
 // The whole arrival sequence. A menu listening for mouseenter never sees a bare mousemove.
 const pointerOnto = (element: Element, base: MouseEventInit): void => {
   // enter and over differ only in bubbling, which is the reason a menu picks one over the other.
-  const enter = { ...base, bubbles: false };
-  element.dispatchEvent(new PointerEvent('pointerover', { ...base, pointerType: 'mouse' }));
-  element.dispatchEvent(new PointerEvent('pointerenter', { ...enter, pointerType: 'mouse' }));
+  const enter = {
+    ...base,
+    bubbles: false,
+  };
+  element.dispatchEvent(new PointerEvent('pointerover', {
+    ...base,
+    pointerType: 'mouse',
+  }));
+  element.dispatchEvent(new PointerEvent('pointerenter', {
+    ...enter,
+    pointerType: 'mouse',
+  }));
   element.dispatchEvent(new MouseEvent('mouseover', base));
   element.dispatchEvent(new MouseEvent('mouseenter', enter));
-  element.dispatchEvent(new PointerEvent('pointermove', { ...base, pointerType: 'mouse' }));
+  element.dispatchEvent(new PointerEvent('pointermove', {
+    ...base,
+    pointerType: 'mouse',
+  }));
   element.dispatchEvent(new MouseEvent('mousemove', base));
 };
 
@@ -173,19 +202,38 @@ export const click = async (args: Target & {
 
   const count = args.clickCount ?? 1;
   for (let i = 1; i <= count; i += 1) {
-    element.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerType: 'mouse' }));
-    element.dispatchEvent(new MouseEvent('mousedown', { ...base, detail: i }));
+    element.dispatchEvent(new PointerEvent('pointerdown', {
+      ...base,
+      pointerType: 'mouse',
+    }));
+    element.dispatchEvent(new MouseEvent('mousedown', {
+      ...base,
+      detail: i,
+    }));
     focus(element);
     await pause(PRESS_MS);
-    element.dispatchEvent(new PointerEvent('pointerup', { ...base, pointerType: 'mouse' }));
-    element.dispatchEvent(new MouseEvent('mouseup', { ...base, detail: i }));
-    element.dispatchEvent(new MouseEvent(button === 2 ? 'contextmenu' : 'click', { ...base, detail: i }));
+    element.dispatchEvent(new PointerEvent('pointerup', {
+      ...base,
+      pointerType: 'mouse',
+    }));
+    element.dispatchEvent(new MouseEvent('mouseup', {
+      ...base,
+      detail: i,
+    }));
+    element.dispatchEvent(new MouseEvent(button === 2 ? 'contextmenu' : 'click', {
+      ...base,
+      detail: i,
+    }));
     if (i < count) {
       await pause(BETWEEN_CLICKS_MS);
     }
   }
 
-  return { clicked: true, x, y };
+  return {
+    clicked: true,
+    x,
+    y,
+  };
 };
 
 export const hover = async (args: Target): Promise<Hovered> => {
@@ -194,8 +242,17 @@ export const hover = async (args: Target): Promise<Hovered> => {
     x,
     y,
   } = await place(args);
-  pointerOnto(element, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-  return { hovered: true, x, y };
+  pointerOnto(element, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+  });
+  return {
+    hovered: true,
+    x,
+    y,
+  };
 };
 
 // Five interpolated moves, as Chrome does. A press-then-release at the far end drags nothing.
@@ -206,24 +263,38 @@ export const drag = async (from: number[], to: number[]): Promise<Dragged> => {
   const [endX = 0, endY = 0] = to;
   const { element } = elementAt(document, startX, startY);
   const at = (x: number, y: number): MouseEventInit => {
-    return { bubbles: true, cancelable: true, clientX: x, clientY: y };
+    return {
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: y,
+    };
   };
 
   element.dispatchEvent(new MouseEvent('mousemove', at(startX, startY)));
-  element.dispatchEvent(new PointerEvent('pointerdown', { ...at(startX, startY), pointerType: 'mouse' }));
+  element.dispatchEvent(new PointerEvent('pointerdown', {
+    ...at(startX, startY),
+    pointerType: 'mouse',
+  }));
   element.dispatchEvent(new MouseEvent('mousedown', at(startX, startY)));
 
   for (let step = 1; step <= DRAG_STEPS; step += 1) {
     const x = startX + (endX - startX) * (step / DRAG_STEPS);
     const y = startY + (endY - startY) * (step / DRAG_STEPS);
-    element.dispatchEvent(new PointerEvent('pointermove', { ...at(x, y), pointerType: 'mouse' }));
+    element.dispatchEvent(new PointerEvent('pointermove', {
+      ...at(x, y),
+      pointerType: 'mouse',
+    }));
     element.dispatchEvent(new MouseEvent('mousemove', at(x, y)));
     // A frame between moves: drag handlers that batch on rAF see one position otherwise.
     await pause(16);
   }
 
   const target = elementAt(document, endX, endY).element;
-  target.dispatchEvent(new PointerEvent('pointerup', { ...at(endX, endY), pointerType: 'mouse' }));
+  target.dispatchEvent(new PointerEvent('pointerup', {
+    ...at(endX, endY),
+    pointerType: 'mouse',
+  }));
   target.dispatchEvent(new MouseEvent('mouseup', at(endX, endY)));
   return { dragged: true };
 };
@@ -266,10 +337,21 @@ export const type = (args: { text: string }): Typed => {
   field.focus();
 
   for (const char of args.text) {
-    field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: char }));
+    field.dispatchEvent(new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: char,
+    }));
     setNativeValue(field, field.value + char);
-    field.dispatchEvent(new InputEvent('input', { bubbles: true, data: char, inputType: 'insertText' }));
-    field.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: char }));
+    field.dispatchEvent(new InputEvent('input', {
+      bubbles: true,
+      data: char,
+      inputType: 'insertText',
+    }));
+    field.dispatchEvent(new KeyboardEvent('keyup', {
+      bubbles: true,
+      key: char,
+    }));
   }
   field.dispatchEvent(new Event('change', { bubbles: true }));
 
@@ -277,15 +359,23 @@ export const type = (args: { text: string }): Typed => {
 };
 
 // Chrome spells a shortcut "cmd+a" and a sequence "Backspace Delete", so those strings mean the same here.
-const parseKey = (spec: string): { key: string; modifiers: Partial<Record<ModifierFlag, boolean>> } => {
+const parseKey = (spec: string): { key: string;
+  modifiers: Partial<Record<ModifierFlag, boolean>>; } => {
   const split = spec.lastIndexOf('+');
   if (split === -1) {
-    return { key: spec, modifiers: {} };
+    return {
+      key: spec,
+      modifiers: {},
+    };
   }
-  return { key: spec.slice(split + 1), modifiers: modifierFlags(spec.slice(0, split)) };
+  return {
+    key: spec.slice(split + 1),
+    modifiers: modifierFlags(spec.slice(0, split)),
+  };
 };
 
-export const pressKey = (args: { key: string; repeat?: number | undefined }): Pressed => {
+export const pressKey = (args: { key: string;
+  repeat?: number | undefined; }): Pressed => {
   const element = focused();
   const keys = args.key.split(/\s+/).filter((entry) => {
     return entry !== '';
@@ -294,13 +384,21 @@ export const pressKey = (args: { key: string; repeat?: number | undefined }): Pr
   for (let round = 0; round < (args.repeat ?? 1); round += 1) {
     for (const spec of keys) {
       const { key, modifiers } = parseKey(spec);
-      const init = { bubbles: true, cancelable: true, key, ...modifiers };
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        key,
+        ...modifiers,
+      };
       element.dispatchEvent(new KeyboardEvent('keydown', init));
       element.dispatchEvent(new KeyboardEvent('keyup', init));
     }
   }
 
-  return { pressed: args.key, repeated: args.repeat ?? 1 };
+  return {
+    pressed: args.key,
+    repeated: args.repeat ?? 1,
+  };
 };
 
 const setValue = (field: HTMLInputElement | HTMLTextAreaElement, value: string): void => {
@@ -335,7 +433,8 @@ const isOff = (value: boolean | number | string): boolean => {
   return value === false || value === 0 || value === '' || value === 'false' || value === '0';
 };
 
-export const formInput = (args: { ref: string; value: boolean | number | string }): FormInputResult => {
+export const formInput = (args: { ref: string;
+  value: boolean | number | string; }): FormInputResult => {
   const element = resolveRef(args.ref);
 
   if (element instanceof HTMLSelectElement) {
@@ -354,7 +453,10 @@ export const formInput = (args: { ref: string; value: boolean | number | string 
 
 export const scrollTo = async (ref: string): Promise<ScrolledTo> => {
   const { element } = await place({ ref });
-  return { scrolled: true, ...centreOf(element) };
+  return {
+    scrolled: true,
+    ...centreOf(element),
+  };
 };
 
 const TICK_PX = 100;
@@ -384,13 +486,23 @@ export const scroll = (args: {
   const deltaY = stepY * distance;
 
   if (container === null) {
-    window.scrollBy({ behavior: 'instant', left: deltaX, top: deltaY });
-    return { scrollX: window.scrollX, scrollY: window.scrollY };
+    window.scrollBy({
+      behavior: 'instant',
+      left: deltaX,
+      top: deltaY,
+    });
+    return {
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+    };
   }
 
   container.scrollLeft += deltaX;
   container.scrollTop += deltaY;
-  return { scrollLeft: container.scrollLeft, scrollTop: container.scrollTop };
+  return {
+    scrollLeft: container.scrollLeft,
+    scrollTop: container.scrollTop,
+  };
 };
 
 // The nearest ancestor that can actually move, so a scroll over an inner pane does not move the page.

@@ -45,7 +45,10 @@ export const capture = async (
   }
 
   // captureVisibleTab only captures the focused tab, and the last focused window need not be the one holding it.
-  const [previous] = await browser.tabs.query({ active: true, windowId: tab.windowId });
+  const [previous] = await browser.tabs.query({
+    active: true,
+    windowId: tab.windowId,
+  });
   if (!tab.active) {
     await browser.tabs.update(tab.id, { active: true });
   }
@@ -73,13 +76,23 @@ export const capture = async (
 
 // Stated, not defaulted: every offset and region below is measured against the ratio the page reported.
 const shoot = async (windowId: number, ratio: number): Promise<string> => {
-  return await browser.tabs.captureVisibleTab(windowId, { format: 'png', scale: ratio });
+  return await browser.tabs.captureVisibleTab(windowId, {
+    format: 'png',
+    scale: ratio,
+  });
 };
 
 // Best effort on both edges: a page that cannot answer is still a page worth photographing.
 const showIndicator = async (sessionId: string, tabId: number, visible: boolean): Promise<void> => {
   try {
-    await sendToContent(sessionId, tabId, { args: { tabId, visible }, kind: 'command', tool: 'indicator' });
+    await sendToContent(sessionId, tabId, {
+      args: {
+        tabId,
+        visible,
+      },
+      kind: 'command',
+      tool: 'indicator',
+    });
   }
   catch {
     // No content script, or a page that refused it. The capture proceeds either way.
@@ -100,8 +113,18 @@ const encode = async (
   const [x0 = 0, y0 = 0, x1 = bitmap.width / ratio, y1 = bitmap.height / ratio] = region ?? [];
   const source = clamp(
     region === undefined
-      ? { height: bitmap.height, width: bitmap.width, x: 0, y: 0 }
-      : { height: (y1 - y0) * ratio, width: (x1 - x0) * ratio, x: x0 * ratio, y: y0 * ratio },
+      ? {
+          height: bitmap.height,
+          width: bitmap.width,
+          x: 0,
+          y: 0,
+        }
+      : {
+          height: (y1 - y0) * ratio,
+          width: (x1 - x0) * ratio,
+          x: x0 * ratio,
+          y: y0 * ratio,
+        },
     bitmap,
   );
 
@@ -135,8 +158,15 @@ const encode = async (
 
   const cropped = raw.truncated === true ? ', truncated: the page is taller than 20 screens' : '';
   const parts: Part[] = [
-    { kind: 'text', text: `Screenshot ${String(width)}x${String(height)}${cropped}` },
-    { base64, kind: 'image', mimeType: 'image/jpeg' },
+    {
+      kind: 'text',
+      text: `Screenshot ${String(width)}x${String(height)}${cropped}`,
+    },
+    {
+      base64,
+      kind: 'image',
+      mimeType: 'image/jpeg',
+    },
   ];
   return parts;
 };
@@ -156,11 +186,17 @@ const clamp = (source: Source, bitmap: ImageBitmap): Source => {
 // Steps the quality down until it fits, exactly as Chrome does, rather than failing outright.
 const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
   let quality = INITIAL_QUALITY;
-  let encoded = await blobToBase64(await canvas.convertToBlob({ quality, type: 'image/jpeg' }));
+  let encoded = await blobToBase64(await canvas.convertToBlob({
+    quality,
+    type: 'image/jpeg',
+  }));
 
   while (encoded.length > MAX_BASE64_CHARS && quality > MIN_QUALITY) {
     quality -= QUALITY_STEP;
-    encoded = await blobToBase64(await canvas.convertToBlob({ quality, type: 'image/jpeg' }));
+    encoded = await blobToBase64(await canvas.convertToBlob({
+      quality,
+      type: 'image/jpeg',
+    }));
   }
   return encoded;
 };
@@ -222,7 +258,14 @@ const isMetrics = (value: unknown): value is PageMetrics => {
 
 // Absolute, and internal: the page answers with where it actually landed, which is what gets drawn.
 const scrollTo = async (sessionId: string, tabId: number, y: number): Promise<number> => {
-  const result = await sendToContent(sessionId, tabId, { args: { tabId, y }, kind: 'command', tool: 'scroll_page' });
+  const result = await sendToContent(sessionId, tabId, {
+    args: {
+      tabId,
+      y,
+    },
+    kind: 'command',
+    tool: 'scroll_page',
+  });
   const reached = fieldOf(result, 'scrollY');
   return typeof reached === 'number' ? reached : y;
 };
@@ -239,7 +282,11 @@ const restore = async (sessionId: string, tabId: number, y: number): Promise<voi
 
 // A zero viewport would make the strip count Infinity, and a zero ratio a canvas with no pixels.
 export const readMetrics = async (sessionId: string, tabId: number): Promise<PageMetrics> => {
-  const info = await sendToContent(sessionId, tabId, { args: { tabId }, kind: 'command', tool: 'page_info' });
+  const info = await sendToContent(sessionId, tabId, {
+    args: { tabId },
+    kind: 'command',
+    tool: 'page_info',
+  });
   const metrics = fieldOf(info, 'metrics');
 
   if (!isMetrics(metrics)

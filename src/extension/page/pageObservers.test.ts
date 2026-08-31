@@ -30,7 +30,10 @@ const passedThrough: string[] = [];
 const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
 
 const noContent = (input: RequestInfo | URL): Promise<Response> => {
-  return Promise.resolve(new Response(null, { status: 204, statusText: new Request(input).url }));
+  return Promise.resolve(new Response(null, {
+    status: 204,
+    statusText: new Request(input).url,
+  }));
 };
 
 let respond: (input: RequestInfo | URL) => Promise<Response> = noContent;
@@ -78,7 +81,10 @@ beforeEach(() => {
 
 describe('the bridge itself', () => {
   it('announces itself, tagged, once the page globals are wrapped', () => {
-    expect(onInstall).toEqual([{ kind: 'ready', type: PAGE_BRIDGE }]);
+    expect(onInstall).toEqual([{
+      kind: 'ready',
+      type: PAGE_BRIDGE,
+    }]);
   });
 });
 
@@ -89,7 +95,11 @@ describe('console capture', () => {
     }
 
     expect(entries()).toMatchObject(LEVELS.map((level) => {
-      return { at: expect.any(Number) as number, level, text: `marker-${level}` };
+      return {
+        at: expect.any(Number) as number,
+        level,
+        text: `marker-${level}`,
+      };
     }));
     expect(passedThrough).toContain('warn:marker-warn');
   });
@@ -140,7 +150,10 @@ describe('fetch capture', () => {
   it('resolves a URL object, which has no .url to read', async () => {
     await window.fetch(new URL('https://example.test/api/from-url'));
 
-    expect(entries()).toMatchObject([{ method: 'GET', url: 'https://example.test/api/from-url' }]);
+    expect(entries()).toMatchObject([{
+      method: 'GET',
+      url: 'https://example.test/api/from-url',
+    }]);
   });
 
   it('takes the method from init when the caller passes one', async () => {
@@ -171,7 +184,11 @@ describe('XMLHttpRequest capture', () => {
 
     expect(kinds()).toEqual(['request-start', 'request-end']);
     expect(entries()).toMatchObject([
-      { method: 'PUT', status: 0, url: 'https://example.test/api/xhr' },
+      {
+        method: 'PUT',
+        status: 0,
+        url: 'https://example.test/api/xhr',
+      },
     ]);
   });
 
@@ -206,8 +223,14 @@ describe('XMLHttpRequest capture', () => {
 
     expect(kinds()).toEqual(['request-start', 'request-end', 'request-start', 'request-end']);
     expect(entries()).toMatchObject([
-      { method: 'GET', url: 'https://example.test/api/first' },
-      { method: 'POST', url: 'https://example.test/api/second' },
+      {
+        method: 'GET',
+        url: 'https://example.test/api/first',
+      },
+      {
+        method: 'POST',
+        url: 'https://example.test/api/second',
+      },
     ]);
   });
 });

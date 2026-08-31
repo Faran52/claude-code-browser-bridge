@@ -36,7 +36,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(dir, { force: true, recursive: true });
+  rmSync(dir, {
+    force: true,
+    recursive: true,
+  });
 });
 
 const listeningPort = (http: ReturnType<typeof createHttpServer>): number => {
@@ -97,17 +100,27 @@ describe('isAddressInUse', () => {
 
 describe('becomeLeaderOrFollower', () => {
   it('leads when the port is free', async () => {
-    const http = createHttpServer({ credential: new Credential(dir), port: 0, queue: new CommandQueue() });
+    const http = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: new CommandQueue(),
+    });
     await expect(becomeLeaderOrFollower(http)).resolves.toBe('leader');
     await http.close();
   });
 
   it('follows when another server already holds the port', async () => {
-    const leader = createHttpServer({ credential: new Credential(dir), port: 0, queue: new CommandQueue() });
+    const leader = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: new CommandQueue(),
+    });
     await leader.listen();
 
     const follower = createHttpServer({
-      credential: new Credential(dir), port: listeningPort(leader), queue: new CommandQueue(),
+      credential: new Credential(dir),
+      port: listeningPort(leader),
+      queue: new CommandQueue(),
     });
     await expect(becomeLeaderOrFollower(follower)).resolves.toBe('follower');
 
@@ -131,14 +144,23 @@ describe('becomeLeaderOrFollower', () => {
 describe('createSubmit', () => {
   it('submits straight to its own queue once it has bound the port', async () => {
     const queue = new CommandQueue();
-    const http = createHttpServer({ credential: new Credential(dir), port: 0, queue });
+    const http = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue,
+    });
     const seen: string[] = [];
     queue.attach((seq, command) => {
       seen.push(command.tool);
     });
 
     const { role, submit } = await createSubmit({
-      commandTimeoutMs: 1000, credential: new Credential(dir), http, port: 0, queue, sessionId: 'leader-session',
+      commandTimeoutMs: 1000,
+      credential: new Credential(dir),
+      http,
+      port: 0,
+      queue,
+      sessionId: 'leader-session',
     });
 
     expect(role).toBe('leader');
@@ -150,7 +172,11 @@ describe('createSubmit', () => {
 
   it('forwards to the leader over /call once another server already holds the port', async () => {
     const leaderQueue = new CommandQueue();
-    const leader = createHttpServer({ credential: new Credential(dir), port: 0, queue: leaderQueue });
+    const leader = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: leaderQueue,
+    });
     await leader.listen();
     const port = listeningPort(leader);
     const seen: Command[] = [];
@@ -159,10 +185,18 @@ describe('createSubmit', () => {
     });
 
     const followerQueue = new CommandQueue();
-    const followerHttp = createHttpServer({ credential: new Credential(dir), port, queue: followerQueue });
+    const followerHttp = createHttpServer({
+      credential: new Credential(dir),
+      port,
+      queue: followerQueue,
+    });
 
     const { role, submit } = await createSubmit({
-      commandTimeoutMs: 1000, credential: new Credential(dir), http: followerHttp, port, queue: followerQueue,
+      commandTimeoutMs: 1000,
+      credential: new Credential(dir),
+      http: followerHttp,
+      port,
+      queue: followerQueue,
       sessionId: 'follower-session',
     });
 
@@ -171,10 +205,20 @@ describe('createSubmit', () => {
     await vi.waitFor(() => {
       expect(seen).toHaveLength(1);
     });
-    expect(seen[0]).toMatchObject({ sessionId: 'follower-session', tool: 'read_page' });
+    expect(seen[0]).toMatchObject({
+      sessionId: 'follower-session',
+      tool: 'read_page',
+    });
 
-    leaderQueue.settle({ data: { pageContent: 'ok' }, id: present(seen[0]).id, ok: true });
-    await expect(pending).resolves.toMatchObject({ data: { pageContent: 'ok' }, ok: true });
+    leaderQueue.settle({
+      data: { pageContent: 'ok' },
+      id: present(seen[0]).id,
+      ok: true,
+    });
+    await expect(pending).resolves.toMatchObject({
+      data: { pageContent: 'ok' },
+      ok: true,
+    });
 
     await leader.close();
     await followerHttp.close();
@@ -182,14 +226,26 @@ describe('createSubmit', () => {
 
   it('promotes itself to leader when the leader it was forwarding to is gone', async () => {
     const leaderQueue = new CommandQueue();
-    const leader = createHttpServer({ credential: new Credential(dir), port: 0, queue: leaderQueue });
+    const leader = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: leaderQueue,
+    });
     await leader.listen();
     const port = listeningPort(leader);
 
     const followerQueue = new CommandQueue();
-    const followerHttp = createHttpServer({ credential: new Credential(dir), port, queue: followerQueue });
+    const followerHttp = createHttpServer({
+      credential: new Credential(dir),
+      port,
+      queue: followerQueue,
+    });
     const { submit } = await createSubmit({
-      commandTimeoutMs: 500, credential: new Credential(dir), http: followerHttp, port, queue: followerQueue,
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http: followerHttp,
+      port,
+      queue: followerQueue,
       sessionId: 'follower-session',
     });
 
@@ -222,11 +278,17 @@ describe('createSubmit', () => {
 
     const followerQueue = new CommandQueue();
     const followerHttp = createHttpServer({
-      credential: new Credential(dir), port: stubPort.port, queue: followerQueue,
+      credential: new Credential(dir),
+      port: stubPort.port,
+      queue: followerQueue,
     });
     const { submit } = await createSubmit({
-      commandTimeoutMs: 500, credential: new Credential(dir), http: followerHttp, port: stubPort.port,
-      queue: followerQueue, sessionId: 'follower-session',
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http: followerHttp,
+      port: stubPort.port,
+      queue: followerQueue,
+      sessionId: 'follower-session',
     });
 
     await expect(submit('read_page', {})).rejects.toThrow('something other than a result');
@@ -241,7 +303,11 @@ describe('createSubmit', () => {
 
   it('fails when a network failure cannot be resolved by promoting', async () => {
     const leaderQueue = new CommandQueue();
-    const leader = createHttpServer({ credential: new Credential(dir), port: 0, queue: leaderQueue });
+    const leader = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: leaderQueue,
+    });
     await leader.listen();
     const port = listeningPort(leader);
 
@@ -257,7 +323,11 @@ describe('createSubmit', () => {
 
     const followerQueue = new CommandQueue();
     const { submit } = await createSubmit({
-      commandTimeoutMs: 500, credential: new Credential(dir), http: stuckHttp, port, queue: followerQueue,
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http: stuckHttp,
+      port,
+      queue: followerQueue,
       sessionId: 'follower-session',
     });
 

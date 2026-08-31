@@ -169,7 +169,10 @@ describe('installOptionsPage', () => {
   });
 
   it('sorts allowed sites and removes one from its labelled row', async () => {
-    setPaired({ 'https://z.test': 'allow', 'https://a.test': 'allow' });
+    setPaired({
+      'https://z.test': 'allow',
+      'https://a.test': 'allow',
+    });
     browserFake.granted.add('https://z.test/*');
     browserFake.granted.add('https://a.test/*');
 
@@ -303,7 +306,10 @@ describe('installOptionsPage', () => {
     const writeText = vi.fn(() => {
       return Promise.resolve();
     });
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
     await installOptionsPage();
 
     click('#copyCommand');
@@ -317,9 +323,11 @@ describe('installOptionsPage', () => {
   it('reports when the clipboard is unavailable', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: vi.fn(() => {
-        return Promise.reject(new Error('blocked'));
-      }) },
+      value: {
+        writeText: vi.fn(() => {
+          return Promise.reject(new Error('blocked'));
+        }),
+      },
     });
     await installOptionsPage();
 

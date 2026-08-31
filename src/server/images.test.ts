@@ -23,10 +23,21 @@ const PNG = Buffer.from('a tiny picture').toString('base64');
 
 const shot = (base64 = PNG): Result => {
   const parts: Part[] = [
-    { kind: 'text', text: 'Screenshot 800x600' },
-    { base64, kind: 'image', mimeType: 'image/jpeg' },
+    {
+      kind: 'text',
+      text: 'Screenshot 800x600',
+    },
+    {
+      base64,
+      kind: 'image',
+      mimeType: 'image/jpeg',
+    },
   ];
-  return { data: parts, id: 'c1', ok: true };
+  return {
+    data: parts,
+    id: 'c1',
+    ok: true,
+  };
 };
 
 const screenshotDir = join(homedir(), '.claude-firefox', 'screenshots');
@@ -36,7 +47,10 @@ let resolve: ReturnType<typeof createImageStore>['resolve'];
 
 beforeEach(() => {
   ({ remember, resolve } = createImageStore());
-  rmSync(screenshotDir, { force: true, recursive: true });
+  rmSync(screenshotDir, {
+    force: true,
+    recursive: true,
+  });
 });
 
 describe('remember', () => {
@@ -51,7 +65,11 @@ describe('remember', () => {
     const result = remember(shot(), false);
 
     expect(result).toMatchObject({
-      data: [{ kind: 'text' }, { base64: PNG, kind: 'image', mimeType: 'image/jpeg' }],
+      data: [{ kind: 'text' }, {
+        base64: PNG,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      }],
     });
   });
 
@@ -63,12 +81,23 @@ describe('remember', () => {
   });
 
   it('passes a failed result straight through', () => {
-    const failure: Result = { error: { code: 'TIMEOUT', message: 'too slow' }, id: 'c1', ok: false };
+    const failure: Result = {
+      error: {
+        code: 'TIMEOUT',
+        message: 'too slow',
+      },
+      id: 'c1',
+      ok: false,
+    };
     expect(remember(failure, false)).toBe(failure);
   });
 
   it('passes a result carrying no image straight through', () => {
-    const plain: Result = { data: { output: 'Clicked' }, id: 'c1', ok: true };
+    const plain: Result = {
+      data: { output: 'Clicked' },
+      id: 'c1',
+      ok: true,
+    };
     expect(remember(plain, false)).toBe(plain);
   });
 
@@ -83,10 +112,21 @@ describe('remember', () => {
 
   it('writes a png with a png extension', () => {
     const parts: Part[] = [
-      { kind: 'text', text: 'Screenshot' },
-      { base64: PNG, kind: 'image', mimeType: 'image/png' },
+      {
+        kind: 'text',
+        text: 'Screenshot',
+      },
+      {
+        base64: PNG,
+        kind: 'image',
+        mimeType: 'image/png',
+      },
     ];
-    const result = remember({ data: parts, id: 'c1', ok: true }, true);
+    const result = remember({
+      data: parts,
+      id: 'c1',
+      ok: true,
+    }, true);
 
     expect(JSON.stringify(result.ok ? result.data : result)).toContain('.png');
   });
@@ -143,7 +183,14 @@ const pathOf = (result: Result): string => {
 
 describe('writeGif', () => {
   const encoded = (frames: JsonValue = 3): Result => {
-    return { data: { base64: Buffer.from('GIF89a').toString('base64'), frames }, id: 'g1', ok: true };
+    return {
+      data: {
+        base64: Buffer.from('GIF89a').toString('base64'),
+        frames,
+      },
+      id: 'g1',
+      ok: true,
+    };
   };
 
   it('writes the bytes and reports the path rather than downloading', () => {
@@ -182,19 +229,34 @@ describe('writeGif', () => {
   });
 
   it('passes a failed result through', () => {
-    const failure: Result = { error: { code: 'NOT_FOUND', message: 'nothing recorded' }, id: 'g1', ok: false };
+    const failure: Result = {
+      error: {
+        code: 'NOT_FOUND',
+        message: 'nothing recorded',
+      },
+      id: 'g1',
+      ok: false,
+    };
     expect(writeGif(failure, undefined)).toBe(failure);
   });
 
   it('passes a result with no bytes through', () => {
-    const plain: Result = { data: { output: 'Recording started' }, id: 'g1', ok: true };
+    const plain: Result = {
+      data: { output: 'Recording started' },
+      id: 'g1',
+      ok: true,
+    };
     expect(writeGif(plain, undefined)).toBe(plain);
   });
 });
 
 describe('a gif result with nothing in it', () => {
   it('passes a null payload through', () => {
-    const empty: Result = { data: null, id: 'g1', ok: true };
+    const empty: Result = {
+      data: null,
+      id: 'g1',
+      ok: true,
+    };
     expect(writeGif(empty, undefined)).toBe(empty);
   });
 });

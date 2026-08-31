@@ -12,7 +12,8 @@ export interface TreeOptions {
 
 export interface Tree extends JsonObject {
   pageContent: string;
-  viewport: { height: number; width: number };
+  viewport: { height: number;
+    width: number; };
 }
 
 interface Walk {
@@ -336,7 +337,8 @@ const optionLines = (element: HTMLSelectElement, depth: number): string[] => {
 
 const ELEMENT_CAP = 10_000;
 
-const walkFrom = (root: Element, walk: Walk): { lines: string[]; capped: boolean } => {
+const walkFrom = (root: Element, walk: Walk): { lines: string[];
+  capped: boolean; } => {
   const lines: string[] = [];
 
   const visit = (element: Element, depth: number, isRoot: boolean): void => {
@@ -365,7 +367,10 @@ const walkFrom = (root: Element, walk: Walk): { lines: string[]; capped: boolean
   };
 
   visit(root, 0, true);
-  return { capped: lines.length >= ELEMENT_CAP, lines };
+  return {
+    capped: lines.length >= ELEMENT_CAP,
+    lines,
+  };
 };
 
 const DEFAULT_DEPTH = 15;
@@ -394,7 +399,10 @@ export const readPage = (doc: Document, options: TreeOptions = {}): Tree => {
   }
 
   const view = doc.defaultView;
-  const viewport = { height: view?.innerHeight ?? 0, width: view?.innerWidth ?? 0 };
+  const viewport = {
+    height: view?.innerHeight ?? 0,
+    width: view?.innerWidth ?? 0,
+  };
   const focused = options.refId !== undefined;
   const walk: Walk = {
     filter: options.filter ?? 'all',
@@ -404,7 +412,10 @@ export const readPage = (doc: Document, options: TreeOptions = {}): Tree => {
 
   const root = options.refId === undefined ? doc.querySelector('body') : resolveRef(options.refId);
   if (root === null) {
-    return { pageContent: '', viewport };
+    return {
+      pageContent: '',
+      viewport,
+    };
   }
 
   const { capped, lines } = walkFrom(root, walk);

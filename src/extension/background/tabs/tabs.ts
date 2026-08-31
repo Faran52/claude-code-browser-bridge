@@ -21,7 +21,10 @@ export const resolveTab = async (tabId?: number): Promise<IdentifiedTab> => {
   if (id === undefined) {
     throw new CommandFailure('TAB_GONE', 'Tab has no id.');
   }
-  return { ...tab, id };
+  return {
+    ...tab,
+    id,
+  };
 };
 
 export const resolveAllowedTab = async (sessionId: string, tabId?: number): Promise<AllowedTab> => {
@@ -31,7 +34,10 @@ export const resolveAllowedTab = async (sessionId: string, tabId?: number): Prom
     throw new CommandFailure('TAB_GONE', 'Tab has no URL.');
   }
   await assertAllowedInteractive(tab.url);
-  return { ...tab, url: tab.url };
+  return {
+    ...tab,
+    url: tab.url,
+  };
 };
 
 const tabById = async (tabId: number): Promise<browser.tabs.Tab> => {
@@ -44,7 +50,10 @@ const tabById = async (tabId: number): Promise<browser.tabs.Tab> => {
 };
 
 const activeTab = async (): Promise<browser.tabs.Tab> => {
-  const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+  const [active] = await browser.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
   if (active === undefined) {
     throw new CommandFailure('TAB_GONE', 'No active tab in the current window.');
   }

@@ -21,7 +21,8 @@ import type { Controls, FakeEventSource } from '@mocks/index';
 
 let browserFake: Controls;
 let streams: FakeEventSource[];
-let posted: { body: JsonValue; url: string }[];
+let posted: { body: JsonValue;
+  url: string; }[];
 let statuses: number[];
 
 const load = async (): Promise<typeof import('./connection')> => {
@@ -29,7 +30,10 @@ const load = async (): Promise<typeof import('./connection')> => {
   return await import('./connection');
 };
 
-const SETTINGS = { port: 8765, token: 'tok' };
+const SETTINGS = {
+  port: 8765,
+  token: 'tok',
+};
 
 beforeEach(() => {
   browserFake = installBrowserFake();
@@ -37,7 +41,10 @@ beforeEach(() => {
   posted = [];
   statuses = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: { body?: string }) => {
-    posted.push({ body: JSON.parse(init?.body ?? 'null') as JsonValue, url });
+    posted.push({
+      body: JSON.parse(init?.body ?? 'null') as JsonValue,
+      url,
+    });
     return Promise.resolve(new Response(null, { status: statuses.shift() ?? 200 }));
   }));
 });
@@ -52,7 +59,10 @@ describe('connect', () => {
   it('opens the stream with the token in the query, since EventSource has no header API', async () => {
     const { connect, isConnected } = await load();
 
-    connect({ port: 9000, token: 'a b/c' });
+    connect({
+      port: 9000,
+      token: 'a b/c',
+    });
 
     expect(streams).toHaveLength(1);
     expect(streams[0]?.url).toBe('http://127.0.0.1:9000/events?token=a%20b%2Fc');
@@ -100,14 +110,22 @@ describe('connect', () => {
 
     streams[0]?.emit(
       'message',
-      JSON.stringify({ args: {}, id: 'm1', sessionId: 'session-1', tool: 'tabs_context_mcp' }),
+      JSON.stringify({
+        args: {},
+        id: 'm1',
+        sessionId: 'session-1',
+        tool: 'tabs_context_mcp',
+      }),
     );
     await vi.waitFor(() => {
       expect(posted).toHaveLength(1);
     });
 
     expect(posted[0]?.url).toBe('http://127.0.0.1:8765/result');
-    expect(posted[0]?.body).toMatchObject({ id: 'm1', ok: true });
+    expect(posted[0]?.body).toMatchObject({
+      id: 'm1',
+      ok: true,
+    });
   });
 
   it('runs a burst of commands one at a time, so a click cannot overtake a type', async () => {
@@ -115,7 +133,12 @@ describe('connect', () => {
     connect(SETTINGS);
 
     for (const id of ['a', 'b', 'c']) {
-      streams[0]?.emit('message', JSON.stringify({ args: {}, id, sessionId: 'session-1', tool: 'tabs_context_mcp' }));
+      streams[0]?.emit('message', JSON.stringify({
+        args: {},
+        id,
+        sessionId: 'session-1',
+        tool: 'tabs_context_mcp',
+      }));
     }
     await vi.waitFor(() => {
       expect(posted).toHaveLength(3);
@@ -170,7 +193,12 @@ describe('handle', () => {
 
   it('re-sends a stored result instead of running the command a second time', async () => {
     const { handle } = await load();
-    const command = JSON.stringify({ args: {}, id: 'r1', sessionId: 'session-1', tool: 'tabs_context_mcp' });
+    const command = JSON.stringify({
+      args: {},
+      id: 'r1',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    });
     await handle(command, SETTINGS);
     vi.mocked(browser.tabs.query).mockClear();
 
@@ -183,7 +211,12 @@ describe('handle', () => {
 
   it('drops a duplicate that arrives while the first is still in flight', async () => {
     const { handle } = await load();
-    const command = JSON.stringify({ args: {}, id: 'r2', sessionId: 'session-1', tool: 'tabs_context_mcp' });
+    const command = JSON.stringify({
+      args: {},
+      id: 'r2',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    });
 
     await Promise.all([handle(command, SETTINGS), handle(command, SETTINGS)]);
 
@@ -194,7 +227,12 @@ describe('handle', () => {
     const { handle } = await load();
     vi.mocked(fetch).mockRejectedValueOnce(new Error('connection refused'));
 
-    const command = JSON.stringify({ args: {}, id: 'r3', sessionId: 'session-1', tool: 'tabs_context_mcp' });
+    const command = JSON.stringify({
+      args: {},
+      id: 'r3',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    });
     await expect(handle(command, SETTINGS)).resolves.toBeUndefined();
   });
 
@@ -202,17 +240,31 @@ describe('handle', () => {
     const { handle } = await load();
     statuses = [413];
 
-    await handle(JSON.stringify({ args: {}, id: 'r4', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
+    await handle(JSON.stringify({
+      args: {},
+      id: 'r4',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    }), SETTINGS);
 
     expect(posted).toHaveLength(2);
-    expect(posted[1]?.body).toMatchObject({ error: { code: 'SCRIPT_ERROR' }, id: 'r4', ok: false });
+    expect(posted[1]?.body).toMatchObject({
+      error: { code: 'SCRIPT_ERROR' },
+      id: 'r4',
+      ok: false,
+    });
   });
 
   it('does not answer a refused failure with another one, which would never settle', async () => {
     const { handle } = await load();
     statuses = [413];
 
-    await handle(JSON.stringify({ args: {}, id: 'r5', sessionId: 'session-1', tool: 'not_a_tool' }), SETTINGS);
+    await handle(JSON.stringify({
+      args: {},
+      id: 'r5',
+      sessionId: 'session-1',
+      tool: 'not_a_tool',
+    }), SETTINGS);
 
     expect(posted).toHaveLength(1);
   });
@@ -237,7 +289,10 @@ describe('loadSettings', () => {
     browserFake.local.set('port', 9100);
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toEqual({ port: 9100, token: 'stored' });
+    await expect(loadSettings()).resolves.toEqual({
+      port: 9100,
+      token: 'stored',
+    });
   });
 
   it.each([
@@ -253,7 +308,10 @@ describe('loadSettings', () => {
     }
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toEqual({ port: 8765, token: 'stored' });
+    await expect(loadSettings()).resolves.toEqual({
+      port: 8765,
+      token: 'stored',
+    });
   });
 });
 
@@ -299,7 +357,11 @@ describe('ensureConnected', () => {
   });
 
   it('adopts the connection details from the native host and stores them', async () => {
-    browserFake.nativeReply = { ok: true, port: 9200, token: 'from-host' };
+    browserFake.nativeReply = {
+      ok: true,
+      port: 9200,
+      token: 'from-host',
+    };
     const { ensureConnected } = await load();
 
     await ensureConnected();
@@ -370,10 +432,27 @@ describe('a command whose handling throws', () => {
     const { handle } = await load();
     vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce(new Error('storage gone'));
 
-    await handle(JSON.stringify({ args: {}, id: 'boom', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
-    await handle(JSON.stringify({ args: {}, id: 'after', sessionId: 'session-1', tool: 'tabs_context_mcp' }), SETTINGS);
+    await handle(JSON.stringify({
+      args: {},
+      id: 'boom',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    }), SETTINGS);
+    await handle(JSON.stringify({
+      args: {},
+      id: 'after',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    }), SETTINGS);
 
-    expect(posted[0]?.body).toMatchObject({ error: { code: 'SCRIPT_ERROR' }, id: 'boom', ok: false });
-    expect(posted[1]?.body).toMatchObject({ id: 'after', ok: true });
+    expect(posted[0]?.body).toMatchObject({
+      error: { code: 'SCRIPT_ERROR' },
+      id: 'boom',
+      ok: false,
+    });
+    expect(posted[1]?.body).toMatchObject({
+      id: 'after',
+      ok: true,
+    });
   });
 });
