@@ -3,7 +3,7 @@
   "enabledPlugins": {
     "context7@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
-    "linteljs@claude-mods": true
+    "linteljs@linteljs": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
@@ -12,10 +12,10 @@
         "repo": "anthropics/claude-plugins-official"
       }
     },
-    "claude-mods": {
+    "linteljs": {
       "source": {
         "source": "github",
-        "repo": "Faran52/claude-mods"
+        "repo": "Faran52/linteljs"
       }
     }
   }
