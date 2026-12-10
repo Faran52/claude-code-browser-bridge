@@ -5,7 +5,7 @@ const config = await defineConfig({
   vitest: true,
   html: true,
   resolver: { conditionNames: ['import', 'require', 'node', 'default'] },
-  ignores: ['dist/**', 'coverage/**', '.claude/**', '.agents/**', 'plugins/linteljs/**'],
+  ignores: ['dist/**', 'coverage/**', '.claude/**'],
   aliases: {
     '@components/*': './src/components/*',
     '@ui/*': './src/components/ui/*',

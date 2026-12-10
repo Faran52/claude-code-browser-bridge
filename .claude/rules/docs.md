@@ -1,7 +1,6 @@
 ---
 paths:
   - "CLAUDE.md"
-  - "AGENTS.md"
   - "CONTRIBUTING.md"
   - "README.md"
   - ".claude/**/*.md"
