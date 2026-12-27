@@ -207,8 +207,8 @@ describe('the add-on in Firefox', () => {
       text: '12.5',
     });
 
-    const page = await onTab('read_page', { filter: 'all' });
-    expect(page).toContain('12.5');
+    const text = await onTab('get_page_text');
+    expect(text).toContain('amount 12.5');
   });
 
   it('types into a rich editor without flattening it', async () => {

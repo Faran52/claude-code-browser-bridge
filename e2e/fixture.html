@@ -37,6 +37,7 @@
         <script>
             const log = document.querySelector('#log');
             const note = (text) => { log.textContent += ` ${text};`; };
+            document.querySelector('#amount').addEventListener('input', (event) => { note(`amount ${event.target.value}`); });
             document.querySelector('#press').addEventListener('click', () => { note('clicked'); });
             document.querySelector('#press').addEventListener('dblclick', () => { note('double'); });
             document.querySelector('#target').addEventListener('click', () => { note('target hit'); });
