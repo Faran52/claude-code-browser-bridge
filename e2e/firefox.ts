@@ -42,7 +42,6 @@ export const startFirefox = async (home: string, port: number): Promise<Firefox>
   const browser = spawn(process.env.FIREFOX_BINARY ?? 'firefox', [
     '--headless',
     '--marionette',
-    '--remote-allow-system-access',
     '--no-remote',
     '--profile',
     profile,
@@ -50,6 +49,8 @@ export const startFirefox = async (home: string, port: number): Promise<Firefox>
     env: {
       ...process.env,
       HOME: home,
+      // Reading which sites were granted, and suspending the background page, are privileged.
+      MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
     },
     stdio: 'ignore',
   });
