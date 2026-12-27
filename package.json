@@ -46,6 +46,7 @@
     "start": "web-ext run --source-dir dist --no-reload",
     "lint:css": "stylelint \"src/**/*.css\" --allow-empty-input",
     "test:coverage": "vitest run --coverage",
+    "test:firefox": "pnpm build && vitest run --config vitest.firefox.config.ts",
     "prepack": "pnpm build",
     "prepare": "husky",
     "lint:types": "node scripts/checkBannedPatterns.ts src",

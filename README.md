@@ -209,14 +209,15 @@ a page, and hides credentials in the network request URLs it lists. There is no 
 ```sh
 pnpm check   # lint + typecheck + build + test
 pnpm start   # load dist/ in a scratch Firefox profile
+pnpm test:firefox   # drive the add-on in a throwaway headless Firefox
 ```
 
 Tests run the real server as a subprocess and speak real MCP over stdio against a real SSE stream —
 everything between Claude Code and the browser is exercised, with only Firefox simulated.
 
-The current build has no recorded successful run against a real Firefox. Before release, manually
-check native messaging and pairing, the permission prompt inside the toolbar click, event-page
-suspension and wakeup, synthetic input on real sites, and screenshot coordinates on a retina display.
+CI also loads the add-on into a real headless Firefox at twice the pixel density and checks pairing, the
+permission prompts, input, screenshot coordinates and event-page suspension. Before release, manually
+check the permission prompt inside the toolbar click, and synthetic input on real sites.
 `web-ext lint` validates the package statically; it does not load the extension.
 
 ## Known limitations
@@ -241,7 +242,8 @@ suspension and wakeup, synthetic input on real sites, and screenshot coordinates
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.
-- **No browser e2e yet.** Firefox-specific behavior still requires the manual checks above.
+- **The browser test is headless.** `pnpm test:firefox` covers pairing, permissions, input, screenshots
+  and suspension on a local page. Real sites and the look of the prompts still need the manual checks above.
 
 ## Licence
 MIT.

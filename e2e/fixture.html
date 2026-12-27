@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>Fixture</title>
+        <style>
+            #target { position: fixed; top: 300px; left: 500px; width: 24px; height: 24px; padding: 0; }
+            #tall { height: 3000px; }
+        </style>
+    </head>
+    <body>
+        <h1>Fixture</h1>
+        <input
+            id="amount"
+            type="number"
+            aria-label="Amount"
+        >
+        <input
+            id="agree"
+            type="checkbox"
+            aria-label="Agree"
+        >
+        <div
+            id="editor"
+            contenteditable="true"
+            role="textbox"
+            aria-label="Editor"
+        ><b>bold</b> text</div>
+        <button id="press" type="button">Press</button>
+        <button
+            id="target"
+            type="button"
+            aria-label="Target"
+        ></button>
+        <p id="log"></p>
+        <div id="tall"></div>
+        <script>
+            const log = document.querySelector('#log');
+            const note = (text) => { log.textContent += ` ${text};`; };
+            document.querySelector('#press').addEventListener('click', () => { note('clicked'); });
+            document.querySelector('#press').addEventListener('dblclick', () => { note('double'); });
+            document.querySelector('#target').addEventListener('click', () => { note('target hit'); });
+            document.querySelector('#agree').addEventListener('click', (event) => { note(`agreed ${event.target.checked}`); });
+        </script>
+    </body>
+</html>

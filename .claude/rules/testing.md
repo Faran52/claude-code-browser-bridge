@@ -38,7 +38,7 @@ paths:
 
 ## What no test covers
 
-No automated test loads the extension into Firefox. Native messaging, `permissions.request()` inside
-a user gesture, synthetic input against a real site, and coordinate accuracy on a retina display are
-all checked by hand before a release, as listed in `README.md`. The suite proves the logic; it proves
-nothing about the browser.
+`pnpm check` never loads the extension into Firefox. The `firefox` CI job does, through `e2e/`: pairing,
+`permissions.request()` behind a real click, input on a local page and coordinates at twice the pixel
+density. Real sites and the look of the prompts are checked by hand before a release, as listed in
+`README.md`. The unit suite proves the logic; it proves nothing about the browser.
