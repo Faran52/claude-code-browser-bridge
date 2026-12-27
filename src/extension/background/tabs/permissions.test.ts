@@ -7,7 +7,11 @@ import {
   vi,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
+import {
+  type Controls,
+  installBrowserFake,
+  uninstallBrowserFake,
+} from '@mocks/index';
 
 import {
   assertAllowedInteractive,
@@ -15,8 +19,6 @@ import {
   matchesPattern,
   originOf,
 } from './permissions';
-
-import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -31,52 +33,72 @@ afterEach(() => {
 
 describe('matchesPattern', () => {
   it('treats a bare domain as the whole domain', () => {
-    expect(matchesPattern('example.com', 'https://example.com/')).toBe(true);
-    expect(matchesPattern('example.com', 'https://example.com/deep/path')).toBe(true);
-    expect(matchesPattern('example.com', 'https://other.com/')).toBe(false);
+    const isMatch = matchesPattern('example.com', 'https://example.com/');
+    expect(isMatch).toBe(true);
+    const exampleComMatchesPatternResult = matchesPattern('example.com', 'https://example.com/deep/path');
+    expect(exampleComMatchesPatternResult).toBe(true);
+    const nextIsMatch = matchesPattern('example.com', 'https://other.com/');
+    expect(nextIsMatch).toBe(false);
   });
 
   it('ignores scheme, www and case on both sides', () => {
-    expect(matchesPattern('HTTPS://WWW.Example.com', 'http://example.com/x')).toBe(true);
-    expect(matchesPattern('example.com', 'https://www.EXAMPLE.com/X')).toBe(true);
+    const isMatch = matchesPattern('HTTPS://WWW.Example.com', 'http://example.com/x');
+    expect(isMatch).toBe(true);
+    const exampleComMatchesPatternResult = matchesPattern('example.com', 'https://www.EXAMPLE.com/X');
+    expect(exampleComMatchesPatternResult).toBe(true);
   });
 
   it('honours a path prefix', () => {
-    expect(matchesPattern('github.com/myorg/*', 'https://github.com/myorg/repo')).toBe(true);
-    expect(matchesPattern('github.com/myorg/*', 'https://github.com/other/repo')).toBe(false);
+    const isMatch = matchesPattern('github.com/myorg/*', 'https://github.com/myorg/repo');
+    expect(isMatch).toBe(true);
+    const githubComMyorgMatchesPatternResult = matchesPattern('github.com/myorg/*', 'https://github.com/other/repo');
+    expect(githubComMyorgMatchesPatternResult).toBe(false);
   });
 
   it('expands * to any run of characters', () => {
-    expect(matchesPattern('*.internal.corp', 'https://wiki.internal.corp/page')).toBe(true);
-    expect(matchesPattern('example.com/a*z', 'https://example.com/abcz')).toBe(true);
-    expect(matchesPattern('example.com/a*z', 'https://example.com/abcy')).toBe(false);
+    const isMatch = matchesPattern('*.internal.corp', 'https://wiki.internal.corp/page');
+    expect(isMatch).toBe(true);
+    const nextIsMatch = matchesPattern('example.com/a*z', 'https://example.com/abcz');
+    expect(nextIsMatch).toBe(true);
+    const laterIsMatch = matchesPattern('example.com/a*z', 'https://example.com/abcy');
+    expect(laterIsMatch).toBe(false);
   });
 
   it('does not let a dot in the pattern act as a wildcard', () => {
-    expect(matchesPattern('example.com', 'https://examplexcom.evil.tld/')).toBe(false);
+    const isMatch = matchesPattern('example.com', 'https://examplexcom.evil.tld/');
+    expect(isMatch).toBe(false);
   });
 
   it('ignores query and hash', () => {
-    expect(matchesPattern('example.com/page', 'https://example.com/page?q=1#frag')).toBe(true);
+    const isMatch = matchesPattern('example.com/page', 'https://example.com/page?q=1#frag');
+    expect(isMatch).toBe(true);
   });
 
   it('rejects an unparseable url or an empty pattern', () => {
-    expect(matchesPattern('example.com', 'not a url')).toBe(false);
-    expect(matchesPattern('   ', 'https://example.com/')).toBe(false);
+    const isMatch = matchesPattern('example.com', 'not a url');
+    expect(isMatch).toBe(false);
+    const nextIsMatch = matchesPattern('   ', 'https://example.com/');
+    expect(nextIsMatch).toBe(false);
   });
 });
 
 describe('originOf', () => {
   it('keeps http and https only', () => {
-    expect(originOf('https://example.com/a/b?c=1')).toBe('https://example.com');
-    expect(originOf('http://localhost:3000/x')).toBe('http://localhost:3000');
+    const origin = originOf('https://example.com/a/b?c=1');
+    expect(origin).toBe('https://example.com');
+    const httpLocalhostXOrigin = originOf('http://localhost:3000/x');
+    expect(httpLocalhostXOrigin).toBe('http://localhost:3000');
   });
 
   it('refuses schemes an extension has no business driving', () => {
-    expect(originOf('about:config')).toBeNull();
-    expect(originOf('file:///etc/passwd')).toBeNull();
-    expect(originOf('javascript:alert(1)')).toBeNull();
-    expect(originOf('nonsense')).toBeNull();
+    const aboutConfigOrigin = originOf('about:config');
+    expect(aboutConfigOrigin).toBeNull();
+    const fileEtcPasswdOrigin = originOf('file:///etc/passwd');
+    expect(fileEtcPasswdOrigin).toBeNull();
+    const javascriptAlertOrigin = originOf('javascript:alert(1)');
+    expect(javascriptAlertOrigin).toBeNull();
+    const nonsenseOrigin = originOf('nonsense');
+    expect(nonsenseOrigin).toBeNull();
   });
 });
 
@@ -86,13 +108,15 @@ describe('assertAllowedInteractive', () => {
   it('succeeds once the popup answers allow', async () => {
     browserFake.promptDecision = 'allow';
 
-    await expect(assertAllowedInteractive(URL)).resolves.toBeUndefined();
+    const permission = assertAllowedInteractive(URL);
+    await expect(permission).resolves.toBeUndefined();
   });
 
   it('throws the standard message once the popup declines', async () => {
     browserFake.promptDecision = 'decline';
 
-    await expect(assertAllowedInteractive(URL)).rejects.toThrow(/has not been approved/);
+    const permission = assertAllowedInteractive(URL);
+    await expect(permission).rejects.toThrow(/has not been approved/);
   });
 
   it('reuses one popup for two calls racing on the same origin', async () => {
@@ -107,8 +131,10 @@ describe('assertAllowedInteractive', () => {
     vi.useFakeTimers();
     browserFake.promptDecision = 'silent';
 
+    const permission = assertAllowedInteractive(URL);
+
     await Promise.all([
-      expect(assertAllowedInteractive(URL)).rejects.toThrow(/has not been approved/),
+      expect(permission).rejects.toThrow(/has not been approved/),
       vi.advanceTimersByTimeAsync(30_000),
     ]);
 
@@ -118,12 +144,15 @@ describe('assertAllowedInteractive', () => {
 
   it('has nothing to close if the timeout fires before the window finishes opening', async () => {
     vi.useFakeTimers();
+
     vi.mocked(browser.windows.create).mockReturnValueOnce(new Promise(() => {
       return undefined;
     }));
 
+    const permission = assertAllowedInteractive(URL);
+
     await Promise.all([
-      expect(assertAllowedInteractive(URL)).rejects.toThrow(/has not been approved/),
+      expect(permission).rejects.toThrow(/has not been approved/),
       vi.advanceTimersByTimeAsync(30_000),
     ]);
 
@@ -136,8 +165,10 @@ describe('assertAllowedInteractive', () => {
     browserFake.promptDecision = 'silent';
     vi.mocked(browser.windows.remove).mockRejectedValueOnce(new Error('no such window'));
 
+    const permission = assertAllowedInteractive(URL);
+
     await Promise.all([
-      expect(assertAllowedInteractive(URL)).rejects.toThrow(/has not been approved/),
+      expect(permission).rejects.toThrow(/has not been approved/),
       vi.advanceTimersByTimeAsync(30_000),
     ]);
 
@@ -147,7 +178,8 @@ describe('assertAllowedInteractive', () => {
   it('denies when the popup window itself fails to open', async () => {
     vi.mocked(browser.windows.create).mockRejectedValueOnce(new Error('no such window'));
 
-    await expect(assertAllowedInteractive(URL)).rejects.toThrow(/has not been approved/);
+    const permission = assertAllowedInteractive(URL);
+    await expect(permission).rejects.toThrow(/has not been approved/);
   });
 
   it('ignores an answer meant for a different origin', async () => {
@@ -157,7 +189,8 @@ describe('assertAllowedInteractive', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     browserFake.promptDecision = 'allow';
-    await expect(assertAllowedInteractive('https://elsewhere.test/')).resolves.toBeUndefined();
+    const permission = assertAllowedInteractive('https://elsewhere.test/');
+    await expect(permission).resolves.toBeUndefined();
 
     await Promise.all([
       expect(mine).rejects.toThrow(/has not been approved/),
@@ -170,14 +203,16 @@ describe('assertAllowedInteractive', () => {
   it('never prompts for an origin already decided, even a denied one', async () => {
     browserFake.local.set('originPolicy', { 'https://example.com': 'deny' });
 
-    await expect(assertAllowedInteractive(URL)).rejects.toThrow(/was denied/);
+    const permission = assertAllowedInteractive(URL);
+    await expect(permission).rejects.toThrow(/was denied/);
     expect(browser.windows.create).not.toHaveBeenCalled();
   });
 
   it('never prompts for an origin already covered by a broader grant such as Allow all sites', async () => {
     browserFake.granted.add('https://example.com/*');
 
-    await expect(assertAllowedInteractive(URL)).resolves.toBeUndefined();
+    const permission = assertAllowedInteractive(URL);
+    await expect(permission).resolves.toBeUndefined();
     expect(browser.windows.create).not.toHaveBeenCalled();
   });
 });
@@ -186,6 +221,7 @@ describe('decide', () => {
   it('treats an origin already granted through a broader permission as allow with no stored policy', async () => {
     browserFake.granted.add('https://example.com/*');
 
-    await expect(decide('https://example.com/page')).resolves.toBe('allow');
+    const decision = decide('https://example.com/page');
+    await expect(decision).resolves.toBe('allow');
   });
 });

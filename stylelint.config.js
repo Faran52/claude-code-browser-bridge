@@ -3,6 +3,9 @@ const config = {
     'stylelint-config-standard',
     'stylelint-config-recess-order',
   ],
+  rules: {
+    'import-notation': 'string',
+  },
   overrides: [
     {
       files: ['**/*.module.css'],

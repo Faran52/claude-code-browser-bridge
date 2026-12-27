@@ -1,9 +1,7 @@
-import { CommandFailure } from '@lib/protocol';
+import { CommandFailure, type JsonObject } from '@lib/protocol';
 
 import { isVisible } from './accessibilityTree';
 import { inFlightCount, quietSince } from './observers';
-
-import type { JsonObject } from '@lib/protocol';
 
 export interface Waited extends JsonObject {
   waited: true;
@@ -17,6 +15,13 @@ export interface WaitArgs {
   timeoutMs?: number | undefined;
 }
 
+interface Conditions {
+  met: () => boolean;
+  name: string;
+}
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+
 const POLL_MS = 100;
 const NETWORK_QUIET_MS = 500;
 
@@ -28,19 +33,20 @@ const checked = (selector: string): string => {
   catch {
     throw new CommandFailure('INVALID_ARGS', `${selector} is not a valid CSS selector.`);
   }
+
   return selector;
 };
 
 // Conditions compose: element *and* network idle waits for both.
 export const waitFor = async (args: WaitArgs): Promise<Waited> => {
-  const timeoutMs = args.timeoutMs ?? 10_000;
+  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
 
-  const conditions: { met: () => boolean;
-    name: string; }[] = [];
+  const conditions: Conditions[] = [];
 
   if (args.element !== undefined) {
     const selector = checked(args.element);
+
     conditions.push({
       met: () => {
         const found = document.querySelector(selector);
@@ -52,6 +58,7 @@ export const waitFor = async (args: WaitArgs): Promise<Waited> => {
 
   if (args.gone !== undefined) {
     const selector = checked(args.gone);
+
     conditions.push({
       met: () => {
         const found = document.querySelector(selector);
@@ -63,6 +70,7 @@ export const waitFor = async (args: WaitArgs): Promise<Waited> => {
 
   if (args.text !== undefined) {
     const needle = args.text;
+
     conditions.push({
       met: () => {
         return document.body.innerText.includes(needle);
@@ -85,20 +93,25 @@ export const waitFor = async (args: WaitArgs): Promise<Waited> => {
   }
 
   while (Date.now() < deadline) {
-    if (conditions.every((condition) => {
-      return condition.met();
-    })) {
-      return { waited: true };
+    if (conditions
+      .every((condition) => {
+        return condition.met();
+      })) {
+      const waited: Waited = { waited: true };
+      return waited;
     }
+
     await new Promise((resolve) => {
       setTimeout(resolve, POLL_MS);
     });
   }
 
-  const unmet = conditions.filter((condition) => {
-    return !condition.met();
-  }).map((c) => {
-    return c.name;
-  });
+  const unmet = conditions
+    .filter((condition) => {
+      return !condition.met();
+    })
+    .map((c) => {
+      return c.name;
+    });
   throw new CommandFailure('TIMEOUT', `Timed out after ${String(timeoutMs)}ms waiting for ${unmet.join(' and ')}.`);
 };

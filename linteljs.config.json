@@ -1,0 +1,38 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Faran52/linteljs/main/schemas/linteljs.config.v2.schema.json",
+  "schemaVersion": 2,
+  "layout": "single",
+  "packageManager": "pnpm",
+  "packageManagerVersion": "12.30.1",
+  "nodeVersion": "26.15.1",
+  "typeSafety": "strict",
+  "agents": [
+    "claude-code"
+  ],
+  "plugins": [
+    "ponytail",
+    "context7",
+    "frontend-design"
+  ],
+  "projects": [
+    {
+      "name": "claude-code-browser-bridge",
+      "target": "vite-crx",
+      "browser": "firefox",
+      "browsers": [
+        "firefox"
+      ],
+      "surfaces": [
+        "popup",
+        "background"
+      ],
+      "hostedFramework": "none",
+      "testing": "vitest",
+      "libraries": [
+        "zod"
+      ],
+      "styling": "css",
+      "languages": []
+    }
+  ]
+}

@@ -19,32 +19,37 @@ const KEY = 'viewportMaps';
 
 // Both axes independently: rounding lets the two ratios differ.
 export const toCss = (x: number, y: number, map: ViewportMap): [number, number] => {
-  return [
+  const items: [number, number] = [
     Math.round(x * map.viewportWidth / map.screenshotWidth),
     Math.round(y * map.viewportHeight / map.screenshotHeight),
   ];
+  return items;
 };
 
 const isRecord = (value: unknown): value is ViewportRecord => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  return typeof Reflect.get(value, 'tabId') === 'number' && isMap(Reflect.get(value, 'map'));
+
+  const isValid = typeof Reflect.get(value, 'tabId') === 'number' && isMap(Reflect.get(value, 'map'));
+  return isValid;
 };
 
 const isMap = (value: unknown): value is ViewportMap => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
+
   const fields: (keyof ViewportMap)[] = [
     'screenshotHeight',
     'screenshotWidth',
     'viewportHeight',
     'viewportWidth',
   ];
-  return fields.every((field) => {
-    return typeof Reflect.get(value, field) === 'number';
-  });
+  return fields
+    .every((field) => {
+      return typeof Reflect.get(value, field) === 'number';
+    });
 };
 
 const isRecords = (value: unknown): value is ViewportRecord[] => {
@@ -52,13 +57,17 @@ const isRecords = (value: unknown): value is ViewportRecord[] => {
 };
 
 const readAll = async (): Promise<ViewportRecord[]> => {
-  return await readSession(KEY, isRecords) ?? [];
+  const session = await readSession(KEY, isRecords);
+  return session ?? [];
 };
 
 export const rememberViewport = async (tabId: number, map: ViewportMap): Promise<void> => {
-  const others = (await readAll()).filter((record) => {
-    return record.tabId !== tabId;
-  });
+  const all = await readAll();
+  const others = (all)
+    .filter((record) => {
+      return record.tabId !== tabId;
+    });
+
   await writeSession(KEY, [...others, {
     map,
     tabId,
@@ -66,14 +75,19 @@ export const rememberViewport = async (tabId: number, map: ViewportMap): Promise
 };
 
 export const recall = async (tabId: number): Promise<ViewportMap | undefined> => {
-  return (await readAll()).find((record) => {
-    return record.tabId === tabId;
-  })?.map;
+  const all = await readAll();
+  return (all)
+    .find((record) => {
+      return record.tabId === tabId;
+    })?.map;
 };
 
 // A navigation or a resize invalidates the mapping: the shot the model is holding is of the old page.
 export const forgetViewport = async (tabId: number): Promise<void> => {
-  await writeSession(KEY, (await readAll()).filter((record) => {
-    return record.tabId !== tabId;
-  }));
+  const all = await readAll();
+
+  await writeSession(KEY, (all)
+    .filter((record) => {
+      return record.tabId !== tabId;
+    }));
 };

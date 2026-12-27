@@ -11,7 +11,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "allowImportingTsExtensions": false,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "moduleDetection": "force",
     "importHelpers": true,
@@ -38,32 +38,8 @@
       "firefox-webext-browser"
     ],
     "paths": {
-      "@components/*": [
-        "./src/components/*"
-      ],
-      "@ui/*": [
-        "./src/components/ui/*"
-      ],
-      "@features/*": [
-        "./src/components/features/*"
-      ],
       "@lib/*": [
         "./src/lib/*"
-      ],
-      "@utils/*": [
-        "./src/lib/utils/*"
-      ],
-      "@services/*": [
-        "./src/lib/services/*"
-      ],
-      "@apis/*": [
-        "./src/lib/apis/*"
-      ],
-      "@model/*": [
-        "./src/lib/model/*"
-      ],
-      "@config/*": [
-        "./src/config/*"
       ],
       "@mocks/*": [
         "./__mocks__/*"

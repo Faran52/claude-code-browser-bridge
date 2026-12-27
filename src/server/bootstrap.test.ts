@@ -18,6 +18,7 @@ import { present } from '@mocks/present';
 import {
   becomeLeaderOrFollower,
   createSubmit,
+  type Http,
   isAddressInUse,
   parsePort,
   parseTimeout,
@@ -27,12 +28,12 @@ import { createHttpServer } from './httpServer';
 import { CommandQueue } from './queue';
 
 import type { Command } from '@lib/protocol';
-import type { Http } from './bootstrap';
 
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'claude-firefox-bootstrap-'));
+  const tempRoot = tmpdir();
+  dir = mkdtempSync(join(tempRoot, 'claude-code-browser-bridge-bootstrap-'));
 });
 
 afterEach(() => {
@@ -44,57 +45,71 @@ afterEach(() => {
 
 const listeningPort = (http: ReturnType<typeof createHttpServer>): number => {
   const address = http.server.address();
+
   if (address === null || typeof address === 'string') {
     throw new Error('the server is not listening on a port');
   }
+
   return address.port;
 };
 
 describe('parsePort', () => {
   it('defaults to the well-known port so a follower has something to find', () => {
-    expect(parsePort(undefined)).toBe(8765);
-    expect(parsePort('')).toBe(8765);
+    const port = parsePort(undefined);
+    expect(port).toBe(8765);
+    const nextPort = parsePort('');
+    expect(nextPort).toBe(8765);
   });
 
   it('accepts an explicit port, including 0 for an ephemeral one', () => {
-    expect(parsePort('4000')).toBe(4000);
-    expect(parsePort('0')).toBe(0);
+    const port = parsePort('4000');
+    expect(port).toBe(4000);
+    const nextPort = parsePort('0');
+    expect(nextPort).toBe(0);
   });
 
   it('rejects anything that is not a valid port number', () => {
     expect(() => {
       parsePort('not-a-port');
-    }).toThrow('CLAUDE_FIREFOX_PORT');
+    }).toThrow('BROWSER_BRIDGE_PORT');
+
     expect(() => {
       parsePort('99999');
-    }).toThrow('CLAUDE_FIREFOX_PORT');
+    }).toThrow('BROWSER_BRIDGE_PORT');
   });
 });
 
 describe('parseTimeout', () => {
   it('falls back when unset', () => {
-    expect(parseTimeout(undefined, 30_000)).toBe(30_000);
+    const timeout = parseTimeout(undefined, 30_000);
+    expect(timeout).toBe(30_000);
   });
 
   it('accepts an explicit positive whole number', () => {
-    expect(parseTimeout('1500', 30_000)).toBe(1500);
+    const timeout = parseTimeout('1500', 30_000);
+    expect(timeout).toBe(1500);
   });
 
   it('rejects anything that is not a positive whole number', () => {
     expect(() => {
       parseTimeout('0', 30_000);
-    }).toThrow('CLAUDE_FIREFOX_TIMEOUT_MS');
+    }).toThrow('BROWSER_BRIDGE_TIMEOUT_MS');
+
     expect(() => {
       parseTimeout('nope', 30_000);
-    }).toThrow('CLAUDE_FIREFOX_TIMEOUT_MS');
+    }).toThrow('BROWSER_BRIDGE_TIMEOUT_MS');
   });
 });
 
 describe('isAddressInUse', () => {
   it('recognises EADDRINUSE and nothing else', () => {
-    expect(isAddressInUse(Object.assign(new Error('in use'), { code: 'EADDRINUSE' }))).toBe(true);
-    expect(isAddressInUse(new Error('other'))).toBe(false);
-    expect(isAddressInUse('not an error')).toBe(false);
+    const error = new Error('in use');
+    const assignResultIsAddressInUse = isAddressInUse(Object.assign(error, { code: 'EADDRINUSE' }));
+    expect(assignResultIsAddressInUse).toBe(true);
+    const isAddressInUseResult = isAddressInUse(new Error('other'));
+    expect(isAddressInUseResult).toBe(false);
+    const notAnErrorIsAddressInUse = isAddressInUse('not an error');
+    expect(notAnErrorIsAddressInUse).toBe(false);
   });
 });
 
@@ -105,7 +120,8 @@ describe('becomeLeaderOrFollower', () => {
       port: 0,
       queue: new CommandQueue(),
     });
-    await expect(becomeLeaderOrFollower(http)).resolves.toBe('leader');
+    const role = becomeLeaderOrFollower(http);
+    await expect(role).resolves.toBe('leader');
     await http.close();
   });
 
@@ -122,7 +138,8 @@ describe('becomeLeaderOrFollower', () => {
       port: listeningPort(leader),
       queue: new CommandQueue(),
     });
-    await expect(becomeLeaderOrFollower(follower)).resolves.toBe('follower');
+    const role = becomeLeaderOrFollower(follower);
+    await expect(role).resolves.toBe('follower');
 
     await leader.close();
     await follower.close();
@@ -134,10 +151,12 @@ describe('becomeLeaderOrFollower', () => {
         return Promise.resolve();
       },
       listen: () => {
-        return Promise.reject(new Error('disk on fire'));
+        const error = new Error('disk on fire');
+        return Promise.reject(error);
       },
     };
-    await expect(becomeLeaderOrFollower(broken)).rejects.toThrow('disk on fire');
+    const role = becomeLeaderOrFollower(broken);
+    await expect(role).rejects.toThrow('disk on fire');
   });
 });
 
@@ -150,9 +169,11 @@ describe('createSubmit', () => {
       queue,
     });
     const seen: string[] = [];
-    queue.attach((seq, command) => {
-      seen.push(command.tool);
-    });
+
+    queue
+      .attach((seq, command) => {
+        seen.push(command.tool);
+      });
 
     const { role, submit } = await createSubmit({
       commandTimeoutMs: 1000,
@@ -180,9 +201,11 @@ describe('createSubmit', () => {
     await leader.listen();
     const port = listeningPort(leader);
     const seen: Command[] = [];
-    leaderQueue.attach((seq, command) => {
-      seen.push(command);
-    });
+
+    leaderQueue
+      .attach((seq, command) => {
+        seen.push(command);
+      });
 
     const followerQueue = new CommandQueue();
     const followerHttp = createHttpServer({
@@ -202,9 +225,11 @@ describe('createSubmit', () => {
 
     expect(role).toBe('follower');
     const pending = submit('read_page', {});
+
     await vi.waitFor(() => {
       expect(seen).toHaveLength(1);
     });
+
     expect(seen[0]).toMatchObject({
       sessionId: 'follower-session',
       tool: 'read_page',
@@ -215,6 +240,7 @@ describe('createSubmit', () => {
       id: present(seen[0]).id,
       ok: true,
     });
+
     await expect(pending).resolves.toMatchObject({
       data: { pageContent: 'ok' },
       ok: true,
@@ -252,10 +278,14 @@ describe('createSubmit', () => {
     await leader.close();
 
     const seen: string[] = [];
-    followerQueue.attach((seq, command) => {
-      seen.push(command.tool);
-    });
+
+    followerQueue
+      .attach((seq, command) => {
+        seen.push(command.tool);
+      });
+
     void submit('read_page', {});
+
     await vi.waitFor(() => {
       expect(seen).toEqual(['read_page']);
     });
@@ -268,10 +298,13 @@ describe('createSubmit', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{}');
     });
+
     await new Promise<void>((resolve) => {
       stub.listen(0, '127.0.0.1', resolve);
     });
+
     const stubPort = present(stub.address(), 'stub address');
+
     if (typeof stubPort === 'string') {
       throw new Error('the stub is not listening on a port');
     }
@@ -291,13 +324,16 @@ describe('createSubmit', () => {
       sessionId: 'follower-session',
     });
 
-    await expect(submit('read_page', {})).rejects.toThrow('something other than a result');
+    const submitted = submit('read_page', {});
+    await expect(submitted).rejects.toThrow('something other than a result');
 
     await new Promise<void>((resolve) => {
-      stub.close(() => {
-        resolve();
-      });
+      stub
+        .close(() => {
+          resolve();
+        });
     });
+
     await followerHttp.close();
   });
 
@@ -311,13 +347,13 @@ describe('createSubmit', () => {
     await leader.listen();
     const port = listeningPort(leader);
 
-    // Always reports the port taken, standing in for some other process winning the race to promote.
     const stuckHttp: Http = {
       close: () => {
         return Promise.resolve();
       },
       listen: () => {
-        return Promise.reject(Object.assign(new Error('in use'), { code: 'EADDRINUSE' }));
+        const assignResult = Object.assign(new Error('in use'), { code: 'EADDRINUSE' });
+        return Promise.reject(assignResult);
       },
     };
 
@@ -333,6 +369,7 @@ describe('createSubmit', () => {
 
     await leader.close();
 
-    await expect(submit('read_page', {})).rejects.toThrow();
+    const submitted = submit('read_page', {});
+    await expect(submitted).rejects.toThrow();
   });
 });

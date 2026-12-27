@@ -6,12 +6,14 @@ import {
 
 import { present } from '@mocks/present';
 
-import { MAX_STRIPS, planStrips } from './stripPlan';
-
-import type { PageMetrics } from './stripPlan';
+import {
+  MAX_STRIPS,
+  type PageMetrics,
+  planStrips,
+} from './stripPlan';
 
 const page = (overrides: Partial<PageMetrics> = {}): PageMetrics => {
-  return {
+  const pageMetrics: PageMetrics = {
     devicePixelRatio: 1,
     scrollHeight: 2000,
     scrollY: 0,
@@ -19,11 +21,18 @@ const page = (overrides: Partial<PageMetrics> = {}): PageMetrics => {
     viewportWidth: 1000,
     ...overrides,
   };
+  return pageMetrics;
 };
 
 describe('planStrips', () => {
   it('clamps the last offset to the furthest the page can scroll', () => {
-    expect(planStrips(page()).offsets).toEqual([0, 800, 1200]);
+    const pageResult = page();
+
+    expect(planStrips(pageResult).offsets).toEqual([
+      0,
+      800,
+      1200,
+    ]);
   });
 
   it('covers the page exactly, with no clipped tail', () => {
@@ -35,7 +44,8 @@ describe('planStrips', () => {
   });
 
   it('needs no clamping when the height is a whole number of viewports', () => {
-    expect(planStrips(page({ scrollHeight: 1600 })).offsets).toEqual([0, 800]);
+    const pageResult = page({ scrollHeight: 1600 });
+    expect(planStrips(pageResult).offsets).toEqual([0, 800]);
   });
 
   it('returns a single offset for a page that fits in the viewport', () => {
@@ -46,7 +56,8 @@ describe('planStrips', () => {
   });
 
   it('handles a page exactly one viewport tall', () => {
-    expect(planStrips(page({ scrollHeight: 800 })).offsets).toEqual([0]);
+    const pageResult = page({ scrollHeight: 800 });
+    expect(planStrips(pageResult).offsets).toEqual([0]);
   });
 
   it('scales the canvas by the device pixel ratio', () => {
@@ -67,10 +78,12 @@ describe('planStrips', () => {
   });
 
   it('does not claim truncation when everything fits', () => {
-    expect(planStrips(page()).truncated).toBe(false);
+    const pageResult = page();
+    expect(planStrips(pageResult).truncated).toBe(false);
   });
 
   it('never plans zero strips', () => {
-    expect(planStrips(page({ scrollHeight: 0 })).offsets).toEqual([0]);
+    const pageResult = page({ scrollHeight: 0 });
+    expect(planStrips(pageResult).offsets).toEqual([0]);
   });
 });

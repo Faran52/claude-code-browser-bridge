@@ -7,9 +7,14 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@lib/protocol';
+import {
+  CommandFailure,
+  type ContentResponse,
+  type JsonValue,
+} from '@lib/protocol';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
@@ -17,20 +22,19 @@ import {
 
 import { captureFrame, gifCreator } from './gif';
 
-import type { JsonValue } from '@lib/protocol';
-import type { Controls } from '@mocks/index';
-
 interface StoredSession {
   frames: JsonValue[];
   recording: boolean;
 }
 
-/**
- * The slice of a 2D context `gif.ts` actually touches. Named rather than left as `unknown`: this is the surface the
- * production code depends on, so a method it starts calling that the fake does not have becomes a type error here
- * instead of a runtime one inside a test. `| null` at each site because that is what the real `getContext` answers
- * when it cannot allocate, which one case below exercises.
- */
+interface FakeImageData {
+  data: Uint8ClampedArray;
+}
+
+interface FakeTextMetrics {
+  width: number;
+}
+
 interface FakeContext2D {
   arc: (x: number, y: number, radius: number) => void;
   beginPath: () => void;
@@ -40,9 +44,11 @@ interface FakeContext2D {
   fillStyle: string;
   fillText: () => void;
   font: string;
-  getImageData: () => { data: Uint8ClampedArray };
+  getImageData: () => FakeImageData;
+  lineTo: (x: number, y: number) => void;
   lineWidth: number;
-  measureText: () => { width: number };
+  measureText: () => FakeTextMetrics;
+  moveTo: (x: number, y: number) => void;
   stroke: () => void;
   strokeStyle: string;
 }
@@ -53,6 +59,7 @@ const SESSION = 'session-1';
 
 let painted: string[];
 let arcs: number[][];
+let lines: number[][];
 let canvasSizes: number[][];
 
 const SIZE = 4;
@@ -60,6 +67,7 @@ const SIZE = 4;
 const stubWorkerGraphics = (): void => {
   painted = [];
   arcs = [];
+  lines = [];
   canvasSizes = [];
 
   class FakeOffscreenCanvas {
@@ -68,10 +76,15 @@ const stubWorkerGraphics = (): void => {
     }
 
     getContext = (): FakeContext2D | null => {
-      return {
+      const result: FakeContext2D | null = {
         arc: vi.fn((x: number, y: number, radius: number) => {
           painted.push('arc');
-          arcs.push([x, y, radius]);
+
+          arcs.push([
+            x,
+            y,
+            radius,
+          ]);
         }),
         beginPath: vi.fn(),
         clearRect: vi.fn(),
@@ -85,19 +98,29 @@ const stubWorkerGraphics = (): void => {
         }),
         font: '',
         getImageData: vi.fn(() => {
-          return { data: new Uint8ClampedArray(SIZE * SIZE * 4).fill(120) };
+          const outcome = { data: new Uint8ClampedArray(SIZE * SIZE * 4).fill(120) };
+          return outcome;
+        }),
+        lineTo: vi.fn((x: number, y: number) => {
+          lines.push([x, y]);
         }),
         lineWidth: 0,
         measureText: vi.fn(() => {
-          return { width: 40 };
+          const outcome = { width: 40 };
+          return outcome;
+        }),
+        moveTo: vi.fn((x: number, y: number) => {
+          lines.push([x, y]);
         }),
         stroke: vi.fn(),
         strokeStyle: '',
       };
+      return result;
     };
   }
 
   vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
+
   vi.stubGlobal('createImageBitmap', vi.fn(() => {
     return Promise.resolve({
       close: vi.fn(),
@@ -105,17 +128,20 @@ const stubWorkerGraphics = (): void => {
       width: SIZE,
     });
   }));
+
   vi.stubGlobal('fetch', vi.fn(() => {
     return Promise.resolve({
       blob: () => {
-        return Promise.resolve(new Blob());
+        const blob = new Blob();
+        return Promise.resolve(blob);
       },
     });
   }));
 };
 
 const isSession = (value: unknown): value is StoredSession => {
-  return typeof value === 'object' && value !== null && Array.isArray(Reflect.get(value, 'frames'));
+  const isValid = typeof value === 'object' && value !== null && Array.isArray(Reflect.get(value, 'frames'));
+  return isValid;
 };
 
 const session = (): StoredSession | undefined => {
@@ -125,10 +151,12 @@ const session = (): StoredSession | undefined => {
 
 beforeEach(() => {
   browserFake = installBrowserFake();
+
   browserFake.session.set('groupTabs', [{
     sessionId: SESSION,
     tabIds: [1],
   }]);
+
   browserFake.granted.add('https://example.com/*');
   browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
   browserFake.captureResult = 'data:image/jpeg;base64,aGk=';
@@ -143,7 +171,10 @@ afterEach(() => {
 describe('recording control', () => {
   it('starts a recording with no frames', async () => {
     await gifCreator({ action: 'start_recording' });
-    expect(session()).toEqual({
+
+    const nextSession = session();
+
+    expect(nextSession).toEqual({
       frames: [],
       recording: true,
     });
@@ -164,14 +195,27 @@ describe('recording control', () => {
     await captureFrame(SESSION, 1, 'left click');
     await gifCreator({ action: 'clear' });
 
-    expect(session()).toEqual({
+    const nextSession = session();
+
+    expect(nextSession).toEqual({
       frames: [],
       recording: false,
     });
   });
 
   it('refuses to export with nothing recorded', async () => {
-    await expect(gifCreator({ action: 'export' })).rejects.toThrow(CommandFailure);
+    const gifReply = gifCreator({ action: 'export' });
+    await expect(gifReply).rejects.toThrow(CommandFailure);
+  });
+
+  it('drops a stored recording whose frames are not objects', async () => {
+    browserFake.session.set('gifSession', {
+      frames: [null],
+      recording: true,
+    });
+
+    const gifReply = gifCreator({ action: 'export' });
+    await expect(gifReply).rejects.toThrow('Nothing recorded yet');
   });
 
   it('drops a recording stored before frames carried a scale, rather than drawing one at NaN', async () => {
@@ -183,14 +227,16 @@ describe('recording control', () => {
       recording: true,
     });
 
-    await expect(gifCreator({ action: 'export' })).rejects.toThrow('Nothing recorded yet');
+    const gifReply = gifCreator({ action: 'export' });
+    await expect(gifReply).rejects.toThrow('Nothing recorded yet');
   });
 });
 
 describe('captureFrame', () => {
   it('records nothing until a recording has started', async () => {
     await captureFrame(SESSION, 1, 'left click');
-    expect(session()).toBeUndefined();
+    const nextSession = session();
+    expect(nextSession).toBeUndefined();
   });
 
   it('records the label and the click point', async () => {
@@ -212,7 +258,8 @@ describe('captureFrame', () => {
         return entry.message.tool === 'indicator';
       })
       .flatMap((entry) => {
-        return 'visible' in entry.message.args ? [entry.message.args.visible] : [];
+        const value = 'visible' in entry.message.args ? [entry.message.args.visible] : [];
+        return value;
       });
 
     expect(visibility).toEqual([false, true]);
@@ -220,6 +267,7 @@ describe('captureFrame', () => {
 
   it('stops collecting once it is full rather than growing without bound', async () => {
     await gifCreator({ action: 'start_recording' });
+
     for (let i = 0; i < 45; i += 1) {
       await captureFrame(SESSION, 1, `action ${String(i)}`);
     }
@@ -229,7 +277,8 @@ describe('captureFrame', () => {
 
   it('says nothing when the tab has gone, because a recording must never fail an action', async () => {
     await gifCreator({ action: 'start_recording' });
-    await expect(captureFrame(SESSION, 404, 'left click')).resolves.toBeUndefined();
+    const frame = captureFrame(SESSION, 404, 'left click');
+    await expect(frame).resolves.toBeUndefined();
     expect(session()?.frames).toHaveLength(0);
   });
 
@@ -237,21 +286,26 @@ describe('captureFrame', () => {
     browserFake.tabs = [fakeTab({ windowId: undefined })];
     await gifCreator({ action: 'start_recording' });
 
-    await expect(captureFrame(SESSION, 1, 'left click')).resolves.toBeUndefined();
+    const frame = captureFrame(SESSION, 1, 'left click');
+    await expect(frame).resolves.toBeUndefined();
     expect(session()?.frames).toHaveLength(0);
   });
 
   it('skips a tab the user brought out of front during the overlay round trip', async () => {
-    browserFake.contentReplies.set('indicator', () => {
-      browserFake.tabs = [fakeTab({
-        active: false,
-        id: 1,
-      })];
-      return {
-        data: null,
-        ok: true,
-      };
-    });
+    browserFake.contentReplies
+      .set('indicator', () => {
+        browserFake.tabs = [fakeTab({
+          active: false,
+          id: 1,
+        })];
+
+        const result: ContentResponse = {
+          data: null,
+          ok: true,
+        };
+        return result;
+      });
+
     await gifCreator({ action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
@@ -267,6 +321,7 @@ describe('captureFrame', () => {
       active: true,
       id: 2,
     })];
+
     await gifCreator({ action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
@@ -281,6 +336,7 @@ describe('captureFrame', () => {
       },
       ok: false,
     });
+
     await gifCreator({ action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
@@ -291,6 +347,7 @@ describe('captureFrame', () => {
 describe('export', () => {
   const record = async (frames: number, click?: number[]): Promise<void> => {
     await gifCreator({ action: 'start_recording' });
+
     for (let i = 0; i < frames; i += 1) {
       await captureFrame(SESSION, 1, `action ${String(i)}`, click);
     }
@@ -299,17 +356,23 @@ describe('export', () => {
   it('encodes the frames into something that starts like a GIF', async () => {
     await record(2);
     const result = await gifCreator({ action: 'export' });
-    const bytes = 'base64' in result ? Buffer.from(result.base64, 'base64').toString('latin1') : '';
+    const encoded = 'base64' in result && typeof result.base64 === 'string' ? result.base64 : '';
+    const bytes = Buffer.from(encoded, 'base64').toString('latin1');
 
     expect(result).toMatchObject({ frames: 2 });
-    expect(bytes.startsWith('GIF')).toBe(true);
+    const startsWithResult = bytes.startsWith('GIF');
+    expect(startsWithResult).toBe(true);
   });
 
   it('draws a click indicator where the click was', async () => {
     await record(1, [5, 5]);
     await gifCreator({ action: 'export' });
 
-    expect(arcs).toEqual([[5, 5, 22]]);
+    expect(arcs).toEqual([[
+      5,
+      5,
+      22,
+    ]]);
   });
 
   it('scales the indicator to the frame, which is device pixels while the click is css pixels', async () => {
@@ -325,10 +388,44 @@ describe('export', () => {
       },
       ok: true,
     });
+
     await record(1, [5, 5]);
     await gifCreator({ action: 'export' });
 
-    expect(arcs).toEqual([[10, 10, 44]]);
+    expect(arcs).toEqual([[
+      10,
+      10,
+      44,
+    ]]);
+  });
+
+  it('draws a dragged path from where it began to where it ended', async () => {
+    await gifCreator({ action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'left click drag', [8, 2], [2, 2]);
+    await gifCreator({ action: 'export' });
+
+    const shaft = lines.slice(0, 2);
+    expect(shaft).toEqual([[2, 2], [8, 2]]);
+  });
+
+  it('leaves the dragged path out when told to', async () => {
+    await gifCreator({ action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'left click drag', [8, 2], [2, 2]);
+
+    await gifCreator({
+      action: 'export',
+      options: { showDragPaths: false },
+    });
+
+    expect(lines).toEqual([]);
+  });
+
+  it('draws no path for a drag that never said where it ended', async () => {
+    await gifCreator({ action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'left click drag', undefined, [2, 2]);
+    await gifCreator({ action: 'export' });
+
+    expect(lines).toEqual([]);
   });
 
   it('draws the label and the progress bar by default', async () => {
@@ -341,6 +438,7 @@ describe('export', () => {
 
   it('leaves out what it is told to leave out', async () => {
     await record(1, [5, 5]);
+
     await gifCreator({
       action: 'export',
       options: {
@@ -366,17 +464,24 @@ describe('export', () => {
     await gifCreator({ action: 'export' });
 
     expect(canvasSizes[0]).toEqual([800, 400]);
-    expect(arcs).toEqual([[50, 25, 11]]);
+
+    expect(arcs).toEqual([[
+      50,
+      25,
+      11,
+    ]]);
   });
 
   it('reports a canvas it cannot draw on', async () => {
     await record(1);
+
     vi.stubGlobal('OffscreenCanvas', class {
       getContext = (): FakeContext2D | null => {
         return null;
       };
     });
 
-    await expect(gifCreator({ action: 'export' })).rejects.toThrow('Could not get a 2d context');
+    const gifReply = gifCreator({ action: 'export' });
+    await expect(gifReply).rejects.toThrow('Could not get a 2d context');
   });
 });

@@ -1,4 +1,4 @@
-# claude-firefox
+# claude-code-browser-bridge
 
 A Firefox MV3 extension plus an MCP server that let Claude Code read and drive pages. No backend,
 no accounts, no telemetry. The extension talks only to a server on loopback that the user started.

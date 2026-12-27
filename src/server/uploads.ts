@@ -12,7 +12,7 @@ import {
 
 import type { UploadFile } from '@lib/protocol';
 
-const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 10_485_760;
 
 const MIME_TYPES: Record<string, string> = {
   '.csv': 'text/csv',
@@ -41,12 +41,13 @@ const real = (path: string): string | undefined => {
 
 // The session's working directory, plus whatever the user explicitly opened up.
 const allowedRoots = (): string[] => {
-  const configured = process.env.CLAUDE_FIREFOX_UPLOAD_ROOT;
-  return [process.cwd(), ...configured === undefined || configured === '' ? [] : [configured]]
+  const configured = process.env.BROWSER_BRIDGE_UPLOAD_ROOT;
+  const matches: string[] = [process.cwd(), ...configured === undefined || configured === '' ? [] : [configured]]
     .map(real)
     .filter((root): root is string => {
       return root !== undefined;
     });
+  return matches;
 };
 
 const within = (path: string, root: string): boolean => {
@@ -60,25 +61,29 @@ export const readFiles = (paths: string[]): UploadFile[] => {
 
   for (const requested of paths) {
     const resolved = real(requested);
+
     if (resolved === undefined) {
       throw new Error(`No such file: ${requested}`);
     }
 
-    if (!roots.some((root) => {
-      return within(resolved, root);
-    })) {
+    if (!roots
+      .some((root) => {
+        return within(resolved, root);
+      })) {
       throw new Error(
         `Refusing to upload ${requested}: it resolves outside the allowed directories `
-        + `(${roots.join(', ')}). Set CLAUDE_FIREFOX_UPLOAD_ROOT to widen this.`,
+        + `(${roots.join(', ')}). Set BROWSER_BRIDGE_UPLOAD_ROOT to widen this.`,
       );
     }
 
     const stats = statSync(resolved);
+
     if (!stats.isFile()) {
       throw new Error(`Not a file: ${requested}`);
     }
 
     total += stats.size;
+
     if (total > MAX_TOTAL_BYTES) {
       throw new Error('The files in one upload must total less than 10 MB.');
     }

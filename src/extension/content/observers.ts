@@ -1,13 +1,15 @@
 // Console and network capture into 500-entry ring buffers, always on.
 
-import { CommandFailure, PAGE_BRIDGE } from '@lib/protocol';
-
-import type {
-  ConsoleEntry,
-  JsonObject,
-  JsonValue,
-  NetworkEntry,
+import {
+  CommandFailure,
+  type ConsoleEntry,
+  type JsonObject,
+  type JsonValue,
+  type NetworkEntry,
+  PAGE_BRIDGE,
 } from '@lib/protocol';
+
+import { redactUrl } from './redactUrl';
 
 // The page posts JSON through `window.postMessage`, and `entry` is checked against a shape before anything reads it.
 interface Envelope extends JsonObject {
@@ -15,6 +17,21 @@ interface Envelope extends JsonObject {
   kind: string;
   type: string;
 }
+
+interface ReadConsoleOptions {
+  clear?: boolean | undefined;
+  limit?: number | undefined;
+  onlyErrors?: boolean | undefined;
+  pattern?: string | undefined;
+}
+
+interface ReadNetworkOptions {
+  clear?: boolean | undefined;
+  limit?: number | undefined;
+  urlPattern?: string | undefined;
+}
+
+const DEFAULT_LIMIT = 100;
 
 const LIMIT = 500;
 
@@ -55,6 +72,7 @@ export const quietSince = (): number => {
 
 const push = <T>(buffer: T[], entry: T): void => {
   buffer.push(entry);
+
   if (buffer.length > LIMIT) {
     buffer.shift();
   }
@@ -63,6 +81,7 @@ const push = <T>(buffer: T[], entry: T): void => {
 // Clamped, so a forged or duplicated end cannot drive the count negative and strand a wait.
 const settle = (): void => {
   inFlight = Math.max(0, inFlight - 1);
+
   if (inFlight === 0) {
     lastQuiet = Date.now();
   }
@@ -72,9 +91,11 @@ const matchesShape = (value: JsonValue, shape: Record<string, string>): boolean 
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  return Object.entries(shape).every(([key, type]) => {
-    return typeof Reflect.get(value, key) === type;
-  });
+
+  return Object.entries(shape)
+    .every(([key, type]) => {
+      return typeof Reflect.get(value, key) === type;
+    });
 };
 
 const isEnvelope = (value: JsonValue): value is Envelope => {
@@ -96,9 +117,10 @@ const isResource = (entry: PerformanceEntry): entry is PerformanceResourceTiming
 
 // The page can postMessage anything and the model reads it as fact: same window, right tag, right shape.
 const onBridgeMessage = (event: MessageEvent<JsonValue>): void => {
-  if (event.source !== window) {
+  if (event.source !== window || event.origin !== window.origin) {
     return;
   }
+
   if (!isEnvelope(event.data)) {
     return;
   }
@@ -112,21 +134,27 @@ const onBridgeMessage = (event: MessageEvent<JsonValue>): void => {
   if (type !== PAGE_BRIDGE) {
     return;
   }
+
   if (kind === 'ready') {
     bridged = true;
     return;
   }
+
   if (kind === 'request-start') {
     inFlight += 1;
     return;
   }
+
   if (kind === 'request-end') {
     settle();
+
     if (isNetworkEntry(entry)) {
       push(networkLog, entry);
     }
+
     return;
   }
+
   if (kind === 'console' && isConsoleEntry(entry)) {
     push(consoleLog, entry);
   }
@@ -135,11 +163,14 @@ const onBridgeMessage = (event: MessageEvent<JsonValue>): void => {
 // The page's own timings; buffered: true replays pre-injection ones. Completion only, so in-flight comes from the page.
 const observeResources = (): void => {
   const observer = new PerformanceObserver((list) => {
-    for (const resource of list.getEntries().filter(isResource)) {
+    for (const resource of list
+      .getEntries()
+      .filter(isResource)) {
       // ponytail: the two overlap only for a fetch spanning the bridge coming up, which is dropped.
       if (bridged && BRIDGED_INITIATORS.has(resource.initiatorType)) {
         continue;
       }
+
       push(networkLog, {
         at: Math.round(performance.timeOrigin + resource.startTime),
         durationMs: Math.round(resource.duration),
@@ -180,10 +211,13 @@ export const installObservers = (): void => {
   // A file, not an inline script: the page's CSP governs its realm, and an inline block is the first thing blocked.
   const script = document.createElement('script');
   script.src = browser.runtime.getURL('page.js');
+
   // Taken back out once it has run: an element left behind lets any page read the extension's url and detect it.
-  script.addEventListener('load', () => {
-    script.remove();
-  });
+  script
+    .addEventListener('load', () => {
+      script.remove();
+    });
+
   document.documentElement.appendChild(script);
 };
 
@@ -196,6 +230,7 @@ const matcher = (pattern: string | undefined): ((text: string) => boolean) => {
   }
 
   let expression: RegExp;
+
   try {
     expression = new RegExp(pattern);
   }
@@ -211,12 +246,7 @@ const matcher = (pattern: string | undefined): ((text: string) => boolean) => {
 const ERROR_LEVELS = new Set(['error']);
 
 export const readConsole = (
-  options: {
-    clear?: boolean | undefined;
-    limit?: number | undefined;
-    onlyErrors?: boolean | undefined;
-    pattern?: string | undefined;
-  },
+  options: ReadConsoleOptions,
 ): ConsoleEntry[] => {
   const matches = matcher(options.pattern);
 
@@ -224,6 +254,7 @@ export const readConsole = (
     if (options.onlyErrors === true && !ERROR_LEVELS.has(entry.level)) {
       return false;
     }
+
     return matches(entry.text);
   });
 
@@ -231,27 +262,38 @@ export const readConsole = (
   if (options.clear === true) {
     consoleLog.length = 0;
   }
+
   return kept;
 };
 
 // Chrome's `urlPattern` is a plain substring, not a regular expression.
 export const readNetwork = (
-  options: {
-    clear?: boolean | undefined;
-    limit?: number | undefined;
-    urlPattern?: string | undefined;
-  },
+  options: ReadNetworkOptions,
 ): NetworkEntry[] => {
-  const kept = filter(networkLog, options.limit, (entry) => {
+  // Hidden before the filter, so a pattern cannot be used to guess at a value it was not shown.
+  const listed = networkLog
+    .map((entry): NetworkEntry => {
+      const url = redactUrl(entry.url);
+      const shown: NetworkEntry = {
+        ...entry,
+        url,
+      };
+      return shown;
+    });
+
+  const kept = filter(listed, options.limit, (entry) => {
     return options.urlPattern === undefined || entry.url.includes(options.urlPattern);
   });
 
   if (options.clear === true) {
     networkLog.length = 0;
   }
+
   return kept;
 };
 
 const filter = <T>(buffer: T[], limit: number | undefined, keep: (entry: T) => boolean): T[] => {
-  return buffer.filter(keep).slice(-(limit ?? 100));
+  return buffer
+    .filter(keep)
+    .slice(-(limit ?? DEFAULT_LIMIT));
 };

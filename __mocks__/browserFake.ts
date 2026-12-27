@@ -1,19 +1,24 @@
 import { vi } from 'vitest';
 
-import { PERMISSION_PROMPT_RESULT } from '@lib/protocol';
+import {
+  type ContentResponse,
+  type JsonObject,
+  type JsonValue,
+  PERMISSION_PROMPT_RESULT,
+} from '@lib/protocol';
 
 import { present } from './present';
 
-import type {
-  ContentResponse,
-  JsonObject,
-  JsonValue,
-} from '@lib/protocol';
 import type { ContentRequest } from '@lib/tools';
 
 export type ContentReply = ContentResponse
   | ((request: ContentRequest) => ContentResponse)
   | undefined;
+
+interface SentMessage {
+  message: ContentRequest;
+  tabId: number;
+}
 
 export interface Controls {
   alarms: Map<string, browser.alarms.Alarm>;
@@ -31,8 +36,7 @@ export interface Controls {
   managed: Map<string, JsonValue>;
   // How the simulated grant popup answers `windows.create`; 'silent' never answers, for the timeout test.
   promptDecision: 'allow' | 'decline' | 'silent';
-  // Replies keyed by tool name; anything unset returns `{ ok: true, data: null }`. A function is
-  // called with the request, for a tool whose answer depends on its arguments.
+  // Replies keyed by tool name. Unset answers `{ ok: true, data: null }`; a function is called with the request.
   contentReplies: Map<string, ContentReply>;
   contentThrows: boolean;
   // `port.disconnect()` throwing models a host that already went away.
@@ -45,20 +49,41 @@ export interface Controls {
   nativeThrows: boolean;
   session: Map<string, JsonValue>;
   tabs: browser.tabs.Tab[];
-  sent: { message: ContentRequest;
-    tabId: number; }[];
+  sent: SentMessage[];
 }
 
-/**
- * An in-memory stand-in for the WebExtension APIs this extension touches.
- *
- * Deliberately a real fake rather than a pile of per-test `vi.fn()`s: storage actually stores, so
- * a test can drive `setOriginPolicy` and then read the decision back through `decide`, which is
- * what makes these tests worth having. Only behaviour the code relies on is modelled.
- */
+interface AlarmInfo {
+  periodInMinutes?: number;
+}
+
+interface ViewFilter {
+  type?: string;
+}
+
+interface OriginList extends JsonObject {
+  origins: string[];
+}
+
+interface TabProps extends JsonObject {
+  active?: boolean;
+  url?: string;
+}
+
+interface TabQuery extends JsonObject {
+  active?: boolean;
+  windowId?: number;
+}
+
+interface WindowProps extends JsonObject {
+  url?: string;
+}
+
+// A wrapper, because `require-await` rejects an async function whose body has nothing to await.
+type FakeArgument = ContentRequest | JsonValue | undefined;
+
 // Fills in the fields the code never reads, so a fixture is a real Tab rather than an assertion.
 export const fakeTab = (props: Partial<browser.tabs.Tab> = {}): browser.tabs.Tab => {
-  return {
+  const browsertabsTab: browser.tabs.Tab = {
     active: true,
     attention: false,
     audible: false,
@@ -76,13 +101,14 @@ export const fakeTab = (props: Partial<browser.tabs.Tab> = {}): browser.tabs.Tab
     windowId: 10,
     ...props,
   };
+  return browsertabsTab;
 };
 
-// `storage.get` takes a key, a list of keys, or an object whose keys are wanted; read as three cases rather than a
-// nested ternary, which reads as one condition until you count the colons.
+// `storage.get` takes a key, a list of keys, or an object whose keys are wanted.
 const requestedKeys = (keys: JsonObject | string | string[]): string[] => {
   if (typeof keys === 'string') {
-    return [keys];
+    const items: string[] = [keys];
+    return items;
   }
 
   if (Array.isArray(keys)) {
@@ -92,48 +118,56 @@ const requestedKeys = (keys: JsonObject | string | string[]): string[] => {
   return Object.keys(keys);
 };
 
-/**
- * The real `browser.*` API returns promises, so the fake does too. A wrapper rather than `async` on each method: a body
- * with nothing to await is not an async function, which is what `require-await` reports, and saying "resolved promise
- * around a synchronous body" once is closer to what these are than repeating `async` twenty-two times.
- */
 // The parameter list, not a payload: `storage.get` takes an optional key, so `undefined` is one of the arguments.
-const resolved = <A extends (JsonValue | undefined)[], R>(fn: (...args: A) => R) => {
+const resolved = <A extends FakeArgument[], R>(fn: (...args: A) => R) => {
   return (...args: A): Promise<R> => {
-    return Promise.resolve(fn(...args));
+    const mock = fn(...args);
+    return Promise.resolve(mock);
   };
+};
+
+const asyncFake = <A extends FakeArgument[], R>(fn: (...args: A) => R) => {
+  const wrapped = resolved(fn);
+  return vi.fn(wrapped);
 };
 
 // Only the four calls the code makes; the whole fake is installed untyped, so it need not be a StorageArea.
 const area = (store: Map<string, JsonValue>) => {
-  return {
-    get: vi.fn(resolved((keys?: JsonObject | string | string[] | null) => {
-      if (keys === undefined || keys === null) {
-        return Object.fromEntries(store);
+  const resolvedResult = resolved((keys?: JsonObject | string | string[] | null) => {
+    if (keys === undefined || keys === null) {
+      return Object.fromEntries(store);
+    }
+
+    const wanted = requestedKeys(keys);
+    const out: JsonObject = {};
+
+    for (const key of wanted) {
+      if (store.has(key)) {
+        out[key] = store.get(key);
       }
-      const wanted = requestedKeys(keys);
-      const out: JsonObject = {};
-      for (const key of wanted) {
-        if (store.has(key)) {
-          out[key] = store.get(key);
-        }
-      }
-      return out;
-    })),
-    set: vi.fn(resolved((items: JsonObject) => {
+    }
+
+    return out;
+  });
+  const result = {
+    get: vi.fn(resolvedResult),
+    set: asyncFake((items: JsonObject) => {
       for (const [key, value] of Object.entries(items)) {
         store.set(key, value ?? null);
       }
-    })),
-    remove: vi.fn(resolved((keys: string | string[]) => {
-      for (const key of typeof keys === 'string' ? [keys] : keys) {
+    }),
+    remove: asyncFake((keys: string | string[]) => {
+      const wanted = typeof keys === 'string' ? [keys] : keys;
+
+      for (const key of wanted) {
         store.delete(key);
       }
-    })),
-    clear: vi.fn(resolved(() => {
+    }),
+    clear: asyncFake(() => {
       store.clear();
-    })),
+    }),
   };
+  return result;
 };
 
 export const installBrowserFake = (): Controls => {
@@ -172,6 +206,7 @@ export const installBrowserFake = (): Controls => {
   };
 
   const alarmListeners: ((alarm: browser.alarms.Alarm) => void)[] = [];
+
   controls.fireAlarm = (name: string): void => {
     for (const listener of alarmListeners) {
       listener({
@@ -183,35 +218,45 @@ export const installBrowserFake = (): Controls => {
 
   type UpdatedListener = (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
   const updatedListeners = new Set<UpdatedListener>();
+
   controls.fireTabUpdated = (tabId, change): void => {
-    for (const listener of [...updatedListeners]) {
+    const items = [...updatedListeners];
+
+    for (const listener of items) {
       listener(tabId, change);
     }
   };
+
   controls.tabUpdatedListeners = (): number => {
     return updatedListeners.size;
   };
 
   const runtimeMessageListeners = new Set<(message: JsonValue) => void>();
+
   const dispatchRuntimeMessage = (message: JsonValue): void => {
-    for (const listener of [...runtimeMessageListeners]) {
+    const items = [...runtimeMessageListeners];
+
+    for (const listener of items) {
       listener(message);
     }
   };
 
-  // Models the standalone grant popup a real user would click, without loading `options.html` for it: a window
-  // opened for `?prompt=<origin>` answers on the spot per `promptDecision`, exactly as that popup would report back.
+  // Answers a `?prompt=<origin>` window on the spot per `promptDecision`, as the real popup would.
   const simulatePromptResponse = (url: string | undefined): void => {
     const match = /[?&]prompt=([^&]+)/.exec(url ?? '');
+
     if (match?.[1] === undefined || controls.promptDecision === 'silent') {
       return;
     }
+
     const origin = decodeURIComponent(match[1]);
     const allowed = controls.promptDecision === 'allow';
+
     if (allowed) {
       controls.granted.add(`${origin}/*`);
       controls.local.set('originPolicy', { [origin]: 'allow' });
     }
+
     dispatchRuntimeMessage({
       allowed,
       origin,
@@ -219,18 +264,19 @@ export const installBrowserFake = (): Controls => {
     });
   };
 
+  const resolvedResult = resolved(() => {
+    return undefined;
+  });
   const fake = {
     action: {
-      setBadgeBackgroundColor: vi.fn(resolved(() => {
+      setBadgeBackgroundColor: vi.fn(resolvedResult),
+      setBadgeText: asyncFake(() => {
         return undefined;
-      })),
-      setBadgeText: vi.fn(resolved(() => {
-        return undefined;
-      })),
+      }),
     },
 
     alarms: {
-      create: vi.fn((name: string, info: { periodInMinutes?: number }) => {
+      create: vi.fn((name: string, info: AlarmInfo) => {
         controls.alarms.set(name, {
           name,
           scheduledTime: 0,
@@ -245,32 +291,37 @@ export const installBrowserFake = (): Controls => {
     },
 
     extension: {
-      getViews: vi.fn(({ type }: { type?: string }) => {
-        return controls.isPopup && type === 'popup' ? [window] : [];
+      getViews: vi.fn(({ type }: ViewFilter) => {
+        const value = controls.isPopup && type === 'popup' ? [window] : [];
+        return value;
       }),
     },
 
     permissions: {
-      contains: vi.fn(resolved(({ origins }: { origins: string[] }) => {
-        return origins.every((origin) => {
-          return controls.granted.has(origin);
-        });
-      })),
-      remove: vi.fn(resolved(({ origins }: { origins: string[] }) => {
+      contains: asyncFake(({ origins }: OriginList) => {
+        return origins
+          .every((origin) => {
+            return controls.granted.has(origin);
+          });
+      }),
+      remove: asyncFake(({ origins }: OriginList) => {
         for (const origin of origins) {
           controls.granted.delete(origin);
         }
+
         return true;
-      })),
-      request: vi.fn(resolved(({ origins }: { origins: string[] }) => {
+      }),
+      request: asyncFake(({ origins }: OriginList) => {
         if (!controls.grantOnRequest) {
           return false;
         }
+
         for (const origin of origins) {
           controls.granted.add(origin);
         }
+
         return true;
-      })),
+      }),
     },
 
     runtime: {
@@ -278,9 +329,10 @@ export const installBrowserFake = (): Controls => {
         if (controls.nativeThrows) {
           throw new Error('no such native application');
         }
+
         const messageListeners: ((message: JsonValue) => void)[] = [];
         const disconnectListeners: (() => void)[] = [];
-        return {
+        const result = {
           disconnect: vi.fn(() => {
             if (controls.nativeDisconnectThrows) {
               throw new Error('Attempt to postMessage on disconnected port');
@@ -300,16 +352,20 @@ export const installBrowserFake = (): Controls => {
             if (controls.nativeSilent) {
               return;
             }
+
             queueMicrotask(() => {
               if (controls.nativeReply === null) {
                 for (const listener of disconnectListeners) {
                   listener();
                 }
+
                 return;
               }
+
               for (const listener of messageListeners) {
                 listener(controls.nativeReply);
               }
+
               if (controls.nativeThenDisconnects) {
                 for (const listener of disconnectListeners) {
                   listener();
@@ -318,13 +374,14 @@ export const installBrowserFake = (): Controls => {
             });
           }),
         };
+        return result;
       }),
       getURL: vi.fn((path: string) => {
-        return `moz-extension://claude-firefox/${path}`;
+        return `moz-extension://claude-code-browser-bridge/${path}`;
       }),
-      openOptionsPage: vi.fn(resolved(() => {
+      openOptionsPage: asyncFake(() => {
         return undefined;
-      })),
+      }),
       onInstalled: { addListener: vi.fn() },
       onMessage: {
         addListener: vi.fn((fn: (message: JsonValue) => void) => {
@@ -335,33 +392,34 @@ export const installBrowserFake = (): Controls => {
         }),
       },
       onStartup: { addListener: vi.fn() },
-      sendMessage: vi.fn(resolved((message: JsonValue) => {
+      sendMessage: asyncFake((message: JsonValue) => {
         dispatchRuntimeMessage(message);
         return undefined;
-      })),
+      }),
     },
 
     storage: {
       local: area(controls.local),
       managed: {
-        get: vi.fn(resolved((key: string) => {
+        get: asyncFake((key: string) => {
           if (controls.managed.size === 0) {
             // Firefox throws rather than returning {} when no policy is configured.
             throw new Error('Managed storage manifest not found');
           }
-          return controls.managed.has(key) ? { [key]: controls.managed.get(key) } : {};
-        })),
+
+          const value = controls.managed.has(key) ? { [key]: controls.managed.get(key) } : {};
+          return value;
+        }),
       },
       onChanged: { addListener: vi.fn() },
       session: area(controls.session),
     },
 
     tabs: {
-      captureVisibleTab: vi.fn(resolved(() => {
+      captureVisibleTab: asyncFake(() => {
         return controls.captureResult;
-      })),
-      create: vi.fn(resolved((props: { active?: boolean;
-        url?: string; }) => {
+      }),
+      create: asyncFake((props: TabProps) => {
         const tab = fakeTab({
           active: props.active ?? true,
           id: 99,
@@ -369,16 +427,19 @@ export const installBrowserFake = (): Controls => {
         });
         controls.tabs.push(tab);
         return tab;
-      })),
-      get: vi.fn(resolved((id: number) => {
-        const tab = controls.tabs.find((candidate) => {
-          return candidate.id === id;
-        });
+      }),
+      get: asyncFake((id: number) => {
+        const tab = controls.tabs
+          .find((candidate) => {
+            return candidate.id === id;
+          });
+
         if (tab === undefined) {
           throw new Error('No tab with that id');
         }
+
         return tab;
-      })),
+      }),
       onUpdated: {
         addListener: vi.fn((fn: UpdatedListener) => {
           updatedListeners.add(fn);
@@ -387,73 +448,82 @@ export const installBrowserFake = (): Controls => {
           updatedListeners.delete(fn);
         }),
       },
-      query: vi.fn(resolved((info: { active?: boolean;
-        windowId?: number; }) => {
-        return controls.tabs.filter((tab) => {
-          const wantedWindow = info.windowId === undefined || tab.windowId === info.windowId;
-          return (info.active !== true || tab.active) && wantedWindow;
-        });
-      })),
-      goBack: vi.fn(resolved(() => {
+      query: asyncFake((info: TabQuery) => {
+        return controls.tabs
+          .filter((tab) => {
+            const wantedWindow = info.windowId === undefined || tab.windowId === info.windowId;
+            return (info.active !== true || tab.active) && wantedWindow;
+          });
+      }),
+      goBack: asyncFake(() => {
         return undefined;
-      })),
-      goForward: vi.fn(resolved(() => {
+      }),
+      goForward: asyncFake(() => {
         return undefined;
-      })),
-      reload: vi.fn(resolved(() => {
+      }),
+      reload: asyncFake(() => {
         return undefined;
-      })),
-      // Actually removes: the tab group prunes ids whose tabs have gone, and a remove that left
-      // the tab in place would make that impossible to exercise.
-      remove: vi.fn(resolved((id: number) => {
-        const index = controls.tabs.findIndex((candidate) => {
-          return candidate.id === id;
-        });
+      }),
+      // Really removes the tab, because the group prunes ids whose tabs have gone.
+      remove: asyncFake((id: number) => {
+        const index = controls.tabs
+          .findIndex((candidate) => {
+            return candidate.id === id;
+          });
+
         if (index >= 0) {
           controls.tabs.splice(index, 1);
         }
-      })),
-      sendMessage: vi.fn(resolved((tabId: number, message: ContentRequest) => {
+      }),
+      sendMessage: asyncFake((tabId: number, message: ContentRequest) => {
         controls.sent.push({
           message,
           tabId,
         });
+
         if (controls.contentThrows) {
           throw new Error('Could not establish connection');
         }
+
         const { tool } = message;
-        // `has`, not `??`: a reply explicitly set to undefined models a content script that
-        // answered with nothing, which is a case the router has to handle.
+
+        // `has`, not `??`: a reply set to undefined models a content script that answered with nothing.
         if (!controls.contentReplies.has(tool)) {
-          return {
+          const result = {
             data: null,
             ok: true,
           };
+          return result;
         }
+
         const reply = controls.contentReplies.get(tool);
         return typeof reply === 'function' ? reply(message) : reply;
-      })),
-      update: vi.fn(resolved((id: number, props: { active?: boolean;
-        url?: string; }) => {
-        const tab = controls.tabs.find((candidate) => {
-          return candidate.id === id;
-        });
+      }),
+      update: asyncFake((id: number, props: TabProps) => {
+        const tab = controls.tabs
+          .find((candidate) => {
+            return candidate.id === id;
+          });
+
         if (tab !== undefined && props.url !== undefined) {
           tab.url = props.url;
         }
+
         if (tab !== undefined && props.active !== undefined) {
           for (const candidate of controls.tabs) {
             candidate.active = false;
           }
+
           tab.active = props.active;
         }
+
         return present(tab ?? controls.tabs[0], 'a tab to update');
-      })),
+      }),
     },
 
     windows: {
       WINDOW_ID_CURRENT: -2,
-      create: vi.fn(resolved((props: { url?: string }) => {
+      create: asyncFake((props: WindowProps) => {
         const tab = fakeTab({
           id: 200,
           url: 'about:blank',
@@ -461,21 +531,21 @@ export const installBrowserFake = (): Controls => {
         });
         controls.tabs.push(tab);
         simulatePromptResponse(props.url);
-        return {
+        const result = {
           id: 20,
           tabs: [tab],
         };
-      })),
-      remove: vi.fn(resolved(() => {
+        return result;
+      }),
+      remove: asyncFake(() => {
         return undefined;
-      })),
-      update: vi.fn(resolved(() => {
+      }),
+      update: asyncFake(() => {
         return {};
-      })),
+      }),
     },
 
-    // No `tabGroups`: Firefox's is recent and may not be there, and enforcement must never depend
-    // on it. A test that wants it assigns one.
+    // No `tabGroups`: older Firefox lacks it and enforcement must not depend on it. A test that wants it assigns one.
   };
 
   // The fake models only what the code calls, so it is not assignable to the full API surface.

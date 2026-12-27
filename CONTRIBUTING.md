@@ -1,12 +1,12 @@
 # Contributing
 
-claude-firefox is a Firefox extension and an MCP server with no backend and no accounts. The
+claude-code-browser-bridge is a Firefox extension and an MCP server with no backend and no accounts. The
 extension makes no request of its own except to a loopback server the user started, authenticated by
 a token the native messaging host hands it.
 
 ## Getting set up
 
-Node 24 and pnpm 11.20 or newer; `corepack enable` picks up the pinned version.
+Node 26.8.1 and pnpm 12.1 or newer; `corepack enable` picks up the pinned version.
 
 ```bash
 pnpm install

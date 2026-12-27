@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   COMMAND_TIMEOUT_MS,
   DEFAULT_HOST,
+  type JsonObject,
   messageOf,
 } from '@lib/protocol';
 import {
@@ -28,8 +29,6 @@ import { createHttpServer } from './httpServer';
 import { CommandQueue } from './queue';
 import { ensureHostInstalled, setup } from './setup';
 
-import type { JsonObject } from '@lib/protocol';
-
 // Claude Code spawns this over stdio, so stdout is the transport and every diagnostic goes to stderr.
 
 if (process.argv.includes('--setup')) {
@@ -41,12 +40,13 @@ ensureHostInstalled();
 
 let port: number;
 let commandTimeoutMs: number;
+
 try {
-  port = parsePort(process.env.CLAUDE_FIREFOX_PORT);
-  commandTimeoutMs = parseTimeout(process.env.CLAUDE_FIREFOX_TIMEOUT_MS, COMMAND_TIMEOUT_MS);
+  port = parsePort(process.env.BROWSER_BRIDGE_PORT);
+  commandTimeoutMs = parseTimeout(process.env.BROWSER_BRIDGE_TIMEOUT_MS, COMMAND_TIMEOUT_MS);
 }
 catch (error) {
-  console.error(`[claude-firefox] ${messageOf(error)}`);
+  console.error(`[claude-code-browser-bridge] ${messageOf(error)}`);
   process.exit(1);
 }
 
@@ -61,7 +61,7 @@ const http = createHttpServer({
   queue,
 });
 const mcp = new McpServer({
-  name: 'claude-firefox',
+  name: 'claude-code-browser-bridge',
   version: '0.1.0',
 });
 
@@ -76,23 +76,24 @@ const { role, submit } = await createSubmit({
 const facade = createFacade(submit);
 
 for (const name of TOOL_NAMES) {
-  mcp.registerTool(
-    name,
-    {
-      description: TOOL_DESCRIPTIONS[name],
-      inputSchema: TOOL_SCHEMAS[name].shape,
-    },
-    async (args: JsonObject) => {
-      return toContent(await facade.run(name, args));
-    },
-  );
+  mcp
+    .registerTool(
+      name,
+      {
+        description: TOOL_DESCRIPTIONS[name],
+        inputSchema: TOOL_SCHEMAS[name].shape,
+      },
+      async (args: JsonObject) => {
+        const results = await facade.run(name, args);
+        return toContent(results);
+      },
+    );
 }
 
 const shutdown = (): void => {
   void (async () => {
     try {
-      // Closing drains the queue, so in-flight MCP calls fail fast rather than hang. A follower that never bound
-      // has nothing listening to close, and `Http.close` is a no-op for it.
+      // Closing drains the queue, so in-flight calls fail fast. For a follower it does nothing.
       await http.close();
     }
     finally {
@@ -106,8 +107,8 @@ process.on('SIGTERM', shutdown);
 
 if (role === 'follower') {
   console.error(
-    `[claude-firefox] joining the session already listening on port ${String(port)}.\n`
-    + '[claude-firefox] takes over automatically if that session ends first.',
+    `[claude-code-browser-bridge] joining the session already listening on port ${String(port)}.\n`
+    + '[claude-code-browser-bridge] takes over automatically if that session ends first.',
   );
 }
 else {
@@ -119,18 +120,20 @@ else {
     recursive: true,
     mode: 0o700,
   });
-  writeFileSync(join(stateDir(), 'port'), String(boundPort), { mode: 0o600 });
+
+  const directory = stateDir();
+  writeFileSync(join(directory, 'port'), String(boundPort), { mode: 0o600 });
 
   console.error(
-    `[claude-firefox] listening on http://${DEFAULT_HOST}:${String(boundPort)}\n`
-    + '[claude-firefox] the extension picks up the connection from the native host; if it does not,\n'
-    + '[claude-firefox] run: node dist-server/index.js --setup',
+    `[claude-code-browser-bridge] listening on http://${DEFAULT_HOST}:${String(boundPort)}\n`
+    + '[claude-code-browser-bridge] the extension picks up the connection from the native host; if it does not,\n'
+    + '[claude-code-browser-bridge] run: node dist-server/index.js --setup',
   );
 }
 
 // A reviewer has no Claude Code session to drive the browser with, so `--demo` is one.
 if (process.argv.includes('--demo')) {
-  process.exit(await runDemo({
+  const exitCode = await runDemo({
     connected: () => {
       return queue.connected;
     },
@@ -138,14 +141,15 @@ if (process.argv.includes('--demo')) {
       return facade.run(tool, args);
     },
     say: (line) => {
-      console.error(`[claude-firefox] ${line}`);
+      console.error(`[claude-code-browser-bridge] ${line}`);
     },
     sleep: (ms) => {
       return new Promise((resolve) => {
         setTimeout(resolve, ms);
       });
     },
-  }));
+  });
+  process.exit(exitCode);
 }
 
 await mcp.connect(new StdioServerTransport());

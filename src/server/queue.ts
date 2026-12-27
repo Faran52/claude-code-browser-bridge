@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { COMMAND_TIMEOUT_MS, fail } from '@lib/protocol';
-
-import type {
-  Command,
-  JsonValue,
-  Result,
+import {
+  type Command,
+  COMMAND_TIMEOUT_MS,
+  fail,
+  type JsonValue,
+  type Result,
 } from '@lib/protocol';
 
 interface Waiting {
@@ -35,7 +35,7 @@ export class CommandQueue {
   // Never rejects: a failure is a `Result` with `ok: false`, so callers have one shape.
   submit(sessionId: string, tool: string, args: JsonValue, timeoutMs = COMMAND_TIMEOUT_MS): Promise<Result> {
     this.seq += 1;
-    const seq = this.seq;
+    const { seq } = this;
     const command: Command = {
       args,
       id: randomUUID(),
@@ -46,6 +46,7 @@ export class CommandQueue {
     return new Promise<Result>((resolve) => {
       const timer = setTimeout(() => {
         this.waiting.delete(command.id);
+
         resolve(this.emit === null
           ? fail(command.id, 'EXTENSION_UNREACHABLE', 'No extension is connected. Is Firefox open with it loaded?')
           : fail(command.id, 'TIMEOUT', `${tool} did not answer within ${String(timeoutMs)}ms.`));
@@ -57,6 +58,7 @@ export class CommandQueue {
         settle: resolve,
         timer,
       });
+
       this.send(seq, command);
     });
   }
@@ -74,9 +76,11 @@ export class CommandQueue {
   // Deliver a result from the extension. Returns false for an id we are no longer waiting on.
   settle(result: Result): boolean {
     const entry = this.waiting.get(result.id);
+
     if (entry === undefined) {
       return false;
     }
+
     clearTimeout(entry.timer);
     this.waiting.delete(result.id);
     entry.settle(result);
@@ -86,6 +90,7 @@ export class CommandQueue {
   // Replays anything still waiting past `lastEventId`, which is SSE's own resume mechanism.
   attach(emit: Emit, lastEventId = 0): void {
     this.emit = emit;
+
     // Map preserves insertion order and seq increments once per insert, so it is already sorted.
     for (const { command, seq } of this.waiting.values()) {
       if (seq > lastEventId) {
@@ -107,6 +112,7 @@ export class CommandQueue {
       clearTimeout(entry.timer);
       entry.settle(fail(entry.command.id, 'EXTENSION_UNREACHABLE', 'Server shutting down.'));
     }
+
     this.waiting.clear();
   }
 }

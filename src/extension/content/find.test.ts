@@ -16,10 +16,11 @@ const render = (html: string): void => {
 
 beforeEach(() => {
   resetRefs();
+
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const box = style?.display === 'none' ? 0 : 20;
-    return {
+    const rect: DOMRect = {
       bottom: box,
       height: box,
       left: 0,
@@ -32,6 +33,7 @@ beforeEach(() => {
         return {};
       },
     };
+    return rect;
   };
 });
 
@@ -66,18 +68,22 @@ describe('find', () => {
 
   it('ranks an interactive match above an inert one', () => {
     render('<p>Checkout instructions</p><button>Checkout</button>');
-    const lines = present(find(document, 'checkout').output).split('\n').filter((line) => {
-      return line.startsWith('- ');
-    });
+    const lines = present(find(document, 'checkout').output)
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('- ');
+      });
 
     expect(lines[0]).toContain('button');
   });
 
   it('ranks a whole-phrase match first', () => {
     render('<button>Add</button><button>Cart empty</button><button>Add to cart</button>');
-    const lines = present(find(document, 'add to cart').output).split('\n').filter((line) => {
-      return line.startsWith('- ');
-    });
+    const lines = present(find(document, 'add to cart').output)
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('- ');
+      });
 
     expect(lines[0]).toContain('Add to cart');
   });
@@ -92,9 +98,13 @@ describe('find', () => {
     const { output } = find(document, 'item');
 
     expect(output).toContain('Found 30 matching elements (showing first 20');
-    expect(present(output).split('\n').filter((line) => {
-      return line.startsWith('- ');
-    })).toHaveLength(20);
+
+    const matches = present(output)
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('- ');
+      });
+    expect(matches).toHaveLength(20);
   });
 
   it('reports nothing found rather than an empty list', () => {
@@ -119,7 +129,8 @@ describe('find', () => {
 
   it('returns refs that resolve to the element found', () => {
     render('<button>Unique label</button>');
-    const ref = present(present(/(ref_\d+)/.exec(present(find(document, 'unique').output)))[1]);
+    const execution = /(ref_\d+)/.exec(present(find(document, 'unique').output));
+    const ref = present(present(execution)[1]);
 
     render('<button>Unique label</button>');
     expect(ref).toMatch(/^ref_\d+$/);

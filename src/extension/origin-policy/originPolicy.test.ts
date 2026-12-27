@@ -6,7 +6,11 @@ import {
   it,
 } from 'vitest';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
+import {
+  type Controls,
+  installBrowserFake,
+  uninstallBrowserFake,
+} from '@mocks/index';
 
 import {
   clearAllOriginPolicy,
@@ -15,8 +19,6 @@ import {
   readOriginPolicy,
   setOriginPolicy,
 } from './originPolicy';
-
-import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -30,27 +32,35 @@ afterEach(() => {
 
 describe('originOf', () => {
   it('keeps http and https only', () => {
-    expect(originOf('https://example.com/a/b?c=1')).toBe('https://example.com');
-    expect(originOf('http://localhost:3000/x')).toBe('http://localhost:3000');
+    const origin = originOf('https://example.com/a/b?c=1');
+    expect(origin).toBe('https://example.com');
+    const httpLocalhostXOrigin = originOf('http://localhost:3000/x');
+    expect(httpLocalhostXOrigin).toBe('http://localhost:3000');
   });
 
   it('refuses schemes an extension has no business driving', () => {
-    expect(originOf('about:config')).toBeNull();
-    expect(originOf('file:///etc/passwd')).toBeNull();
-    expect(originOf('javascript:alert(1)')).toBeNull();
-    expect(originOf('nonsense')).toBeNull();
+    const aboutConfigOrigin = originOf('about:config');
+    expect(aboutConfigOrigin).toBeNull();
+    const fileEtcPasswdOrigin = originOf('file:///etc/passwd');
+    expect(fileEtcPasswdOrigin).toBeNull();
+    const javascriptAlertOrigin = originOf('javascript:alert(1)');
+    expect(javascriptAlertOrigin).toBeNull();
+    const nonsenseOrigin = originOf('nonsense');
+    expect(nonsenseOrigin).toBeNull();
   });
 });
 
 describe('readOriginPolicy', () => {
   it('is empty before anything has been decided', async () => {
-    await expect(readOriginPolicy()).resolves.toEqual({});
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
   });
 
   it('returns what was stored', async () => {
     browserFake.local.set('originPolicy', { 'https://a.test': 'allow' });
 
-    await expect(readOriginPolicy()).resolves.toEqual({ 'https://a.test': 'allow' });
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({ 'https://a.test': 'allow' });
   });
 });
 
@@ -59,7 +69,9 @@ describe('setOriginPolicy', () => {
     await setOriginPolicy('https://a.test', 'allow');
     await setOriginPolicy('https://b.test', 'deny');
 
-    await expect(readOriginPolicy()).resolves.toEqual({
+    const policy = readOriginPolicy();
+
+    await expect(policy).resolves.toEqual({
       'https://a.test': 'allow',
       'https://b.test': 'deny',
     });
@@ -69,7 +81,8 @@ describe('setOriginPolicy', () => {
     await setOriginPolicy('https://a.test', 'allow');
     await setOriginPolicy('https://a.test', 'deny');
 
-    await expect(readOriginPolicy()).resolves.toEqual({ 'https://a.test': 'deny' });
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({ 'https://a.test': 'deny' });
   });
 });
 
@@ -80,8 +93,10 @@ describe('clearOriginPolicy', () => {
 
     await clearOriginPolicy('https://a.test');
 
-    await expect(readOriginPolicy()).resolves.toEqual({});
-    expect(browserFake.granted.has('https://a.test/*')).toBe(false);
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
+    const isPresent = browserFake.granted.has('https://a.test/*');
+    expect(isPresent).toBe(false);
   });
 
   it('leaves every other origin alone', async () => {
@@ -90,12 +105,15 @@ describe('clearOriginPolicy', () => {
 
     await clearOriginPolicy('https://a.test');
 
-    await expect(readOriginPolicy()).resolves.toEqual({ 'https://b.test': 'deny' });
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({ 'https://b.test': 'deny' });
   });
 
   it('is safe for an origin that was never recorded', async () => {
-    await expect(clearOriginPolicy('https://never.test')).resolves.toBeUndefined();
-    await expect(readOriginPolicy()).resolves.toEqual({});
+    const clearOriginPolicyResult = clearOriginPolicy('https://never.test');
+    await expect(clearOriginPolicyResult).resolves.toBeUndefined();
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
   });
 });
 
@@ -108,13 +126,18 @@ describe('clearAllOriginPolicy', () => {
 
     await clearAllOriginPolicy();
 
-    await expect(readOriginPolicy()).resolves.toEqual({});
-    expect(browserFake.granted.has('https://a.test/*')).toBe(false);
-    expect(browserFake.granted.has('https://b.test/*')).toBe(false);
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
+    const isPresent = browserFake.granted.has('https://a.test/*');
+    expect(isPresent).toBe(false);
+    const httpsBTestHasResult = browserFake.granted.has('https://b.test/*');
+    expect(httpsBTestHasResult).toBe(false);
   });
 
   it('is safe when nothing was ever decided', async () => {
-    await expect(clearAllOriginPolicy()).resolves.toBeUndefined();
-    await expect(readOriginPolicy()).resolves.toEqual({});
+    const clearAllOriginPolicyResult = clearAllOriginPolicy();
+    await expect(clearAllOriginPolicyResult).resolves.toBeUndefined();
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
   });
 });

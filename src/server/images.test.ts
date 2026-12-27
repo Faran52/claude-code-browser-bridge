@@ -9,15 +9,14 @@ import {
   it,
 } from 'vitest';
 
-import { fieldOf } from '@lib/protocol';
+import {
+  fieldOf,
+  type JsonValue,
+  type Part,
+  type Result,
+} from '@lib/protocol';
 
 import { createImageStore, writeGif } from './images';
-
-import type {
-  JsonValue,
-  Part,
-  Result,
-} from '@lib/protocol';
 
 const PNG = Buffer.from('a tiny picture').toString('base64');
 
@@ -33,20 +32,22 @@ const shot = (base64 = PNG): Result => {
       mimeType: 'image/jpeg',
     },
   ];
-  return {
+  const result: Result = {
     data: parts,
     id: 'c1',
     ok: true,
   };
+  return result;
 };
 
-const screenshotDir = join(homedir(), '.claude-firefox', 'screenshots');
+const screenshotDir = join(homedir(), '.claude-code-browser-bridge', 'screenshots');
 
 let remember: ReturnType<typeof createImageStore>['remember'];
 let resolve: ReturnType<typeof createImageStore>['resolve'];
 
 beforeEach(() => {
   ({ remember, resolve } = createImageStore());
+
   rmSync(screenshotDir, {
     force: true,
     recursive: true,
@@ -58,7 +59,8 @@ describe('remember', () => {
     const result = remember(shot(), false);
 
     expect(result).toMatchObject({ data: [{ kind: 'text' }, { kind: 'image' }] });
-    expect(JSON.stringify(result)).toContain('Screenshot id: ss_1');
+    const json = JSON.stringify(result);
+    expect(json).toContain('Screenshot id: ss_1');
   });
 
   it('leaves the image part untouched', () => {
@@ -77,7 +79,8 @@ describe('remember', () => {
     remember(shot(), false);
     const second = remember(shot(), false);
 
-    expect(JSON.stringify(second.ok ? second.data : second)).toContain('ss_2');
+    const json = JSON.stringify(second.ok ? second.data : second);
+    expect(json).toContain('ss_2');
   });
 
   it('passes a failed result straight through', () => {
@@ -89,7 +92,8 @@ describe('remember', () => {
       id: 'c1',
       ok: false,
     };
-    expect(remember(failure, false)).toBe(failure);
+    const rememberResult = remember(failure, false);
+    expect(rememberResult).toBe(failure);
   });
 
   it('passes a result carrying no image straight through', () => {
@@ -98,7 +102,8 @@ describe('remember', () => {
       id: 'c1',
       ok: true,
     };
-    expect(remember(plain, false)).toBe(plain);
+    const rememberResult = remember(plain, false);
+    expect(rememberResult).toBe(plain);
   });
 
   it('writes the file and reports its path when asked', () => {
@@ -107,7 +112,8 @@ describe('remember', () => {
     const path = /Saved to (\S+\.jpg)/.exec(text)?.[1] ?? '';
 
     expect(path).toMatch(/ss_1\.jpg$/);
-    expect(readFileSync(path).toString()).toBe('a tiny picture');
+    const nextText = readFileSync(path).toString();
+    expect(nextText).toBe('a tiny picture');
   });
 
   it('writes a png with a png extension', () => {
@@ -128,7 +134,8 @@ describe('remember', () => {
       ok: true,
     }, true);
 
-    expect(JSON.stringify(result.ok ? result.data : result)).toContain('.png');
+    const json = JSON.stringify(result.ok ? result.data : result);
+    expect(json).toContain('.png');
   });
 });
 
@@ -136,7 +143,9 @@ describe('resolve', () => {
   it('finds a capture by the id it was given', () => {
     remember(shot(), false);
 
-    expect(resolve('ss_1', undefined)).toEqual({
+    const resolved = resolve('ss_1', undefined);
+
+    expect(resolved).toEqual({
       base64: PNG,
       mimeType: 'image/jpeg',
       name: 'image.jpg',
@@ -168,6 +177,7 @@ describe('resolve', () => {
     expect(() => {
       return resolve('ss_1', undefined);
     }).toThrow('No stored image');
+
     expect(resolve('ss_12', undefined).base64).toBe(PNG);
   });
 });
@@ -178,12 +188,13 @@ const pathOf = (result: Result): string => {
   if (typeof path !== 'string') {
     throw new Error('the result carried no path');
   }
+
   return path;
 };
 
 describe('writeGif', () => {
   const encoded = (frames: JsonValue = 3): Result => {
-    return {
+    const result: Result = {
       data: {
         base64: Buffer.from('GIF89a').toString('base64'),
         frames,
@@ -191,6 +202,7 @@ describe('writeGif', () => {
       id: 'g1',
       ok: true,
     };
+    return result;
   };
 
   it('writes the bytes and reports the path rather than downloading', () => {
@@ -198,34 +210,42 @@ describe('writeGif', () => {
     const path = pathOf(result);
 
     expect(path).toContain('demo.gif');
-    expect(readFileSync(path).toString()).toBe('GIF89a');
+    const text = readFileSync(path).toString();
+    expect(text).toBe('GIF89a');
   });
 
   it('says how many frames it wrote', () => {
     const result = writeGif(encoded(7), 'x.gif');
-    expect(JSON.stringify(result)).toContain('7 frames');
+    const json = JSON.stringify(result);
+    expect(json).toContain('7 frames');
   });
 
   it('adds the extension when the name lacks one', () => {
     const result = writeGif(encoded(), 'no-extension');
-    expect(pathOf(result)).toMatch(/no-extension\.gif$/);
+    const resultPath = pathOf(result);
+    expect(resultPath).toMatch(/no-extension\.gif$/);
   });
 
   it('invents a name when given none', () => {
     const result = writeGif(encoded(), undefined);
-    expect(pathOf(result)).toMatch(/recording-\d+\.gif$/);
+    const resultPath = pathOf(result);
+    expect(resultPath).toMatch(/recording-\d+\.gif$/);
   });
 
   it('keeps a name carrying a path inside the screenshots directory', () => {
     const result = writeGif(encoded(), '../../../escaped.gif');
 
-    expect(pathOf(result)).toBe(join(screenshotDir, 'escaped.gif'));
-    expect(readFileSync(join(screenshotDir, 'escaped.gif')).toString()).toBe('GIF89a');
+    const resultPath = pathOf(result);
+    expect(resultPath).toBe(join(screenshotDir, 'escaped.gif'));
+    const screenshotDirText = join(screenshotDir, 'escaped.gif');
+    const text = readFileSync(screenshotDirText).toString();
+    expect(text).toBe('GIF89a');
   });
 
   it('reports zero frames rather than stringifying something odd', () => {
     const result = writeGif(encoded({ nested: true }), 'x.gif');
-    expect(JSON.stringify(result)).toContain('0 frames');
+    const json = JSON.stringify(result);
+    expect(json).toContain('0 frames');
   });
 
   it('passes a failed result through', () => {
@@ -237,7 +257,8 @@ describe('writeGif', () => {
       id: 'g1',
       ok: false,
     };
-    expect(writeGif(failure, undefined)).toBe(failure);
+    const written = writeGif(failure, undefined);
+    expect(written).toBe(failure);
   });
 
   it('passes a result with no bytes through', () => {
@@ -246,7 +267,8 @@ describe('writeGif', () => {
       id: 'g1',
       ok: true,
     };
-    expect(writeGif(plain, undefined)).toBe(plain);
+    const written = writeGif(plain, undefined);
+    expect(written).toBe(plain);
   });
 });
 
@@ -257,6 +279,7 @@ describe('a gif result with nothing in it', () => {
       id: 'g1',
       ok: true,
     };
-    expect(writeGif(empty, undefined)).toBe(empty);
+    const written = writeGif(empty, undefined);
+    expect(written).toBe(empty);
   });
 });

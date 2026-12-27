@@ -1,11 +1,19 @@
-import type { JsonObject } from '@lib/protocol';
+import type { JsonObject } from '.';
 import type { CommandError, JsonValue } from './protocol';
 
+interface ContentSuccess {
+  data: JsonValue;
+  ok: true;
+}
+
+interface ContentFailure {
+  error: CommandError;
+  ok: false;
+}
+
 export type ContentResponse
-  = | { data: JsonValue;
-    ok: true; }
-    | { error: CommandError;
-      ok: false; };
+  = | ContentSuccess
+    | ContentFailure;
 
 export interface ConsoleEntry extends JsonObject {
   at: number;
@@ -23,16 +31,36 @@ export interface NetworkEntry extends JsonObject {
   url: string;
 }
 
+interface ConsoleEvent {
+  entry: ConsoleEntry;
+  kind: 'console';
+}
+
+interface NetworkEvent {
+  entry: NetworkEntry | null;
+  kind: 'request-end';
+}
+
+interface ReadyEvent {
+  kind: 'ready';
+}
+
+interface RequestStartEvent {
+  kind: 'request-start';
+}
+
 // What the page world reports. `request-end` carries a null entry for a request that failed.
 export type PageEvent
-  = | { entry: ConsoleEntry;
-    kind: 'console'; }
-    | { entry: NetworkEntry | null;
-      kind: 'request-end'; }
-      | { kind: 'ready' }
-      | { kind: 'request-start' };
+  = | ConsoleEvent
+    | NetworkEvent
+    | ReadyEvent
+    | RequestStartEvent;
 
-export type PageMessage = PageEvent & { type: typeof PAGE_BRIDGE };
+interface PageTag {
+  type: typeof PAGE_BRIDGE;
+}
+
+export type PageMessage = PageEvent & PageTag;
 
 // What the standalone grant popup reports back to the background page once the user has decided.
 export interface PermissionPromptResult extends JsonObject {
@@ -42,6 +70,9 @@ export interface PermissionPromptResult extends JsonObject {
 }
 
 // A filter, never a credential: postMessage is public, so the listener also checks source and every field.
-export const PAGE_BRIDGE = 'claude-firefox/observer';
+export const PAGE_BRIDGE = 'claude-code-browser-bridge/observer';
 
-export const PERMISSION_PROMPT_RESULT = 'claude-firefox/permission-prompt-result';
+// Sent by an open popup or settings tab that is still waiting for a connection.
+export const CONNECT_NOW = 'claude-code-browser-bridge/connect-now';
+
+export const PERMISSION_PROMPT_RESULT = 'claude-code-browser-bridge/permission-prompt-result';

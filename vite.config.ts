@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
-import { defineConfig } from 'vite';
+import { defineConfig, type UserConfig } from 'vite';
 
 // Firefox content scripts need IIFE bundles, and Rollup requires one entry when IIFE code splits.
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -9,9 +9,11 @@ const scriptEntry = (mode: string): string => {
   if (mode === 'content') {
     return 'src/extension/content/index.ts';
   }
+
   if (mode === 'page') {
     return 'src/extension/page/index.ts';
   }
+
   return 'src/extension/background/index.ts';
 };
 
@@ -20,11 +22,11 @@ const shared = {
   resolve: { tsconfigPaths: true },
 } as const;
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode }): UserConfig => {
   if (mode === 'server' || mode === 'broker') {
     const isBroker = mode === 'broker';
 
-    return {
+    const result: UserConfig = {
       ...shared,
       // public/ holds the extension manifest and managed schema; the server has no use for either.
       publicDir: false,
@@ -34,7 +36,7 @@ export default defineConfig(({ mode }) => {
         emptyOutDir: !isBroker,
         ssr: true,
         target: 'node24',
-        rollupOptions: {
+        rolldownOptions: {
           input: isBroker ? 'src/native/broker.ts' : 'src/server/index.ts',
           output: {
             // npm links `bin` straight at this file, so without a shebang the shell reads ESM as sh.
@@ -45,10 +47,11 @@ export default defineConfig(({ mode }) => {
         },
       },
     };
+    return result;
   }
 
   if (mode === 'options') {
-    return {
+    const result2: UserConfig = {
       ...shared,
       // The manifest references options.html at the archive root.
       root: `${root}src/extension/options`,
@@ -59,7 +62,7 @@ export default defineConfig(({ mode }) => {
         outDir: `${root}dist`,
         emptyOutDir: false,
         modulePreload: false,
-        rollupOptions: {
+        rolldownOptions: {
           input: `${root}src/extension/options/options.html`,
           output: {
             entryFileNames: 'assets/[name].js',
@@ -69,22 +72,24 @@ export default defineConfig(({ mode }) => {
         },
       },
     };
+    return result2;
   }
 
-  return {
+  const result3: UserConfig = {
     ...shared,
     build: {
       outDir: 'dist',
       // background runs first and owns the wipe; the rest append to it.
       emptyOutDir: mode === 'background',
-      rollupOptions: {
+      rolldownOptions: {
         input: scriptEntry(mode),
         output: {
           format: 'iife',
-          inlineDynamicImports: true,
+          codeSplitting: false,
           entryFileNames: `${mode}.js`,
         },
       },
     },
   };
+  return result3;
 });

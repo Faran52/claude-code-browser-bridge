@@ -3,5 +3,4 @@
 export {
   disconnect,
   ensureConnected,
-  resetHostAttempt,
 } from './connection';

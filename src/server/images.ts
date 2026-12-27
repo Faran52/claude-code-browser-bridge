@@ -2,21 +2,25 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { fieldOf, isPart } from '@lib/protocol';
+import {
+  fieldOf,
+  isPart,
+  type JsonValue,
+  type Part,
+  type Result,
+  type UploadFile,
+} from '@lib/protocol';
 
 import { stateDir } from './credential';
-
-import type {
-  JsonValue,
-  Part,
-  Result,
-  UploadFile,
-} from '@lib/protocol';
 
 interface Stored {
   base64: string;
   id: string;
   mimeType: string;
+}
+
+interface ImageKind {
+  kind: 'image';
 }
 
 // Small on purpose: a model refers back to the last shot or two, never to the twentieth.
@@ -26,10 +30,11 @@ const partsOf = (data: JsonValue): Part[] => {
   return Array.isArray(data) ? data.filter(isPart) : [];
 };
 
-const imageOf = (parts: Part[]): Part & { kind: 'image' } | undefined => {
-  return parts.find((part): part is Part & { kind: 'image' } => {
-    return part.kind === 'image';
-  });
+const imageOf = (parts: Part[]): Part & ImageKind | undefined => {
+  return parts
+    .find((part): part is Part & ImageKind => {
+      return part.kind === 'image';
+    });
 };
 
 const extensionFor = (mimeType: string): string => {
@@ -38,10 +43,12 @@ const extensionFor = (mimeType: string): string => {
 
 const outputDir = (): string => {
   const dir = join(stateDir(), 'screenshots');
+
   mkdirSync(dir, {
     recursive: true,
     mode: 0o700,
   });
+
   return dir;
 };
 
@@ -55,65 +62,102 @@ export const createImageStore = () => {
     if (!result.ok) {
       return result;
     }
+
     const found = partsOf(result.data);
     const image = imageOf(found);
+
     if (image === undefined) {
       return result;
     }
 
     counter += 1;
     const id = `ss_${String(counter)}`;
+
     kept.push({
       base64: image.base64,
       id,
       mimeType: image.mimeType,
     });
+
     while (kept.length > CAPACITY) {
       kept.shift();
     }
 
     const notes = [`Screenshot id: ${id}`];
+
     if (saveToDisk) {
       const path = join(outputDir(), `${id}.${extensionFor(image.mimeType)}`);
       writeFileSync(path, Buffer.from(image.base64, 'base64'), { mode: 0o600 });
       notes.push(`Saved to ${path}`);
     }
 
-    const annotated = found.map((part) => {
-      return part.kind === 'text'
-        ? {
-            kind: 'text' as const,
-            text: `${part.text}. ${notes.join('. ')}`,
-          }
-        : part;
-    });
-    return {
+    const annotated = found
+      .map((part) => {
+        const value = part.kind === 'text'
+          ? {
+              kind: 'text' as const,
+              text: `${part.text}. ${notes.join('. ')}`,
+            }
+          : part;
+        return value;
+      });
+    const outcome: Result = {
       ...result,
       data: annotated,
     };
+    return outcome;
   };
 
   const resolve = (imageId: string, filename: string | undefined): UploadFile => {
-    const found = kept.find((entry) => {
-      return entry.id === imageId;
-    });
+    const found = kept
+      .find((entry) => {
+        return entry.id === imageId;
+      });
+
     if (found === undefined) {
       throw new Error(
         `No stored image with id "${imageId}". Take a screenshot first, or check the id it reported.`,
       );
     }
-    return {
+
+    const uploadFile: UploadFile = {
       base64: found.base64,
       mimeType: found.mimeType,
       // basename for the same reason writeGif uses it: the model names this, and it reaches a page as a File.
       name: basename(filename ?? `image.${extensionFor(found.mimeType)}`),
     };
+    return uploadFile;
   };
 
-  return {
+  const finalResult = {
     remember,
     resolve,
   };
+  return finalResult;
+};
+
+// basename, because the model names the file: a path here would write anywhere it liked.
+const gifNameFor = (filename: string | undefined): string => {
+  const recordedAt = String(Date.now());
+  const requested = filename ?? `recording-${recordedAt}.gif`;
+  const name = basename(requested);
+  return name.endsWith('.gif') ? name : `${name}.gif`;
+};
+
+// The export as a file to drop on a page, or nothing where the result holds no picture.
+export const gifFile = (data: JsonValue, filename: string | undefined): UploadFile | undefined => {
+  const base64 = fieldOf(data, 'base64');
+
+  if (typeof base64 !== 'string') {
+    return undefined;
+  }
+
+  const uploadFile: UploadFile = {
+    base64,
+    mimeType: 'image/gif',
+    name: gifNameFor(filename),
+  };
+  return uploadFile;
 };
 
 // A path the model can read beats the download tray, and avoids the downloads permission.
@@ -121,19 +165,22 @@ export const writeGif = (result: Result, filename: string | undefined): Result =
   if (!result.ok) {
     return result;
   }
+
   const encoded = fieldOf(result.data, 'base64');
+
   if (typeof encoded !== 'string') {
     return result;
   }
 
   const frames = fieldOf(result.data, 'frames');
   const count = typeof frames === 'number' ? frames : 0;
-  // basename, because the model names the file: a path here would write anywhere it liked.
-  const name = basename(filename ?? `recording-${String(Date.now())}.gif`);
-  const path = join(outputDir(), name.endsWith('.gif') ? name : `${name}.gif`);
-  writeFileSync(path, Buffer.from(encoded, 'base64'), { mode: 0o600 });
+  const directory = outputDir();
+  const gifName = gifNameFor(filename);
+  const path = join(directory, gifName);
+  const bytes = Buffer.from(encoded, 'base64');
+  writeFileSync(path, bytes, { mode: 0o600 });
 
-  return {
+  const outcome: Result = {
     ...result,
     data: {
       frames: count,
@@ -141,4 +188,5 @@ export const writeGif = (result: Result, filename: string | undefined): Result =
       path,
     },
   };
+  return outcome;
 };

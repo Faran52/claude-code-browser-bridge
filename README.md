@@ -1,4 +1,4 @@
-# claude-firefox
+# claude-code-browser-bridge
 
 A Firefox extension and MCP server that let Claude Code read and drive pages in your browser.
 TypeScript end to end, strict.
@@ -30,7 +30,7 @@ Claude Code ──stdio(MCP)──> server (Node/TS)
                               │  POST /result   results in
                               ▼
               extension (MV3 event page) ──connectNative──> native host
-                       EventSource + fetch + 20s alarm       reads ~/.claude-firefox/token
+                       EventSource + fetch + 20s alarm       reads ~/.claude-code-browser-bridge/token
                               │ tabs.sendMessage
                               ▼
                         content script
@@ -76,7 +76,7 @@ node dist-server/index.js --setup
 Run the `claude mcp add` line it prints. **On Windows it also prints a `reg add` line**: Firefox
 finds native hosts through `HKCU\Software\Mozilla\NativeMessagingHosts` rather than a directory, and
 `--setup` will not write to your registry for you. The manifest and its `.bat` launcher go to
-`%APPDATA%\claude-firefox\`; the registry value points at the manifest.
+`%APPDATA%\claude-code-browser-bridge\`; the registry value points at the manifest.
 
 Load `dist/` in Firefox (`about:debugging` → This Firefox → Load Temporary Add-on → `manifest.json`,
 or `pnpm start`), then start a Claude Code session.
@@ -85,12 +85,13 @@ That is the whole setup. The extension asks the native host for the port and tok
 and stores them; there is nothing to type, and no code anywhere. The token persists, so a server
 restart does not need re-connecting.
 
-If the popup still says it is not set up, it names which of the two steps is outstanding: the host
-is not installed (`--setup` never ran, or on Windows the registry key is missing), or it is
-installed but no Claude Code session has minted a token yet.
+The popup shows setup as two steps and ticks the first once the host is installed. If that step
+stays open, `--setup` never ran, or on Windows the registry key is missing. If the second stays
+open, no Claude Code session has minted a token yet. An open popup looks again every two seconds,
+and the background every twenty.
 
-The port lives under **Advanced** in the popup, shown rather than set: the server names it when it
-pairs. Change it with `CLAUDE_FIREFOX_PORT` on the server and pair again.
+The port lives under **Advanced** in the settings tab, shown rather than set: the server names it when it
+pairs. Change it with `BROWSER_BRIDGE_PORT` on the server and pair again.
 
 ### What the token is actually for
 
@@ -101,7 +102,7 @@ screen. What it defends against is narrow:
 | Attacker                       | Stopped by                                                                         |
 |--------------------------------|------------------------------------------------------------------------------------|
 | A web page                     | The `Origin` check. Pages cannot forge it, and get no CORS headers back either way |
-| A local process running as you | **Nothing here.** It reads `~/.claude-firefox/token` directly                      |
+| A local process running as you | **Nothing here.** It reads `~/.claude-code-browser-bridge/token` directly                      |
 | Another installed extension    | The native host's `allowed_extensions` — Firefox will not spawn the host for it     |
 
 That last row is why there is one way in and not two. The manifest names exactly one extension ID,
@@ -130,13 +131,13 @@ a bundled schema file, so the shape is:
 
 ```json
 { "policies": { "3rdparty": { "Extensions": {
-  "claude-firefox@faran52.github.io": { "blockedUrlPatterns": ["bank.example.com", "*.internal.corp"] }
+  "claude-code-browser-bridge@faran52.github.io": { "blockedUrlPatterns": ["bank.example.com", "*.internal.corp"] }
 } } } }
 ```
 
 ## Tools
 
-Nineteen, and they carry Claude-in-Chrome's names and parameter spellings so the habits Claude
+Twenty, and they carry Claude-in-Chrome's names and parameter spellings so the habits Claude
 already has work here unchanged. `read_page` is the one to start with: it returns the page as an
 accessibility tree with stable refs.
 
@@ -152,7 +153,7 @@ screenshot. A ref whose node has gone returns `STALE_REF`, so the model re-reads
 than acting on whatever now sits in that position.
 
 **Read** `read_page` `get_page_text` `find` `page_info`
-**Act** `computer` `form_input`
+**Act** `computer` `form_input` `browser_press_and_hold`
 **Navigate** `navigate` `reload` `resize_window`
 **Tabs** `tabs_context_mcp` `tabs_create_mcp` `tabs_close_mcp`
 **Wait** `wait_for`
@@ -172,7 +173,7 @@ There is deliberately **no way to execute code in a page**. See [Known limitatio
 
 The add-on sends page content and tab URLs to a local server on `127.0.0.1` and nowhere else, only
 for origins you allowed. It redacts password, credit-card and one-time-code fields before describing
-a page. There is no telemetry, account, backend or remote runtime code.
+a page, and hides credentials in the network request URLs it lists. There is no telemetry, account, backend or remote runtime code.
 
 ## Development
 
@@ -202,8 +203,11 @@ suspension and wakeup, synthetic input on real sites, and screenshot coordinates
   provides one for requests. Early *requests* do show up, without their method or status.
 - **Failover has a brief window.** A follower only notices the leader is gone, and promotes itself,
   on its next tool call — a session that is idle at that exact moment waits out one timeout first.
-  `CLAUDE_FIREFOX_PORT=0` opts a session out of this entirely: an ephemeral port is never the same
+  `BROWSER_BRIDGE_PORT=0` opts a session out of this entirely: an ephemeral port is never the same
   twice, so nothing else can find it to become a follower of it.
+- **`navigate` with `force` is best effort.** It stops the page raising its "Leave site?" dialog, so
+  unsaved work is lost. A dialog raised by an embedded frame, or by a page listener that runs first,
+  still holds the tab, and the call then reports an error instead of a new URL.
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.

@@ -8,11 +8,12 @@ import { DEFAULT_PORT } from '@lib/protocol';
 
 import { decode, encode } from './framing';
 
-const dir = join(homedir(), '.claude-firefox');
+const dir = join(homedir(), '.claude-code-browser-bridge');
 
 const read = (name: string): string | null => {
   try {
-    const value = readFileSync(join(dir, name), 'utf8').trim();
+    const text = join(dir, name);
+    const value = readFileSync(text, 'utf8').trim();
     return value === '' ? null : value;
   }
   catch {
@@ -27,31 +28,35 @@ const storedPort = (): number => {
 
 const reply = (): void => {
   const token = read('token');
-  process.stdout.write(encode(
-    token === null
-      ? {
-          error: 'no token yet. Start a Claude Code session so the server can mint one',
-          ok: false,
-        }
-      : {
-          ok: true,
-          port: storedPort(),
-          token,
-        },
-  ));
+
+  const answer = token === null
+    ? {
+        error: 'no token yet. Start a Claude Code session so the server can mint one',
+        ok: false,
+      }
+    : {
+        ok: true,
+        port: storedPort(),
+        token,
+      };
+  const message = encode(answer);
+  process.stdout.write(message);
 };
 
 let pending: Buffer = Buffer.alloc(0);
 
 process.stdin.on('data', (chunk: Buffer) => {
   pending = Buffer.concat([pending, chunk]);
+
   try {
     const { messages, rest } = decode(pending);
     pending = rest;
+
     // The content does not matter: there is only one thing to ask for.
-    messages.forEach(() => {
-      reply();
-    });
+    messages
+      .forEach(() => {
+        reply();
+      });
   }
   catch {
     // A malformed frame means the channel is unusable; Firefox will restart us on the next connect.

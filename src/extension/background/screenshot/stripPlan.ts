@@ -35,10 +35,11 @@ export const planStrips = (metrics: PageMetrics): StripPlan => {
 
   const covered = Math.min(scrollHeight, Math.min((count - 1) * viewportHeight, furthest) + viewportHeight);
 
-  return {
+  const stripPlan: StripPlan = {
     canvasHeight: Math.round(covered * dpr),
     canvasWidth: Math.round(viewportWidth * dpr),
     offsets,
     truncated: wanted > MAX_STRIPS,
   };
+  return stripPlan;
 };

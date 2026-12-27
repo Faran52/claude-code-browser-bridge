@@ -23,19 +23,23 @@ let outside: string;
 let cwd: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'uploads-root-'));
-  outside = mkdtempSync(join(tmpdir(), 'uploads-outside-'));
+  const tempRoot = tmpdir();
+  root = mkdtempSync(join(tempRoot, 'uploads-root-'));
+  const nextTempRoot = tmpdir();
+  outside = mkdtempSync(join(nextTempRoot, 'uploads-outside-'));
   cwd = process.cwd();
   process.chdir(root);
-  delete process.env.CLAUDE_FIREFOX_UPLOAD_ROOT;
+  delete process.env.BROWSER_BRIDGE_UPLOAD_ROOT;
 });
 
 afterEach(() => {
   process.chdir(cwd);
+
   rmSync(root, {
     force: true,
     recursive: true,
   });
+
   rmSync(outside, {
     force: true,
     recursive: true,
@@ -52,7 +56,9 @@ describe('readFiles', () => {
   it('reads a file under the working directory', () => {
     const path = write(root, 'note.txt');
 
-    expect(readFiles([path])).toEqual([{
+    const files = readFiles([path]);
+
+    expect(files).toEqual([{
       base64: Buffer.from('hello').toString('base64'),
       mimeType: 'text/plain',
       name: 'note.txt',
@@ -63,9 +69,11 @@ describe('readFiles', () => {
     const first = write(root, 'a.txt', 'one');
     const second = write(root, 'b.png', 'two');
 
-    expect(readFiles([first, second]).map((file) => {
-      return file.name;
-    })).toEqual(['a.txt', 'b.png']);
+    const items = readFiles([first, second])
+      .map((file) => {
+        return file.name;
+      });
+    expect(items).toEqual(['a.txt', 'b.png']);
   });
 
   it('names the type by extension, falling back to octet-stream', () => {
@@ -75,7 +83,7 @@ describe('readFiles', () => {
   });
 
   it('reads a file under a directory the user opened up explicitly', () => {
-    process.env.CLAUDE_FIREFOX_UPLOAD_ROOT = outside;
+    process.env.BROWSER_BRIDGE_UPLOAD_ROOT = outside;
     const path = write(outside, 'shared.txt');
 
     expect(readFiles([path])[0]?.name).toBe('shared.txt');
@@ -135,25 +143,25 @@ describe('readFiles', () => {
 
     expect(() => {
       return readFiles([path]);
-    }).toThrow('CLAUDE_FIREFOX_UPLOAD_ROOT');
+    }).toThrow('BROWSER_BRIDGE_UPLOAD_ROOT');
   });
 
   it('ignores an upload root that does not exist rather than failing every upload', () => {
-    process.env.CLAUDE_FIREFOX_UPLOAD_ROOT = join(outside, 'not-there');
+    process.env.BROWSER_BRIDGE_UPLOAD_ROOT = join(outside, 'not-there');
     const path = write(root, 'note.txt');
 
     expect(readFiles([path])[0]?.name).toBe('note.txt');
   });
 
   it('ignores an empty upload root setting', () => {
-    process.env.CLAUDE_FIREFOX_UPLOAD_ROOT = '';
+    process.env.BROWSER_BRIDGE_UPLOAD_ROOT = '';
     expect(readFiles([write(root, 'note.txt')])[0]?.name).toBe('note.txt');
   });
 });
 
 describe('an allowed root that is the filesystem root', () => {
   it('is matched without doubling its separator', () => {
-    process.env.CLAUDE_FIREFOX_UPLOAD_ROOT = '/';
+    process.env.BROWSER_BRIDGE_UPLOAD_ROOT = '/';
     const path = write(outside, 'note.txt');
 
     expect(readFiles([path])[0]?.name).toBe('note.txt');

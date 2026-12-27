@@ -9,19 +9,27 @@ import { fileURLToPath } from 'node:url';
 
 import { HOST_NAME, messageOf } from '@lib/protocol';
 
-export const EXTENSION_ID = 'claude-firefox@faran52.github.io';
+const OWNER_EXECUTABLE = 0o700;
+
+export const EXTENSION_ID = 'claude-code-browser-bridge@faran52.github.io';
 
 // Windows has no directory Firefox scans; it reads the manifest path out of a registry key instead.
 export const manifestDir = (os: string = platform()): string => {
   switch (os) {
     case 'darwin': {
-      return join(homedir(), 'Library', 'Application Support', 'Mozilla', 'NativeMessagingHosts');
+      const home = homedir();
+      return join(home, 'Library', 'Application Support', 'Mozilla', 'NativeMessagingHosts');
     }
+
     case 'linux': {
-      return join(homedir(), '.mozilla', 'native-messaging-hosts');
+      const home = homedir();
+      return join(home, '.mozilla', 'native-messaging-hosts');
     }
+
     default: {
-      return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'claude-firefox');
+      const home = homedir();
+      const appData = process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
+      return join(appData, 'claude-code-browser-bridge');
     }
   }
 };
@@ -30,16 +38,19 @@ export const manifestDir = (os: string = platform()): string => {
 export const installHost = (os: string = platform()): string => {
   const broker = fileURLToPath(new URL('broker.js', import.meta.url));
   const dir = manifestDir(os);
+
   mkdirSync(dir, {
     recursive: true,
     mode: 0o700,
   });
+
   const launcher = os === 'win32' ? writeBatLauncher(dir, broker) : writeShLauncher(broker);
 
   const manifestPath = join(dir, `${HOST_NAME}.json`);
+
   writeFileSync(manifestPath, `${JSON.stringify({
     allowed_extensions: [EXTENSION_ID],
-    description: 'Hands the claude-firefox extension its connection token.',
+    description: 'Hands the claude-code-browser-bridge extension its connection token.',
     name: HOST_NAME,
     path: launcher,
     type: 'stdio',
@@ -55,8 +66,8 @@ export const ensureHostInstalled = (): void => {
   }
   catch (error) {
     console.error(
-      `[claude-firefox] Could not install the native messaging host: ${messageOf(error)}\n`
-      + '  Run `npx -y claude-firefox --setup` to see the full diagnosis.',
+      `[claude-code-browser-bridge] Could not install the native messaging host: ${messageOf(error)}\n`
+      + '  Run `npx -y claude-code-browser-bridge --setup` to see the full diagnosis.',
     );
   }
 };
@@ -68,13 +79,13 @@ export const setup = (): number => {
   const entry = fileURLToPath(new URL('index.js', import.meta.url));
 
   console.error(
-    '[claude-firefox] Register with Claude Code by running:\n\n'
-    + `  claude mcp add claude-firefox -- ${process.execPath} ${entry}\n\n`
+    '[claude-code-browser-bridge] Register with Claude Code by running:\n\n'
+    + `  claude mcp add claude-code-browser-bridge -- ${process.execPath} ${entry}\n\n`
     + 'or add this to your MCP config by hand:\n\n'
     + `${JSON.stringify(
       {
         mcpServers: {
-          'claude-firefox': {
+          'claude-code-browser-bridge': {
             args: [entry],
             command: process.execPath,
           },
@@ -88,13 +99,13 @@ export const setup = (): number => {
   const manifestPath = installHost(os);
 
   console.error(
-    `\n[claude-firefox] Native messaging host installed:\n  ${manifestPath}\n`
+    `\n[claude-code-browser-bridge] Native messaging host installed:\n  ${manifestPath}\n`
     + '  The extension takes its token from there. Nothing to type.\n',
   );
 
   if (windows) {
     console.error(
-      '\n[claude-firefox] Firefox finds native hosts through the registry on Windows, so run this\n'
+      '\n[claude-code-browser-bridge] Firefox finds native hosts through the registry on Windows, so run this\n'
       + '  once yourself, because this tool will not write to your registry:\n\n'
       + `  reg add "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}"`
       + ` /ve /t REG_SZ /d "${manifestPath}" /f\n`,
@@ -107,14 +118,16 @@ export const setup = (): number => {
 // Firefox gives native hosts a minimal environment, so both launchers bake in the interpreter path.
 
 const writeShLauncher = (broker: string): string => {
-  const dir = join(homedir(), '.claude-firefox');
+  const dir = join(homedir(), '.claude-code-browser-bridge');
+
   mkdirSync(dir, {
     recursive: true,
     mode: 0o700,
   });
+
   const path = join(dir, 'broker.sh');
   writeFileSync(path, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(broker)}\n`);
-  chmodSync(path, 0o700);
+  chmodSync(path, OWNER_EXECUTABLE);
   return path;
 };
 

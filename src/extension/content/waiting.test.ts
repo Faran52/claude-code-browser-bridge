@@ -9,24 +9,20 @@ import {
 
 import { CommandFailure } from '@lib/protocol';
 
-import { waitFor } from './waiting';
+import { type Waited, waitFor } from './waiting';
 
-import type { Waited } from './waiting';
-
-// Either outcome, named: `waitFor` resolves with a `Waited` and rejects with a `CommandFailure`, so the union is
-// what settling it actually produces. Rethrowing anything else keeps an unexpected throw visible instead of
-// reporting it as a failed wait.
 type Settled = CommandFailure | Waited;
 
 const network = vi.hoisted(() => {
-  return {
+  const result = {
     inFlight: 0,
     quietAt: 0,
   };
+  return result;
 });
 
 vi.mock('./observers', () => {
-  return {
+  const result = {
     inFlightCount: () => {
       return network.inFlight;
     },
@@ -34,6 +30,7 @@ vi.mock('./observers', () => {
       return network.quietAt;
     },
   };
+  return result;
 });
 
 const givePhysicalSize = (): void => {
@@ -41,7 +38,7 @@ const givePhysicalSize = (): void => {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const hidden = style?.display === 'none';
     const box = hidden ? 0 : 20;
-    return {
+    const rect: DOMRect = {
       bottom: box,
       height: box,
       left: 0,
@@ -54,6 +51,7 @@ const givePhysicalSize = (): void => {
         return {};
       },
     };
+    return rect;
   };
 };
 
@@ -77,6 +75,7 @@ const settle = async (args: Parameters<typeof waitFor>[0]): Promise<Settled> => 
     if (error instanceof CommandFailure) {
       return error;
     }
+
     throw error;
   }
 };
@@ -85,12 +84,14 @@ const asFailure = (outcome: Settled): CommandFailure => {
   if (outcome instanceof CommandFailure) {
     return outcome;
   }
+
   throw new Error(`expected a CommandFailure, got ${JSON.stringify(outcome)}`);
 };
 
 const failureOf = async (pending: Promise<Settled>, ms = 10_000): Promise<CommandFailure> => {
   await vi.advanceTimersByTimeAsync(ms);
-  return asFailure(await pending);
+  const value = await pending;
+  return asFailure(value);
 };
 
 describe('argument validation', () => {
@@ -102,8 +103,10 @@ describe('argument validation', () => {
   });
 
   it('names a malformed selector as bad arguments, whichever condition carries it', async () => {
-    const element = asFailure(await settle({ element: 'div:::' }));
-    const gone = asFailure(await settle({ gone: 'span[[' }));
+    const settleResult = await settle({ element: 'div:::' });
+    const element = asFailure(settleResult);
+    const nextSettleResult = await settle({ gone: 'span[[' });
+    const gone = asFailure(nextSettleResult);
 
     expect([element.code, gone.code]).toEqual(['INVALID_ARGS', 'INVALID_ARGS']);
     expect(element.message).toContain('not a valid CSS selector');
@@ -114,7 +117,8 @@ describe('element', () => {
   it('resolves once the selector matches a visible element', async () => {
     document.body.innerHTML = '<div class="ready">ok</div>';
 
-    await expect(waitFor({ element: '.ready' })).resolves.toEqual({ waited: true });
+    const waited = waitFor({ element: '.ready' });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 
   it('keeps waiting while the element is present but hidden', async () => {
@@ -138,13 +142,15 @@ describe('element', () => {
 
 describe('gone', () => {
   it('resolves immediately when nothing matches', async () => {
-    await expect(waitFor({ gone: '.spinner' })).resolves.toEqual({ waited: true });
+    const waited = waitFor({ gone: '.spinner' });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 
   it('counts a hidden element as gone', async () => {
     document.body.innerHTML = '<div class="spinner" style="display:none"></div>';
 
-    await expect(waitFor({ gone: '.spinner' })).resolves.toEqual({ waited: true });
+    const waited = waitFor({ gone: '.spinner' });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 
   it('times out while the element is still there and visible', async () => {
@@ -160,7 +166,8 @@ describe('text', () => {
   it('resolves once the text is on the page', async () => {
     document.body.innerHTML = '<p>Payment received</p>';
 
-    await expect(waitFor({ text: 'Payment received' })).resolves.toEqual({ waited: true });
+    const waited = waitFor({ text: 'Payment received' });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 
   it('times out when the text never appears', async () => {
@@ -172,7 +179,8 @@ describe('text', () => {
 
 describe('networkIdle', () => {
   it('resolves when nothing is in flight and it has been quiet long enough', async () => {
-    await expect(waitFor({ networkIdle: true })).resolves.toEqual({ waited: true });
+    const waited = waitFor({ networkIdle: true });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 
   it('waits while a request is in flight', async () => {
@@ -196,10 +204,11 @@ describe('networkIdle', () => {
   it('is not requested when networkIdle is false', async () => {
     network.inFlight = 5;
 
-    await expect(waitFor({
+    const waited = waitFor({
       networkIdle: false,
       text: '',
-    })).resolves.toEqual({ waited: true });
+    });
+    await expect(waited).resolves.toEqual({ waited: true });
   });
 });
 

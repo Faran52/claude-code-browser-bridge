@@ -11,9 +11,11 @@ import {
   CommandFailure,
   fieldOf,
   isJsonObject,
+  type JsonValue,
 } from '@lib/protocol';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
@@ -27,9 +29,6 @@ import {
   members,
 } from './group';
 
-import type { JsonValue } from '@lib/protocol';
-import type { Controls } from '@mocks/index';
-
 let browserFake: Controls;
 
 const SESSION = 'session-1';
@@ -41,17 +40,21 @@ const stored = (): JsonValue | undefined => {
 
 const storedTabIds = (sessionId: string = SESSION): number[] | undefined => {
   const all = stored();
+
   if (!Array.isArray(all)) {
     return undefined;
   }
-  const entry = all.find((candidate) => {
-    return isJsonObject(candidate) && fieldOf(candidate, 'sessionId') === sessionId;
-  });
+
+  const entry = all
+    .find((candidate) => {
+      return isJsonObject(candidate) && fieldOf(candidate, 'sessionId') === sessionId;
+    });
   const tabIds = entry === undefined ? undefined : fieldOf(entry, 'tabIds');
   return Array.isArray(tabIds)
-    ? tabIds.filter((id): id is number => {
-        return typeof id === 'number';
-      })
+    ? tabIds
+        .filter((id): id is number => {
+          return typeof id === 'number';
+        })
     : undefined;
 };
 
@@ -65,7 +68,8 @@ afterEach(() => {
 
 describe('members', () => {
   it('is empty before anything has been opened', async () => {
-    await expect(members(SESSION)).resolves.toEqual([]);
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([]);
   });
 
   it('reads back what was stored', async () => {
@@ -73,7 +77,9 @@ describe('members', () => {
       sessionId: SESSION,
       tabIds: [1],
     }]);
-    await expect(members(SESSION)).resolves.toEqual([1]);
+
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([1]);
   });
 
   it('drops ids whose tabs the user has since closed', async () => {
@@ -82,19 +88,28 @@ describe('members', () => {
       tabIds: [1, 404],
     }]);
 
-    await expect(members(SESSION)).resolves.toEqual([1]);
-    expect(storedTabIds()).toEqual([1]);
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([1]);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([1]);
   });
 
   it('ignores stored junk rather than trusting it', async () => {
     browserFake.session.set('groupTabs', 'not-an-array');
-    await expect(members(SESSION)).resolves.toEqual([]);
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([]);
 
     browserFake.session.set('groupTabs', [{
       sessionId: SESSION,
-      tabIds: [1, 'two', null],
+      tabIds: [
+        1,
+        'two',
+        null,
+      ],
     }]);
-    await expect(members(SESSION)).resolves.toEqual([]);
+
+    const SESSIONMembersResult = members(SESSION);
+    await expect(SESSIONMembersResult).resolves.toEqual([]);
   });
 
   it('never sees another session\'s tabs', async () => {
@@ -104,6 +119,7 @@ describe('members', () => {
       url: 'https://example.com/',
       windowId: 10,
     }));
+
     browserFake.session.set('groupTabs', [
       {
         sessionId: SESSION,
@@ -115,8 +131,10 @@ describe('members', () => {
       },
     ]);
 
-    await expect(members(SESSION)).resolves.toEqual([1]);
-    await expect(members(OTHER_SESSION)).resolves.toEqual([2]);
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([1]);
+    const OTHER_SESSIONMembersResult = members(OTHER_SESSION);
+    await expect(OTHER_SESSIONMembersResult).resolves.toEqual([2]);
   });
 });
 
@@ -126,21 +144,29 @@ describe('context', () => {
       sessionId: SESSION,
       tabIds: [1],
     }]);
+
     const create = vi.spyOn(browser.windows, 'create');
 
-    await expect(context(SESSION, true)).resolves.toEqual({
+    const nextContext = context(SESSION, true);
+
+    await expect(nextContext).resolves.toEqual({
       created: false,
       tabIds: [1],
     });
+
     expect(create).not.toHaveBeenCalled();
   });
 
   it('reports an empty group when not asked to create one', async () => {
-    await expect(context(SESSION, false)).resolves.toEqual({
+    const nextContext = context(SESSION, false);
+
+    await expect(nextContext).resolves.toEqual({
       created: false,
       tabIds: [],
     });
-    expect(stored()).toBeUndefined();
+
+    const storedResult = stored();
+    expect(storedResult).toBeUndefined();
   });
 
   it('opens a window of its own when asked, so the agent\'s tabs are visibly separate', async () => {
@@ -148,7 +174,8 @@ describe('context', () => {
 
     expect(result.created).toBe(true);
     expect(result.tabIds).toEqual([200]);
-    expect(storedTabIds()).toEqual([200]);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([200]);
   });
 
   it('falls back to a plain tab when the new window arrives without one', async () => {
@@ -163,8 +190,10 @@ describe('context', () => {
 
 describe('createTab', () => {
   it('opens a tab and remembers it', async () => {
-    await expect(createTab(SESSION)).resolves.toBe(99);
-    expect(storedTabIds()).toEqual([99]);
+    const tab = createTab(SESSION);
+    await expect(tab).resolves.toBe(99);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([99]);
   });
 
   it('does not record the same tab twice', async () => {
@@ -172,7 +201,9 @@ describe('createTab', () => {
       sessionId: SESSION,
       tabIds: [99],
     }]);
+
     vi.spyOn(browser.tabs, 'create').mockResolvedValueOnce(fakeTab({ id: 99 }));
+
     browserFake.tabs.push(fakeTab({
       active: true,
       id: 99,
@@ -181,13 +212,15 @@ describe('createTab', () => {
     }));
 
     await createTab(SESSION);
-    expect(storedTabIds()).toEqual([99]);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([99]);
   });
 
   it('reports a tab that came back without an id', async () => {
     vi.spyOn(browser.tabs, 'create').mockResolvedValueOnce(fakeTab({ id: undefined }));
 
-    await expect(createTab(SESSION)).rejects.toThrow(CommandFailure);
+    const tab = createTab(SESSION);
+    await expect(tab).rejects.toThrow(CommandFailure);
   });
 
   it('groups the tabs visually where the browser offers it', async () => {
@@ -204,19 +237,25 @@ describe('createTab', () => {
   it('carries on when grouping fails, because grouping is decoration', async () => {
     Reflect.set(browser, 'tabGroups', {
       group: vi.fn(() => {
-        return Promise.reject(new Error('refused'));
+        const error = new Error('refused');
+        return Promise.reject(error);
       }),
     });
 
-    await expect(createTab(SESSION)).resolves.toBe(99);
-    expect(storedTabIds()).toEqual([99]);
+    const tab = createTab(SESSION);
+    await expect(tab).resolves.toBe(99);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([99]);
   });
 
   it('carries on when the browser has no tab-group API at all', async () => {
-    expect(Reflect.get(browser, 'tabGroups')).toBeUndefined();
+    const found = Reflect.get(browser, 'tabGroups');
+    expect(found).toBeUndefined();
 
-    await expect(createTab(SESSION)).resolves.toBe(99);
-    expect(storedTabIds()).toEqual([99]);
+    const tab = createTab(SESSION);
+    await expect(tab).resolves.toBe(99);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([99]);
   });
 });
 
@@ -228,13 +267,15 @@ describe('forget', () => {
       url: 'https://example.com/',
       windowId: 10,
     }));
+
     browserFake.session.set('groupTabs', [{
       sessionId: SESSION,
       tabIds: [1, 2],
     }]);
 
     await forget(SESSION, 1);
-    expect(storedTabIds()).toEqual([2]);
+    const nextStoredTabIds = storedTabIds();
+    expect(nextStoredTabIds).toEqual([2]);
   });
 
   it('leaves other sessions untouched', async () => {
@@ -250,7 +291,8 @@ describe('forget', () => {
     ]);
 
     await forget(SESSION, 1);
-    expect(storedTabIds(OTHER_SESSION)).toEqual([2]);
+    const nextStoredTabIds = storedTabIds(OTHER_SESSION);
+    expect(nextStoredTabIds).toEqual([2]);
   });
 });
 
@@ -260,15 +302,19 @@ describe('assertInGroup', () => {
       sessionId: SESSION,
       tabIds: [1],
     }]);
-    await expect(assertInGroup(SESSION, 1)).resolves.toBeUndefined();
+
+    const membership = assertInGroup(SESSION, 1);
+    await expect(membership).resolves.toBeUndefined();
   });
 
   it('refuses one that is not, in words that say what to do next', async () => {
-    await expect(assertInGroup(SESSION, 1)).rejects.toThrow('Must be a tab in the current group');
+    const membership = assertInGroup(SESSION, 1);
+    await expect(membership).rejects.toThrow('Must be a tab in the current group');
   });
 
   it('reports it as its own kind of refusal, not a permission problem', async () => {
-    await expect(assertInGroup(SESSION, 1)).rejects.toMatchObject({ code: 'NOT_IN_GROUP' });
+    const membership = assertInGroup(SESSION, 1);
+    await expect(membership).rejects.toMatchObject({ code: 'NOT_IN_GROUP' });
   });
 
   it('refuses a tab that belongs to a different session', async () => {
@@ -278,11 +324,13 @@ describe('assertInGroup', () => {
       url: 'https://example.com/',
       windowId: 10,
     }));
+
     browserFake.session.set('groupTabs', [{
       sessionId: OTHER_SESSION,
       tabIds: [1],
     }]);
 
-    await expect(assertInGroup(SESSION, 1)).rejects.toMatchObject({ code: 'NOT_IN_GROUP' });
+    const membership = assertInGroup(SESSION, 1);
+    await expect(membership).rejects.toMatchObject({ code: 'NOT_IN_GROUP' });
   });
 });

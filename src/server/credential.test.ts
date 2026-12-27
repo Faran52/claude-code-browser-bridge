@@ -20,13 +20,15 @@ import { Credential, stateDir } from './credential';
 const dirs: string[] = [];
 
 const scratch = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'claude-firefox-'));
+  const tempRoot = tmpdir();
+  const dir = mkdtempSync(join(tempRoot, 'claude-code-browser-bridge-'));
   dirs.push(dir);
   return dir;
 };
 
 const tokenIn = (dir: string): string => {
-  return readFileSync(join(dir, 'token'), 'utf8').trim();
+  const text = join(dir, 'token');
+  return readFileSync(text, 'utf8').trim();
 };
 
 afterEach(() => {
@@ -43,16 +45,20 @@ describe('Credential', () => {
     const dir = scratch();
     const credential = new Credential(dir);
 
-    expect(tokenIn(dir)).toMatch(/^[\da-f]{64}$/);
-    expect(credential.verify(tokenIn(dir))).toBe(true);
+    const tokenInResult = tokenIn(dir);
+    expect(tokenInResult).toMatch(/^[\da-f]{64}$/);
+    const isVerified = credential.verify(tokenIn(dir));
+    expect(isVerified).toBe(true);
   });
 
   it('keeps the token file private to the user', () => {
     const dir = scratch();
     const credential = new Credential(dir);
 
-    expect(credential.verify(tokenIn(dir))).toBe(true);
-    expect(statSync(join(dir, 'token')).mode & 0o777).toBe(0o600);
+    const isVerified = credential.verify(tokenIn(dir));
+    expect(isVerified).toBe(true);
+    const text = join(dir, 'token');
+    expect(statSync(text).mode & 0o777).toBe(0o600);
   });
 
   it('reuses the persisted token, so a restart does not cut the browser off', () => {
@@ -60,8 +66,10 @@ describe('Credential', () => {
     const first = new Credential(dir);
     const token = tokenIn(dir);
 
-    expect(first.verify(token)).toBe(true);
-    expect(new Credential(dir).verify(token)).toBe(true);
+    const isVerified = first.verify(token);
+    expect(isVerified).toBe(true);
+    const tokenVerifyResult = new Credential(dir).verify(token);
+    expect(tokenVerifyResult).toBe(true);
   });
 
   it('mints a fresh token when the file was emptied rather than removed', () => {
@@ -70,17 +78,23 @@ describe('Credential', () => {
 
     const credential = new Credential(dir);
 
-    expect(tokenIn(dir)).toMatch(/^[\da-f]{64}$/);
-    expect(credential.verify(tokenIn(dir))).toBe(true);
+    const tokenInResult = tokenIn(dir);
+    expect(tokenInResult).toMatch(/^[\da-f]{64}$/);
+    const isVerified = credential.verify(tokenIn(dir));
+    expect(isVerified).toBe(true);
   });
 
   it('rejects a wrong, absent or malformed token', () => {
     const credential = new Credential(scratch());
 
-    expect(credential.verify('nope')).toBe(false);
-    expect(credential.verify(null)).toBe(false);
-    expect(credential.verify(undefined)).toBe(false);
-    expect(credential.verify('')).toBe(false);
+    const isVerified = credential.verify('nope');
+    expect(isVerified).toBe(false);
+    const nextIsVerified = credential.verify(null);
+    expect(nextIsVerified).toBe(false);
+    const undefinedVerifyResult = credential.verify(undefined);
+    expect(undefinedVerifyResult).toBe(false);
+    const laterIsVerified = credential.verify('');
+    expect(laterIsVerified).toBe(false);
   });
 
   it('mints different tokens for different state directories', () => {
@@ -88,13 +102,17 @@ describe('Credential', () => {
     const mine = new Credential(dir);
     const other = new Credential(scratch());
 
-    expect(mine.verify(tokenIn(dir))).toBe(true);
-    expect(other.verify(tokenIn(dir))).toBe(false);
+    const isVerified = mine.verify(tokenIn(dir));
+    expect(isVerified).toBe(true);
+    const nextIsVerified = other.verify(tokenIn(dir));
+    expect(nextIsVerified).toBe(false);
   });
 });
 
 describe('stateDir', () => {
   it('defaults to a dot directory in the user home, where the native host looks for it', () => {
-    expect(stateDir()).toBe(join(homedir(), '.claude-firefox'));
+    const directory = stateDir();
+    const home = homedir();
+    expect(directory).toBe(join(home, '.claude-code-browser-bridge'));
   });
 });

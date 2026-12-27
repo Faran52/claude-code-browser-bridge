@@ -1,7 +1,13 @@
 // The decision logic index.ts is built from. Kept out of the entry point so it can be unit tested.
-import { DEFAULT_HOST, isResult } from '@lib/protocol';
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  isResult,
+  type JsonValue,
+  MAX_PORT,
+  type Result,
+} from '@lib/protocol';
 
-import type { JsonValue, Result } from '@lib/protocol';
 import type { Credential } from './credential';
 import type { Submit } from './facade';
 import type { CommandQueue } from './queue';
@@ -32,27 +38,36 @@ interface CreateSubmitOptions {
   sessionId: string;
 }
 
+interface Submitter {
+  role: Role;
+  submit: Submit;
+}
+
 export const parsePort = (raw: string | undefined): number => {
   if (raw === undefined || raw === '') {
-    return 8765;
+    return DEFAULT_PORT;
   }
+
   const port = Number(raw);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-    throw new Error(`CLAUDE_FIREFOX_PORT must be a port number, got "${raw}".`);
+
+  if (!Number.isInteger(port) || port < 0 || port > MAX_PORT) {
+    throw new Error(`BROWSER_BRIDGE_PORT must be a port number, got "${raw}".`);
   }
+
   return port;
 };
 
 export const parseTimeout = (raw: string | undefined, fallback: number): number => {
   const timeout = Number(raw ?? fallback);
+
   if (!Number.isInteger(timeout) || timeout <= 0) {
-    throw new Error('CLAUDE_FIREFOX_TIMEOUT_MS must be a positive whole number of milliseconds.');
+    throw new Error('BROWSER_BRIDGE_TIMEOUT_MS must be a positive whole number of milliseconds.');
   }
+
   return timeout;
 };
 
-// The parameter is what a `catch` binds, which TypeScript types as `unknown` by language rule; spelled as a guard so
-// the narrowing is the signature rather than something the body does silently.
+// `unknown` because that is what a `catch` binds.
 export const isAddressInUse = (error: unknown): error is Error => {
   return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE';
 };
@@ -72,6 +87,7 @@ export const becomeLeaderOrFollower = async (http: Http): Promise<Role> => {
     if (isAddressInUse(error)) {
       return 'follower';
     }
+
     throw error;
   }
 };
@@ -97,14 +113,15 @@ const callLeader = async ({
     method: 'POST',
   });
   const body = await response.json() as JsonValue;
+
   if (!isResult(body)) {
     throw new Error('the leader answered /call with something other than a result');
   }
+
   return body;
 };
 
-// A leader submits straight to its own queue; a follower posts to the leader's /call and promotes itself on a
-// network failure, which is what keeps every other follower's session alive without anyone restarting a session.
+// A follower promotes itself when the leader is unreachable, so no session needs restarting.
 export const createSubmit = async ({
   commandTimeoutMs,
   credential,
@@ -113,9 +130,9 @@ export const createSubmit = async ({
   port,
   queue,
   sessionId,
-}: CreateSubmitOptions): Promise<{ role: Role;
-  submit: Submit; }> => {
-  let leading = (await becomeLeaderOrFollower(http)) === 'leader';
+}: CreateSubmitOptions): Promise<Submitter> => {
+  const role = await becomeLeaderOrFollower(http);
+  let leading = role === 'leader';
 
   const asLeader: Submit = (tool, args) => {
     return queue.submit(sessionId, tool, args, commandTimeoutMs);
@@ -133,9 +150,16 @@ export const createSubmit = async ({
       });
     }
     catch (error) {
-      if (!isNetworkFailure(error) || (await becomeLeaderOrFollower(http)) !== 'leader') {
+      if (!isNetworkFailure(error)) {
         throw error;
       }
+
+      const nextRole = await becomeLeaderOrFollower(http);
+
+      if (nextRole !== 'leader') {
+        throw error;
+      }
+
       leading = true;
       return asLeader(tool, args);
     }
@@ -145,8 +169,9 @@ export const createSubmit = async ({
     return (leading ? asLeader : asFollower)(tool, args);
   };
 
-  return {
+  const result: Submitter = {
     role: leading ? 'leader' : 'follower',
     submit,
   };
+  return result;
 };

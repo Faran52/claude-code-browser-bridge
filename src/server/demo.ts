@@ -1,11 +1,19 @@
 // A scripted run for a reviewer who has the extension but no Claude Code session to drive it.
 
-import { fieldOf, isPart } from '@lib/protocol';
+import {
+  fieldOf,
+  isPart,
+  type JsonValue,
+  type Result,
+} from '@lib/protocol';
 
-import type { JsonValue, Result } from '@lib/protocol';
 import type { ParsedTool, ToolName } from '@lib/tools';
 
-type Step = ParsedTool & { expect: string };
+interface StepExpectation {
+  expect: string;
+}
+
+type Step = ParsedTool & StepExpectation;
 
 export interface DemoDeps {
   connected: () => boolean;
@@ -13,6 +21,8 @@ export interface DemoDeps {
   say: (line: string) => void;
   sleep: (ms: number) => Promise<void>;
 }
+
+const MAX_SHOWN_CHARS = 300;
 
 // Later steps name the tab opened first, matching how an agent drives the session.
 const OPENING: Step = {
@@ -22,7 +32,7 @@ const OPENING: Step = {
 };
 
 const script = (tabId: number): Step[] => {
-  return [
+  const steps: Step[] = [
     {
       args: {
         tabId,
@@ -48,6 +58,7 @@ const script = (tabId: number): Step[] => {
       tool: 'computer',
     },
   ];
+  return steps;
 };
 
 const WAIT_STEP_MS = 500;
@@ -58,12 +69,15 @@ const tabIdFrom = (results: Result[]): number | undefined => {
   for (const result of results) {
     const data = result.ok ? result.data : null;
     const tabIds = fieldOf(data, 'tabIds');
+
     if (Array.isArray(tabIds)) {
-      return tabIds.find((id: unknown): id is number => {
-        return typeof id === 'number';
-      });
+      return tabIds
+        .find((id: unknown): id is number => {
+          return typeof id === 'number';
+        });
     }
   }
+
   return undefined;
 };
 
@@ -73,7 +87,9 @@ const summarise = (results: Result[]): string => {
       if (!result.ok) {
         return `${result.error.code}: ${result.error.message}`;
       }
-      const data = result.data;
+
+      const { data } = result;
+
       if (Array.isArray(data)) {
         return data
           .filter(isPart)
@@ -82,11 +98,12 @@ const summarise = (results: Result[]): string => {
           })
           .join(' ');
       }
+
       const output = fieldOf(data, 'output');
       return typeof output === 'string' ? output : JSON.stringify(data);
     })
     .join(' | ')
-    .slice(0, 300);
+    .slice(0, MAX_SHOWN_CHARS);
 };
 
 // Reports rather than throws: a reviewer needs the failing step, not a stack trace.
@@ -105,6 +122,7 @@ export const runDemo = async (deps: DemoDeps): Promise<number> => {
     if (connected()) {
       break;
     }
+
     await sleep(WAIT_STEP_MS);
   }
 
@@ -121,20 +139,23 @@ export const runDemo = async (deps: DemoDeps): Promise<number> => {
   say(`   → ${summarise(opened)}\n`);
 
   const tabId = tabIdFrom(opened);
+
   if (tabId === undefined) {
     say('The browser opened no tab to work in, so there is nothing to run the rest of the script against.');
     return 1;
   }
 
   let failed = false;
+
   for (const [index, step] of script(tabId).entries()) {
     say(`${String(index + 2)}. ${step.tool}: ${step.expect}`);
     const results = await run(step.tool, step.args);
     say(`   → ${summarise(results)}\n`);
 
-    if (results.some((result) => {
-      return !result.ok;
-    })) {
+    if (results
+      .some((result) => {
+        return !result.ok;
+      })) {
       failed = true;
       break;
     }

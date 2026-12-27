@@ -36,28 +36,35 @@ const textOf = (element: HTMLElement): string => {
 
 const pickContainer = (doc: Document): Picked | null => {
   for (const selector of CONTAINERS) {
-    const matches = [...doc.querySelectorAll(selector)].filter((match) => {
-      return match instanceof HTMLElement;
-    });
+    const matches = [...doc.querySelectorAll(selector)]
+      .filter((match) => {
+        return match instanceof HTMLElement;
+      });
     const [head] = matches;
+
     if (head === undefined) {
       continue;
     }
 
     let best: HTMLElement = head;
     let longest = 0;
+
     for (const candidate of matches) {
-      const length = textOf(candidate).length;
+      const { length } = textOf(candidate);
+
       if (length > longest) {
         longest = length;
         best = candidate;
       }
     }
-    return {
+
+    const result: Picked | null = {
       element: best,
       source: selector,
     };
+    return result;
   }
+
   return null;
 };
 
@@ -83,27 +90,31 @@ export const getPageText = (doc: Document, maxChars = DEFAULT_MAX_CHARS): PageTe
   };
 
   const text = flatten(textOf(container));
+
   if (text.length < MINIMUM_USEFUL) {
-    return {
+    const pageText: PageText = {
       ...base,
       error: 'No text content found. Page may contain only images, videos, or canvas-based content.',
       source: 'none',
       text: '',
     };
+    return pageText;
   }
 
   if (text.length <= maxChars) {
-    return {
+    const pageText: PageText = {
       ...base,
       text,
     };
+    return pageText;
   }
 
   const boundary = text.lastIndexOf('\n', maxChars);
-  return {
+  const result: PageText = {
     ...base,
     text: `${text.slice(0, boundary <= 0 ? maxChars : boundary)}\n\n`
       + `[output truncated at ${String(maxChars)} of ${String(text.length)} characters. `
       + 'Pass a larger max_chars to see more.]',
   };
+  return result;
 };

@@ -5,7 +5,7 @@
   "description": "Lets Claude Code read and drive pages in this browser.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "claude-firefox@faran52.github.io",
+      "id": "claude-code-browser-bridge@faran52.github.io",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [

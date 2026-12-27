@@ -1,10 +1,4 @@
-/**
- * An in-memory stand-in for `EventSource`, which happy-dom does not implement.
- *
- * Only what the connection layer relies on: the URL it was opened with, `readyState` flipping to
- * CLOSED on `close()`, and listeners that a test can fire by hand. Real reconnection is the
- * browser's job and is not modelled — that is the whole reason the transport is SSE.
- */
+// happy-dom has no EventSource. Reconnection is the browser's job, so it is not modelled here.
 interface FakeEvent {
   data: string;
   type: string;
@@ -18,8 +12,7 @@ export class FakeEventSource {
   readyState = FakeEventSource.CONNECTING;
   readonly url: string;
 
-  // What `emit` below actually hands a listener, which is the pair of fields the code under test reads off an
-  // EventSource event. Naming it means a listener reaching for a third field is a type error here.
+  // Only the two fields the code reads, so a listener reaching for a third is a type error.
   private readonly listeners = new Map<string, ((event: FakeEvent) => void)[]>();
 
   constructor(url: string) {
@@ -40,6 +33,7 @@ export class FakeEventSource {
     if (type === 'open') {
       this.readyState = FakeEventSource.OPEN;
     }
+
     for (const listener of this.listeners.get(type) ?? []) {
       listener({
         data,

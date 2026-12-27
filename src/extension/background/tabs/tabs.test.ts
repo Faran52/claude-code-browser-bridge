@@ -9,6 +9,7 @@ import {
 import { CommandFailure } from '@lib/protocol';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
@@ -21,7 +22,6 @@ import {
 } from './tabs';
 
 import type { ContentRequest } from '@lib/tools';
-import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -54,12 +54,14 @@ const codeOf = async <T>(run: Promise<T>): Promise<string> => {
   catch (error) {
     return error instanceof CommandFailure ? error.code : String(error);
   }
+
   throw new Error('expected a CommandFailure');
 };
 
 describe('resolveTab', () => {
   it('returns the active tab when no id is given', async () => {
-    await expect(resolveTab()).resolves.toMatchObject({ id: 1 });
+    const tab = resolveTab();
+    await expect(tab).resolves.toMatchObject({ id: 1 });
   });
 
   it('returns the named tab', async () => {
@@ -70,17 +72,20 @@ describe('resolveTab', () => {
       windowId: 10,
     }));
 
-    await expect(resolveTab(2)).resolves.toMatchObject({ id: 2 });
+    const tab = resolveTab(2);
+    await expect(tab).resolves.toMatchObject({ id: 2 });
   });
 
   it('reports TAB_GONE for an id that no longer exists', async () => {
-    await expect(codeOf(resolveTab(404))).resolves.toBe('TAB_GONE');
+    const tabCode = codeOf(resolveTab(404));
+    await expect(tabCode).resolves.toBe('TAB_GONE');
   });
 
   it('reports TAB_GONE when no window has an active tab', async () => {
     browserFake.tabs = [];
 
-    await expect(codeOf(resolveTab())).resolves.toBe('TAB_GONE');
+    const tabCode = codeOf(resolveTab());
+    await expect(tabCode).resolves.toBe('TAB_GONE');
   });
 });
 
@@ -89,7 +94,9 @@ describe('resolveAllowedTab', () => {
     inGroup(1);
     allow('https://example.com');
 
-    await expect(resolveAllowedTab(SESSION, 1)).resolves.toMatchObject({
+    const allowedTab = resolveAllowedTab(SESSION, 1);
+
+    await expect(allowedTab).resolves.toMatchObject({
       id: 1,
       url: 'https://example.com/page',
     });
@@ -100,6 +107,7 @@ describe('sendToContent', () => {
   it('forwards to the tab and unwraps a successful reply', async () => {
     inGroup(1);
     allow('https://example.com');
+
     browserFake.contentReplies.set('read_page', {
       data: { pageContent: 'button' },
       ok: true,
@@ -119,24 +127,30 @@ describe('sendToContent', () => {
   it('refuses a tab that is not in this session\'s group, whatever its origin', async () => {
     allow('https://example.com');
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('NOT_IN_GROUP');
+
     expect(browserFake.sent).toHaveLength(0);
   });
 
   it('refuses a tab whose origin was never approved, even inside the group', async () => {
     inGroup(1);
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('PERMISSION_REQUIRED');
+
     expect(browserFake.sent).toHaveLength(0);
   });
 
@@ -144,18 +158,22 @@ describe('sendToContent', () => {
     inGroup(1);
     browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('PERMISSION_REQUIRED');
+
     expect(browserFake.sent).toHaveLength(0);
   });
 
   it('propagates the error code a content script reports', async () => {
     inGroup(1);
     allow('https://example.com');
+
     browserFake.contentReplies.set('computer', {
       error: {
         code: 'STALE_REF',
@@ -174,7 +192,9 @@ describe('sendToContent', () => {
       tool: 'computer',
     };
 
-    await expect(codeOf(sendToContent(SESSION, 1, click)))
+    const contentCode = codeOf(sendToContent(SESSION, 1, click));
+
+    await expect(contentCode)
       .resolves.toBe('STALE_REF');
   });
 
@@ -183,11 +203,13 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentThrows = true;
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('SCRIPT_ERROR');
   });
 
@@ -196,11 +218,13 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentReplies.set('read_page', undefined);
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('SCRIPT_ERROR');
   });
 
@@ -208,11 +232,13 @@ describe('sendToContent', () => {
     browserFake.tabs = [fakeTab({ url: undefined })];
     inGroup(1);
 
-    await expect(codeOf(sendToContent(SESSION, 1, {
+    const contentCode = codeOf(sendToContent(SESSION, 1, {
       args: { tabId: 1 },
       kind: 'command',
       tool: 'read_page',
-    })))
+    }));
+
+    await expect(contentCode)
       .resolves.toBe('TAB_GONE');
   });
 });
@@ -220,6 +246,7 @@ describe('sendToContent', () => {
 describe('a tab without an id', () => {
   it('is reported as gone rather than acted on', async () => {
     browserFake.tabs = [fakeTab({ id: undefined })];
-    await expect(codeOf(resolveTab())).resolves.toBe('TAB_GONE');
+    const tabCode = codeOf(resolveTab());
+    await expect(tabCode).resolves.toBe('TAB_GONE');
   });
 });

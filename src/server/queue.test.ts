@@ -7,17 +7,21 @@ import {
   vi,
 } from 'vitest';
 
-import { ok } from '@lib/protocol';
+import { type Command, ok } from '@lib/protocol';
 
 import { present } from '@mocks/present';
 
 import { CommandQueue } from './queue';
 
-import type { Command } from '@lib/protocol';
+interface Collected {
+  command: Command;
+  seq: number;
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
 });
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -26,16 +30,16 @@ let lastEmit: (seq: number, command: Command) => void = () => {
   return undefined;
 };
 
-const collect = (queue: CommandQueue): { command: Command;
-  seq: number; }[] => {
-  const seen: { command: Command;
-    seq: number; }[] = [];
+const collect = (queue: CommandQueue): Collected[] => {
+  const seen: Collected[] = [];
+
   lastEmit = (seq, command) => {
     seen.push({
       command,
       seq,
     });
   };
+
   queue.attach(lastEmit);
   return seen;
 };
@@ -89,9 +93,11 @@ describe('CommandQueue', () => {
 
     queue.detach(lastEmit);
     const replayed: number[] = [];
-    queue.attach((seq) => {
-      replayed.push(seq);
-    }, 1);
+
+    queue
+      .attach((seq) => {
+        replayed.push(seq);
+      }, 1);
 
     expect(replayed).toEqual([2]);
   });
@@ -101,9 +107,11 @@ describe('CommandQueue', () => {
     collect(queue);
     const stale = lastEmit;
     const live: number[] = [];
-    queue.attach((seq) => {
-      live.push(seq);
-    });
+
+    queue
+      .attach((seq) => {
+        live.push(seq);
+      });
 
     queue.detach(stale);
     void queue.submit('session-1', 'browser_tabs', {});
@@ -120,9 +128,11 @@ describe('CommandQueue', () => {
 
     queue.detach(lastEmit);
     const replayed: number[] = [];
-    queue.attach((seq) => {
-      replayed.push(seq);
-    });
+
+    queue
+      .attach((seq) => {
+        replayed.push(seq);
+      });
 
     expect(replayed).toEqual([1, 2]);
   });
@@ -136,16 +146,19 @@ describe('CommandQueue', () => {
 
     queue.detach(lastEmit);
     const replayed: number[] = [];
-    queue.attach((seq) => {
-      replayed.push(seq);
-    });
+
+    queue
+      .attach((seq) => {
+        replayed.push(seq);
+      });
 
     expect(replayed).toEqual([]);
   });
 
   it('ignores a result for an id it is not waiting on', () => {
     const queue = new CommandQueue();
-    expect(queue.settle(ok('nobody-asked', null))).toBe(false);
+    const settleResult = queue.settle(ok('nobody-asked', null));
+    expect(settleResult).toBe(false);
   });
 
   it('reports connection state and depth', async () => {
@@ -177,6 +190,7 @@ describe('CommandQueue', () => {
       error: { code: 'EXTENSION_UNREACHABLE' },
       ok: false,
     });
+
     expect(queue.depth).toBe(0);
   });
 });

@@ -15,13 +15,17 @@ describe('encode', () => {
     const frame = encode({ ok: true });
     const body = JSON.stringify({ ok: true });
 
-    expect(frame.readUInt32LE(0)).toBe(Buffer.byteLength(body));
-    expect(frame.toString('utf8', 4)).toBe(body);
+    const uInt32LE = frame.readUInt32LE(0);
+    expect(uInt32LE).toBe(Buffer.byteLength(body));
+    const text = frame.toString('utf8', 4);
+    expect(text).toBe(body);
   });
 
   it('counts bytes rather than characters', () => {
     const frame = encode('é');
-    expect(frame.readUInt32LE(0)).toBe(Buffer.byteLength(JSON.stringify('é')));
+    const uInt32LE = frame.readUInt32LE(0);
+    const json = JSON.stringify('é');
+    expect(uInt32LE).toBe(Buffer.byteLength(json));
     expect(decode(frame).messages).toEqual(['é']);
   });
 });
@@ -35,9 +39,17 @@ describe('decode', () => {
   });
 
   it('pulls several messages out of one chunk', () => {
-    const buffer = Buffer.concat([encode(1), encode(2), encode(3)]);
+    const buffer = Buffer.concat([
+      encode(1),
+      encode(2),
+      encode(3),
+    ]);
 
-    expect(decode(buffer).messages).toEqual([1, 2, 3]);
+    expect(decode(buffer).messages).toEqual([
+      1,
+      2,
+      3,
+    ]);
   });
 
   it('holds a partial body until the rest arrives', () => {
@@ -57,7 +69,8 @@ describe('decode', () => {
     expect(first.messages).toEqual([]);
     expect(first.rest).toHaveLength(2);
 
-    expect(decode(Buffer.concat([first.rest, whole.subarray(2)])).messages).toEqual(['x']);
+    const concatResult = Buffer.concat([first.rest, whole.subarray(2)]);
+    expect(decode(concatResult).messages).toEqual(['x']);
   });
 
   it('keeps the tail of a chunk that ends mid-message', () => {
@@ -78,6 +91,7 @@ describe('decode', () => {
   });
 
   it('returns nothing for an empty buffer', () => {
-    expect(decode(Buffer.alloc(0)).messages).toEqual([]);
+    const allocResult = Buffer.alloc(0);
+    expect(decode(allocResult).messages).toEqual([]);
   });
 });

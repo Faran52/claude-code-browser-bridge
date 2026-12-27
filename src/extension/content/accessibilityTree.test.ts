@@ -33,7 +33,7 @@ const givePhysicalSize = (): void => {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
     const hidden = style?.display === 'none' || style?.visibility === 'hidden';
     const box = hidden ? 0 : 20;
-    return {
+    const rect: DOMRect = {
       bottom: box,
       height: box,
       left: 0,
@@ -46,6 +46,7 @@ const givePhysicalSize = (): void => {
         return {};
       },
     };
+    return rect;
   };
 };
 
@@ -58,98 +59,147 @@ beforeEach(() => {
 describe('roleOf', () => {
   it('prefers an explicit role over the implicit one', () => {
     render('<div role="alert">!</div>');
-    expect(roleOf(present(document.querySelector('div')))).toBe('alert');
+    const divElement = document.querySelector('div');
+    const divElementRole = roleOf(present(divElement));
+    expect(divElementRole).toBe('alert');
   });
 
   it('maps input types the way Chrome does', () => {
     render('<input type="checkbox"><input type="file"><input type="submit"><input type="email">');
-    const [checkbox, file, submit, email] = [...document.querySelectorAll('input')];
+    const [
+      checkbox,
+      file,
+      submit,
+      email,
+    ] = [...document.querySelectorAll('input')];
 
-    expect(roleOf(present(checkbox))).toBe('checkbox');
-    expect(roleOf(present(file))).toBe('button');
-    expect(roleOf(present(submit))).toBe('button');
-    expect(roleOf(present(email))).toBe('textbox');
+    const valueRole = roleOf(present(checkbox));
+    expect(valueRole).toBe('checkbox');
+    const nextValueRole = roleOf(present(file));
+    expect(nextValueRole).toBe('button');
+    const laterValueRole = roleOf(present(submit));
+    expect(laterValueRole).toBe('button');
+    const lastValueRole = roleOf(present(email));
+    expect(lastValueRole).toBe('textbox');
   });
 
   it('falls back to generic for an unremarkable element', () => {
     render('<span>hi</span>');
-    expect(roleOf(present(document.querySelector('span')))).toBe('generic');
+    const spanElement = document.querySelector('span');
+    const spanElementRole = roleOf(present(spanElement));
+    expect(spanElementRole).toBe('generic');
   });
 });
 
 describe('isSensitive', () => {
   it('catches password and hidden fields', () => {
     render('<input type="password"><input type="hidden"><input type="text">');
-    const [password, hidden, text] = [...document.querySelectorAll('input')];
+    const [
+      password,
+      hidden,
+      text,
+    ] = [...document.querySelectorAll('input')];
 
-    expect(isSensitive(present(password))).toBe(true);
-    expect(isSensitive(present(hidden))).toBe(true);
-    expect(isSensitive(present(text))).toBe(false);
+    const valueIsSensitive = isSensitive(present(password));
+    expect(valueIsSensitive).toBe(true);
+    const nextValueIsSensitive = isSensitive(present(hidden));
+    expect(nextValueIsSensitive).toBe(true);
+    const laterValueIsSensitive = isSensitive(present(text));
+    expect(laterValueIsSensitive).toBe(false);
   });
 
   it('catches the autocomplete hints that name a secret', () => {
-    for (const hint of ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc', 'cc-exp-year']) {
+    const items = [
+      'current-password',
+      'new-password',
+      'one-time-code',
+      'cc-number',
+      'cc-csc',
+      'cc-exp-year',
+    ];
+
+    for (const hint of items) {
       render(`<input autocomplete="${hint}">`);
-      expect(isSensitive(present(document.querySelector('input')))).toBe(true);
+      const inputElement = document.querySelector('input');
+      const inputElementIsSensitive = isSensitive(present(inputElement));
+      expect(inputElementIsSensitive).toBe(true);
     }
   });
 
   it('leaves ordinary autocomplete hints alone', () => {
     render('<input autocomplete="email">');
-    expect(isSensitive(present(document.querySelector('input')))).toBe(false);
+    const inputElement = document.querySelector('input');
+    const inputElementIsSensitive = isSensitive(present(inputElement));
+    expect(inputElementIsSensitive).toBe(false);
   });
 });
 
 describe('nameOf', () => {
   it('reads aria-label before anything else', () => {
     render('<button aria-label="Close" title="Nope">x</button>');
-    expect(nameOf(present(document.querySelector('button')))).toBe('Close');
+    const buttonElement = document.querySelector('button');
+    const buttonElementName = nameOf(present(buttonElement));
+    expect(buttonElementName).toBe('Close');
   });
 
   it('falls through placeholder, title and alt in order', () => {
     render('<input placeholder="Search"><img title="A title"><img alt="Alt text">');
-    expect(nameOf(present(document.querySelector('input')))).toBe('Search');
-    expect(nameOf(present(document.querySelectorAll('img')[0]))).toBe('A title');
-    expect(nameOf(present(document.querySelectorAll('img')[1]))).toBe('Alt text');
+    const inputElement = document.querySelector('input');
+    const inputElementName = nameOf(present(inputElement));
+    expect(inputElementName).toBe('Search');
+    const valueName = nameOf(present(document.querySelectorAll('img')[0]));
+    expect(valueName).toBe('A title');
+    const nextValueName = nameOf(present(document.querySelectorAll('img')[1]));
+    expect(nextValueName).toBe('Alt text');
   });
 
-  it('uses an associated label', () => {
-    render('<label for="e">Email address</label><input id="e">');
-    expect(nameOf(present(document.querySelector('input')))).toBe('Email address');
-  });
-
-  it('prefers the label over the example sitting in the placeholder', () => {
-    render('<label for="e">Email address</label><input id="e" placeholder="you@example.com">');
-    expect(nameOf(present(document.querySelector('input')))).toBe('Email address');
-  });
-
-  it('takes only direct text, not every descendant', () => {
-    render('<div>outer<span>inner</span></div>');
-    expect(nameOf(present(document.querySelector('div')))).toBe('outer');
-  });
-
-  it('ignores stray text shorter than three characters', () => {
-    render('<div>ab</div>');
-    expect(nameOf(present(document.querySelector('div')))).toBe('');
-  });
-
-  it('names a submit button by its value', () => {
-    render('<input type="submit" value="Send it">');
-    expect(nameOf(present(document.querySelector('input')))).toBe('Send it');
+  it.each([
+    [
+      'uses an associated label',
+      'Email address',
+      '<label for="e">Email address</label><input id="e">',
+    ],
+    [
+      'prefers the label over the example sitting in the placeholder',
+      'Email address',
+      '<label for="e">Email address</label><input id="e" placeholder="you@example.com">',
+    ],
+    [
+      'takes only direct text, not every descendant',
+      'outer',
+      '<div>outer<span>inner</span></div>',
+    ],
+    [
+      'ignores stray text shorter than three characters',
+      '',
+      '<div>ab</div>',
+    ],
+    [
+      'names a submit button by its value',
+      'Send it',
+      '<input type="submit" value="Send it">',
+    ],
+  ])('%s', (_title, expected, html) => {
+    render(html);
+    const subject = document.querySelector('input, div');
+    const subjectName = nameOf(present(subject));
+    expect(subjectName).toBe(expected);
   });
 
   it('names a text input by its value when it is short', () => {
     render('<input>');
     const input = present(document.querySelector('input'));
     input.value = 'typed so far';
-    expect(nameOf(input)).toBe('typed so far');
+    const inputName = nameOf(input);
+    expect(inputName).toBe('typed so far');
   });
 
   it('does not name a text input by a very long value', () => {
     render('<input>');
     const input = present(document.querySelector('input'));
     input.value = 'x'.repeat(60);
-    expect(nameOf(input)).toBe('');
+    const inputName = nameOf(input);
+    expect(inputName).toBe('');
   });
 
   it('redacts the value of a password field', () => {
@@ -157,20 +207,25 @@ describe('nameOf', () => {
     const input = present(document.querySelector('input'));
     input.value = 'hunter2';
 
-    expect(nameOf(input)).toBe('[value redacted]');
-    expect(nameOf(input)).not.toContain('hunter2');
+    const inputName = nameOf(input);
+    expect(inputName).toBe('[value redacted]');
+    const nextInputName = nameOf(input);
+    expect(nextInputName).not.toContain('hunter2');
   });
 
   it('says nothing at all about an empty password field', () => {
     render('<input type="password">');
-    expect(nameOf(present(document.querySelector('input')))).toBe('');
+    const inputElement = document.querySelector('input');
+    const inputElementName = nameOf(present(inputElement));
+    expect(inputElementName).toBe('');
   });
 
   it('redacts a card number field named only by autocomplete', () => {
     render('<input autocomplete="cc-number">');
     const input = present(document.querySelector('input'));
     input.value = '4111111111111111';
-    expect(nameOf(input)).toBe('[value redacted]');
+    const inputName = nameOf(input);
+    expect(inputName).toBe('[value redacted]');
   });
 
   it('redacts a sensitive textarea', () => {
@@ -178,36 +233,51 @@ describe('nameOf', () => {
     const area = present(document.querySelector('textarea'));
     area.value = '123456';
 
-    expect(nameOf(area)).toBe('[value redacted]');
+    const areaName = nameOf(area);
+    expect(areaName).toBe('[value redacted]');
     area.value = '';
-    expect(nameOf(area)).toBe('');
+    const nextAreaName = nameOf(area);
+    expect(nextAreaName).toBe('');
   });
 
   it('names a select by its selected option', () => {
     render('<select><option value="a">Apple</option><option value="b" selected>Banana</option></select>');
-    expect(nameOf(present(document.querySelector('select')))).toBe('Banana');
+    const selectElement = document.querySelector('select');
+    const selectElementName = nameOf(present(selectElement));
+    expect(selectElementName).toBe('Banana');
   });
 
   it('redacts a sensitive select with no other name', () => {
     render('<select autocomplete="cc-exp-month"><option selected>07</option></select>');
-    expect(nameOf(present(document.querySelector('select')))).toBe('[value redacted]');
+    const selectElement = document.querySelector('select');
+    const selectElementName = nameOf(present(selectElement));
+    expect(selectElementName).toBe('[value redacted]');
   });
 
   it('prefers a label over redaction for a sensitive select', () => {
     render('<label for="m">Expiry</label>'
       + '<select id="m" autocomplete="cc-exp-month"><option selected>07</option></select>');
-    expect(nameOf(present(document.querySelector('select')))).toBe('Expiry');
+
+    const selectElement = document.querySelector('select');
+    const selectElementName = nameOf(present(selectElement));
+    expect(selectElementName).toBe('Expiry');
   });
 
   it('names a heading by its whole subtree, capped', () => {
     render(`<h1>Head <em>line</em></h1><h2>${'y'.repeat(200)}</h2>`);
-    expect(nameOf(present(document.querySelector('h1')))).toBe('Head line');
-    expect(nameOf(present(document.querySelector('h2')))).toHaveLength(100);
+    const h1Element = document.querySelector('h1');
+    const h1ElementName = nameOf(present(h1Element));
+    expect(h1ElementName).toBe('Head line');
+    const h2Element = document.querySelector('h2');
+    const h2ElementName = nameOf(present(h2Element));
+    expect(h2ElementName).toHaveLength(100);
   });
 
   it('leaves an unlabelled image nameless', () => {
     render('<img src="x.png">');
-    expect(nameOf(present(document.querySelector('img')))).toBe('');
+    const imgElement = document.querySelector('img');
+    const imgElementName = nameOf(present(imgElement));
+    expect(imgElementName).toBe('');
   });
 });
 
@@ -217,11 +287,26 @@ describe('isInteractive', () => {
       <div onclick="x">c</div><div tabindex="-1">t</div><div role="link">r</div>
       <div contenteditable="true">e</div><p>plain</p>`);
 
-    const selectors = ['a', 'button', 'details', 'summary', '[onclick]', '[tabindex]', '[role]', '[contenteditable]'];
+    const selectors = [
+      'a',
+      'button',
+      'details',
+      'summary',
+      '[onclick]',
+      '[tabindex]',
+      '[role]',
+      '[contenteditable]',
+    ];
+
     for (const selector of selectors) {
-      expect(isInteractive(present(document.querySelector(selector)))).toBe(true);
+      const selectorElement = document.querySelector(selector);
+      const selectorElementIsInteractive = isInteractive(present(selectorElement));
+      expect(selectorElementIsInteractive).toBe(true);
     }
-    expect(isInteractive(present(document.querySelector('p')))).toBe(false);
+
+    const pElement = document.querySelector('p');
+    const pElementIsInteractive = isInteractive(present(pElement));
+    expect(pElementIsInteractive).toBe(false);
   });
 });
 
@@ -229,12 +314,22 @@ describe('isVisible', () => {
   it('rejects display:none, visibility:hidden and opacity:0', () => {
     render('<div style="display:none">a</div><div style="visibility:hidden">b</div>'
       + '<div style="opacity:0">c</div><div>d</div>');
-    const [none, hidden, transparent, shown] = [...document.querySelectorAll('div')];
 
-    expect(isVisible(present(none))).toBe(false);
-    expect(isVisible(present(hidden))).toBe(false);
-    expect(isVisible(present(transparent))).toBe(false);
-    expect(isVisible(present(shown))).toBe(true);
+    const [
+      none,
+      hidden,
+      transparent,
+      shown,
+    ] = [...document.querySelectorAll('div')];
+
+    const valueIsVisible = isVisible(present(none));
+    expect(valueIsVisible).toBe(false);
+    const nextValueIsVisible = isVisible(present(hidden));
+    expect(nextValueIsVisible).toBe(false);
+    const laterValueIsVisible = isVisible(present(transparent));
+    expect(laterValueIsVisible).toBe(false);
+    const lastValueIsVisible = isVisible(present(shown));
+    expect(lastValueIsVisible).toBe(true);
   });
 });
 
@@ -257,9 +352,11 @@ describe('readPage', () => {
     render('<button disabled>Save</button><button aria-disabled="true">Other</button>');
     const lines = readPage(document).pageContent.split('\n');
 
-    expect(lines.every((line) => {
-      return line.endsWith('disabled');
-    })).toBe(true);
+    const everyResult = lines
+      .every((line) => {
+        return line.endsWith('disabled');
+      });
+    expect(everyResult).toBe(true);
   });
 
   it('indents by one space per kept level', () => {
@@ -325,8 +422,11 @@ describe('readPage', () => {
 
   it('drops elements outside the viewport when filtering', () => {
     render('<button>Below</button>');
-    present(document.querySelector('button')).getBoundingClientRect = () => {
-      return {
+
+    const buttonElement = document.querySelector('button');
+
+    present(buttonElement).getBoundingClientRect = () => {
+      const result = {
         bottom: 9000,
         height: 20,
         left: 0,
@@ -339,6 +439,7 @@ describe('readPage', () => {
         x: 0,
         y: 8980,
       };
+      return result;
     };
 
     expect(readPage(document, { filter: 'interactive' }).pageContent).not.toContain('Below');
@@ -354,8 +455,23 @@ describe('readPage', () => {
     expect(focused).not.toContain('Outside');
   });
 
+  it('treats everything as off screen in a document with no window', () => {
+    const detached = document.implementation.createHTMLDocument('Detached');
+    detached.body.innerHTML = '<button>Unseen</button>';
+    const button = present(detached.querySelector('button'));
+
+    button.getBoundingClientRect = () => {
+      return new DOMRect(0, 0, 20, 20);
+    };
+
+    const { pageContent } = readPage(detached, { filter: 'interactive' });
+
+    expect(pageContent).not.toContain('Unseen');
+  });
+
   it('reports the viewport it measured', () => {
     render('<p>hello there</p>');
+
     expect(readPage(document).viewport).toEqual({
       height: window.innerHeight,
       width: window.innerWidth,
@@ -388,11 +504,13 @@ describe('readPage', () => {
 
   it('caps the number of elements it will report', () => {
     const many = document.createElement('div');
+
     for (let i = 0; i < 10_050; i += 1) {
       const child = document.createElement('span');
       child.textContent = `item ${String(i)}`;
       many.append(child);
     }
+
     document.body.replaceChildren(many);
 
     const { pageContent } = readPage(document, { maxChars: 5_000_000 });
@@ -417,18 +535,22 @@ describe('refs', () => {
 
   it('resolves a ref back to its element', () => {
     render('<button>Save</button>');
-    const ref = present(present(/\[(ref_\d+)\]/.exec(readPage(document).pageContent))[1]);
-    expect(resolveRef(ref)).toBe(document.querySelector('button'));
+    const execution = /\[(ref_\d+)\]/.exec(readPage(document).pageContent);
+    const ref = present(present(execution)[1]);
+    const nextRef = resolveRef(ref);
+    expect(nextRef).toBe(document.querySelector('button'));
   });
 
   it('refuses a ref whose element has gone, in Chrome\'s words', () => {
     render('<button>Save</button>');
-    const ref = present(present(/\[(ref_\d+)\]/.exec(readPage(document).pageContent))[1]);
+    const execution = /\[(ref_\d+)\]/.exec(readPage(document).pageContent);
+    const ref = present(present(execution)[1]);
     render('<p>replaced</p>');
 
     expect(() => {
       return resolveRef(ref);
     }).toThrow(CommandFailure);
+
     expect(() => {
       return resolveRef(ref);
     }).toThrow('may have been removed from the page');
@@ -442,12 +564,15 @@ describe('refs', () => {
 
   it('never reuses a number after a reset', () => {
     render('<button>One</button>');
-    const first = present(present(/\[ref_(\d+)\]/.exec(readPage(document).pageContent))[1]);
+    const execution = /\[ref_(\d+)\]/.exec(readPage(document).pageContent);
+    const first = present(present(execution)[1]);
     resetRefs();
     render('<button>Two</button>');
-    const second = present(present(/\[ref_(\d+)\]/.exec(readPage(document).pageContent))[1]);
+    const pageContentExecResult = /\[ref_(\d+)\]/.exec(readPage(document).pageContent);
+    const second = present(present(pageContentExecResult)[1]);
 
-    expect(Number(second)).toBeGreaterThan(Number(first));
+    const number = Number(second);
+    expect(number).toBeGreaterThan(Number(first));
   });
 });
 
@@ -465,16 +590,16 @@ describe('what the tree refuses to read', () => {
 const collectGarbage = async (): Promise<void> => {
   setFlagsFromString('--expose-gc');
 
-  // `--expose-gc` either installs the collector on the new context or it does not, which is the whole of what can
-  // come back here; the check below is that the flag actually took.
   const collect = runInNewContext('gc') as (() => void)
     | undefined;
 
   if (collect === undefined) {
     throw new Error('--expose-gc did not hand back a collector');
   }
+
   for (let attempt = 0; attempt < 5; attempt += 1) {
     collect();
+
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -484,13 +609,15 @@ const collectGarbage = async (): Promise<void> => {
 describe('the ref table', () => {
   it('sweeps out refs whose node has been garbage collected', async () => {
     render('<button>Doomed</button>');
-    const ref = present(present(/\[(ref_\d+)]/.exec(readPage(document).pageContent))[1]);
+    const execution = /\[(ref_\d+)]/.exec(readPage(document).pageContent);
+    const ref = present(present(execution)[1]);
     render('');
     await collectGarbage();
 
     expect(() => {
       return readPage(document);
     }).not.toThrow();
+
     expect(() => {
       return resolveRef(ref);
     }).toThrow(CommandFailure);
@@ -508,9 +635,11 @@ describe('what earns a line of its own', () => {
 
   it('lists an option with no label at all', () => {
     render('<select><option value="a"></option></select>');
-    const line = readPage(document).pageContent.split('\n').find((entry) => {
-      return entry.includes('option');
-    });
+    const line = readPage(document).pageContent
+      .split('\n')
+      .find((entry) => {
+        return entry.includes('option');
+      });
 
     expect(line).toBe(' option (selected) value="a"');
   });
@@ -534,7 +663,8 @@ describe('a select the model has changed', () => {
     const select = present(document.querySelector('select'));
     present(select.options[1]).selected = true;
 
-    expect(nameOf(select)).toBe('Banana');
+    const selectName = nameOf(select);
+    expect(selectName).toBe('Banana');
     expect(readPage(document).pageContent).toContain('combobox "Banana"');
   });
 });

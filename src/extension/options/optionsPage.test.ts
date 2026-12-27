@@ -9,17 +9,18 @@ import {
   vi,
 } from 'vitest';
 
-import { PERMISSION_PROMPT_RESULT } from '@lib/protocol';
+import { CONNECT_NOW, PERMISSION_PROMPT_RESULT } from '@lib/protocol';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
+  present,
   uninstallBrowserFake,
 } from '@mocks/index';
 
 import { installOptionsPage } from './optionsPage';
 
-import type { Controls } from '@mocks/index';
 import type { OriginPolicy } from '../origin-policy';
 
 let browserFake: Controls;
@@ -35,9 +36,11 @@ const loadPage = (): void => {
 
 const element = <T extends HTMLElement>(selector: string, kind: abstract new () => T): T => {
   const found = document.querySelector(selector);
+
   if (!(found instanceof kind)) {
     throw new Error(`missing ${selector}`);
   }
+
   return found;
 };
 
@@ -49,7 +52,8 @@ const setPaired = (policy: OriginPolicy = {}): void => {
 
 const stubHealth = (body: object | string | null): void => {
   vi.stubGlobal('fetch', vi.fn(() => {
-    return Promise.resolve(new Response(JSON.stringify(body)));
+    const response = new Response(JSON.stringify(body));
+    return Promise.resolve(response);
   }));
 };
 
@@ -58,12 +62,14 @@ const click = (selector: string): void => {
 };
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   loadPage();
   browserFake = installBrowserFake();
   stubHealth({ connected: true });
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   uninstallBrowserFake();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -76,10 +82,10 @@ describe('installOptionsPage', () => {
     await installOptionsPage();
 
     expect(element('#setup', HTMLElement).hidden).toBe(false);
-    expect(element('#status', HTMLElement).textContent).toBe('Not connected.');
-    expect(element('#setupLead', HTMLElement).textContent).toBe('Run this once, in a terminal:');
+    expect(element('#status', HTMLElement).textContent).toBe('Not connected yet.');
+    expect(element('#installDone', HTMLElement).hidden).toBe(true);
+    expect(element('#windowsNote', HTMLElement).hidden).toBe(true);
     expect(element('#current', HTMLElement).hidden).toBe(true);
-    // Nothing installed, so the command is the whole point of the panel.
     expect(element('#commandRow', HTMLElement).hidden).toBe(false);
   });
 
@@ -89,9 +95,60 @@ describe('installOptionsPage', () => {
     await installOptionsPage();
 
     expect(element('#status', HTMLElement).textContent).toBe('Waiting for a Claude Code session.');
-    expect(element('#setupLead', HTMLElement).textContent).toContain('connector is installed');
-    // The connector has run, so there is nothing left to type and the command stops reading as an instruction.
+    expect(element('#installDone', HTMLElement).hidden).toBe(false);
     expect(element('#commandRow', HTMLElement).hidden).toBe(true);
+  });
+
+  it('names the extra step Windows needs', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+
+    await installOptionsPage();
+
+    expect(element('#windowsNote', HTMLElement).hidden).toBe(false);
+  });
+
+  it('has the background look for a session while it waits, and stops once connected', async () => {
+    await installOptionsPage();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(browser.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({ type: CONNECT_NOW });
+    expect(element('#status', HTMLElement).textContent).toBe('Not connected yet.');
+
+    setPaired();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => {
+      expect(element('#status', HTMLElement).textContent).toBe('Connected.');
+    });
+
+    vi.mocked(browser.runtime.sendMessage).mockClear();
+
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('gives the site in front one card in the popup, and lists only the others', async () => {
+    browserFake.isPopup = true;
+
+    setPaired({
+      'https://example.com': 'allow',
+      'https://other.example': 'allow',
+    });
+
+    await installOptionsPage();
+
+    expect(element('#approvedTitle', HTMLElement).textContent).toBe('Other allowed sites');
+    expect(element('#origins', HTMLElement).textContent).toContain('https://other.example');
+    expect(element('#origins', HTMLElement).textContent).not.toContain('https://example.com');
+  });
+
+  it('drops the list from the popup when there are no other sites', async () => {
+    browserFake.isPopup = true;
+    setPaired({ 'https://example.com': 'allow' });
+
+    await installOptionsPage();
+
+    expect(element('#approved', HTMLElement).hidden).toBe(true);
   });
 
   it('renders a connected browser and the site in front', async () => {
@@ -101,7 +158,7 @@ describe('installOptionsPage', () => {
 
     expect(element('#status', HTMLElement).textContent).toBe('Connected.');
     expect(element('#status', HTMLElement).dataset.state).toBe('on');
-    expect(element('#port', HTMLInputElement).value).toBe('9123');
+    expect(element('#port', HTMLElement).textContent).toBe('9123');
     expect(element('#currentOrigin', HTMLElement).textContent).toBe('https://example.com');
     expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Allow');
     expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
@@ -114,8 +171,8 @@ describe('installOptionsPage', () => {
 
     await installOptionsPage();
 
-    expect(element('#status', HTMLElement).textContent).toBe('Server is up, browser not attached yet.');
-    expect(element('#status', HTMLElement).dataset.state).toBe('off');
+    expect(element('#status', HTMLElement).textContent).toBe('Connecting to Claude Code.');
+    expect(element('#status', HTMLElement).dataset.state).toBe('wait');
   });
 
   it.each([null, 'invalid'])('treats non-object health payload %j as disconnected', async (body) => {
@@ -124,24 +181,26 @@ describe('installOptionsPage', () => {
 
     await installOptionsPage();
 
-    expect(element('#status', HTMLElement).textContent).toBe('Server is up, browser not attached yet.');
+    expect(element('#status', HTMLElement).textContent).toBe('Connecting to Claude Code.');
   });
 
   it('reports when the server cannot be reached', async () => {
     setPaired();
+
     vi.stubGlobal('fetch', vi.fn(() => {
-      return Promise.reject(new Error('offline'));
+      const error = new Error('offline');
+      return Promise.reject(error);
     }));
 
     await installOptionsPage();
 
-    expect(element('#status', HTMLElement).textContent).toContain('Nothing is listening on port 9123');
+    expect(element('#status', HTMLElement).textContent).toContain('not running');
   });
 
   it.each([
     { tabs: [] },
     { tabs: [fakeTab({ url: undefined })] },
-    { tabs: [fakeTab({ url: 'moz-extension://claude-firefox/options.html' })] },
+    { tabs: [fakeTab({ url: 'moz-extension://claude-code-browser-bridge/options.html' })] },
     { tabs: [fakeTab({ url: 'about:config' })] },
   ])('hides the current-site action when no web origin is in front', async ({ tabs }) => {
     setPaired();
@@ -165,7 +224,9 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Allow');
     });
-    expect(browserFake.granted.has('https://example.com/*')).toBe(false);
+
+    const isPresent = browserFake.granted.has('https://example.com/*');
+    expect(isPresent).toBe(false);
   });
 
   it('sorts allowed sites and removes one from its labelled row', async () => {
@@ -173,17 +234,20 @@ describe('installOptionsPage', () => {
       'https://z.test': 'allow',
       'https://a.test': 'allow',
     });
+
     browserFake.granted.add('https://z.test/*');
     browserFake.granted.add('https://a.test/*');
 
     await installOptionsPage();
 
-    const labels = [...document.querySelectorAll('#origins span')].map((label) => {
-      return label.textContent;
-    });
+    const labels = [...document.querySelectorAll('#origins span')]
+      .map((label) => {
+        return label.textContent;
+      });
     expect(labels).toEqual(['https://a.test', 'https://z.test']);
 
     click('[aria-label="Remove https://a.test"]');
+
     await vi.waitFor(() => {
       expect(element('#origins', HTMLElement).textContent).not.toContain('https://a.test');
     });
@@ -197,6 +261,7 @@ describe('installOptionsPage', () => {
     click('#allowCurrent');
 
     expect(browser.permissions.request).toHaveBeenCalledOnce();
+
     await vi.waitFor(() => {
       expect(element('#message', HTMLElement).textContent).toContain('was not granted');
     });
@@ -209,10 +274,13 @@ describe('installOptionsPage', () => {
     click('#allowCurrent');
 
     expect(browser.permissions.request).toHaveBeenCalledOnce();
+
     await vi.waitFor(() => {
       expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Remove');
     });
-    expect(browserFake.local.get('originPolicy')).toEqual({ 'https://example.com': 'allow' });
+
+    const found = browserFake.local.get('originPolicy');
+    expect(found).toEqual({ 'https://example.com': 'allow' });
   });
 
   it('requests all sites inside the click and shows the grant once made', async () => {
@@ -223,9 +291,11 @@ describe('installOptionsPage', () => {
     click('#allowAllSites');
 
     expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+
     await vi.waitFor(() => {
       expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Revoke all sites');
     });
+
     expect(element('#origins', HTMLElement).textContent).toBe('All sites');
   });
 
@@ -235,10 +305,59 @@ describe('installOptionsPage', () => {
 
     await installOptionsPage();
 
-    const labels = [...document.querySelectorAll('#origins li')].map((row) => {
-      return row.textContent;
-    });
+    const labels = [...document.querySelectorAll('#origins li')]
+      .map((row) => {
+        return row.textContent;
+      });
     expect(labels).toEqual(['All sites']);
+  });
+
+  it('says the site in front is covered by all sites, rather than offering to allow it', async () => {
+    setPaired();
+    browserFake.granted.add('<all_urls>');
+
+    await installOptionsPage();
+
+    expect(element('#allowCurrent', HTMLButtonElement).hidden).toBe(true);
+    expect(element('#currentHint', HTMLElement).textContent).toContain('allowed all sites');
+  });
+
+  it('says whether the site in front can be seen', async () => {
+    setPaired();
+
+    await installOptionsPage();
+    expect(element('#currentHint', HTMLElement).textContent).toContain('cannot see this site');
+    click('#allowCurrent');
+
+    await vi.waitFor(() => {
+      expect(element('#currentHint', HTMLElement).textContent).toContain('can read and act on');
+    });
+  });
+
+  it('moves on by itself once the browser pairs, and ignores unrelated changes', async () => {
+    const added = vi.spyOn(browser.storage.onChanged, 'addListener');
+    await installOptionsPage();
+    const [listener] = added.mock.calls[0] ?? [];
+    setPaired();
+
+    listener?.({ port: { newValue: 9123 } }, 'local');
+    await Promise.resolve();
+    expect(element('#setup', HTMLElement).hidden).toBe(false);
+
+    listener?.({ token: { newValue: 'secret' } }, 'local');
+
+    await vi.waitFor(() => {
+      expect(element('#status', HTMLElement).textContent).toBe('Connected.');
+    });
+
+    expect(element('#setup', HTMLElement).hidden).toBe(true);
+
+    browserFake.local.delete('token');
+    listener?.({ setupState: { newValue: 'no-server' } }, 'local');
+
+    await vi.waitFor(() => {
+      expect(element('#setup', HTMLElement).hidden).toBe(false);
+    });
   });
 
   it('reports when the browser declines all sites', async () => {
@@ -251,6 +370,7 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#message', HTMLElement).textContent).toContain('All sites was not granted.');
     });
+
     expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
   });
 
@@ -266,9 +386,13 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
     });
-    expect(browserFake.granted.has('<all_urls>')).toBe(false);
-    expect(browserFake.granted.has('https://example.com/*')).toBe(false);
-    expect(browserFake.local.get('originPolicy')).toEqual({});
+
+    const isPresent = browserFake.granted.has('<all_urls>');
+    expect(isPresent).toBe(false);
+    const httpsExampleComHasResult = browserFake.granted.has('https://example.com/*');
+    expect(httpsExampleComHasResult).toBe(false);
+    const found = browserFake.local.get('originPolicy');
+    expect(found).toEqual({});
     expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
   });
 
@@ -280,7 +404,8 @@ describe('installOptionsPage', () => {
     click('#unpair');
 
     await vi.waitFor(() => {
-      expect(browserFake.granted.has('<all_urls>')).toBe(false);
+      const isPresent = browserFake.granted.has('<all_urls>');
+      expect(isPresent).toBe(false);
     });
   });
 
@@ -306,10 +431,12 @@ describe('installOptionsPage', () => {
     const writeText = vi.fn(() => {
       return Promise.resolve();
     });
+
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
     });
+
     await installOptionsPage();
 
     click('#copyCommand');
@@ -317,7 +444,10 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#message', HTMLElement).textContent).toContain('Copied.');
     });
-    expect(writeText).toHaveBeenCalledWith('claude mcp add -s user claude-firefox -- npx -y claude-firefox');
+
+    expect(writeText).toHaveBeenCalledWith(
+      'claude mcp add -s user claude-code-browser-bridge -- npx -y claude-code-browser-bridge',
+    );
   });
 
   it('reports when the clipboard is unavailable', async () => {
@@ -325,10 +455,12 @@ describe('installOptionsPage', () => {
       configurable: true,
       value: {
         writeText: vi.fn(() => {
-          return Promise.reject(new Error('blocked'));
+          const error = new Error('blocked');
+          return Promise.reject(error);
         }),
       },
     });
+
     await installOptionsPage();
 
     click('#copyCommand');
@@ -347,14 +479,17 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#setup', HTMLElement).hidden).toBe(false);
     });
-    expect(browserFake.local.has('token')).toBe(false);
-    expect(element('#message', HTMLElement).textContent).toContain('pairs again');
+
+    const isPresent = browserFake.local.has('token');
+    expect(isPresent).toBe(false);
+    expect(element('#message', HTMLElement).textContent).toContain('connects again by itself');
   });
 
   it('fails clearly when required markup is missing', async () => {
     element('#status', HTMLElement).remove();
 
-    await expect(installOptionsPage()).rejects.toThrow('missing #status');
+    const installOptionsPageResult = installOptionsPage();
+    await expect(installOptionsPageResult).rejects.toThrow('missing #status');
   });
 });
 
@@ -365,9 +500,11 @@ describe('the standalone grant popup', () => {
 
   beforeEach(() => {
     window.history.pushState({}, '', `?prompt=${encodeURIComponent(ORIGIN)}`);
-    close = vi.spyOn(window, 'close').mockImplementation(() => {
-      return undefined;
-    });
+
+    close = vi.spyOn(window, 'close')
+      .mockImplementation(() => {
+        return undefined;
+      });
   });
 
   it('shows only the requested origin, none of the tab or popup chrome', async () => {
@@ -378,6 +515,31 @@ describe('the standalone grant popup', () => {
     expect(element('#setup', HTMLElement).hidden).toBe(true);
   });
 
+  it('takes Escape as a refusal, and no other key', async () => {
+    await installOptionsPage();
+
+    const focused = present(document.activeElement);
+    expect(focused.id).toBe('promptDecline');
+
+    const press = (key: string): void => {
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        key,
+      });
+      focused.dispatchEvent(event);
+    };
+
+    press('a');
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+    press('Escape');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ allowed: false }));
+  });
+
   it('grants, records the origin and reports back before closing', async () => {
     await installOptionsPage();
 
@@ -386,8 +548,11 @@ describe('the standalone grant popup', () => {
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
+
     expect(browser.permissions.request).toHaveBeenCalledWith({ origins: [`${ORIGIN}/*`] });
-    expect(browserFake.local.get('originPolicy')).toEqual({ [ORIGIN]: 'allow' });
+    const found = browserFake.local.get('originPolicy');
+    expect(found).toEqual({ [ORIGIN]: 'allow' });
+
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: true,
       origin: ORIGIN,
@@ -404,7 +569,10 @@ describe('the standalone grant popup', () => {
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
-    expect(browserFake.local.has('originPolicy')).toBe(false);
+
+    const isPresent = browserFake.local.has('originPolicy');
+    expect(isPresent).toBe(false);
+
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: false,
       origin: ORIGIN,
@@ -418,11 +586,13 @@ describe('the standalone grant popup', () => {
     click('#promptDecline');
 
     expect(browser.permissions.request).not.toHaveBeenCalled();
+
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: false,
       origin: ORIGIN,
       type: PERMISSION_PROMPT_RESULT,
     });
+
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
@@ -436,7 +606,9 @@ describe('the standalone grant popup', () => {
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
+
     expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: true,
       origin: ORIGIN,
@@ -453,6 +625,7 @@ describe('the standalone grant popup', () => {
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
+
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: false,
       origin: ORIGIN,

@@ -19,13 +19,15 @@ const withinBudget = (width: number, height: number): boolean => {
 // Largest size within both bounds, keeping the ratio. Never upscales.
 export const fit = (width: number, height: number): [number, number] => {
   if (withinBudget(width, height)) {
-    return [width, height];
+    const items: [number, number] = [width, height];
+    return items;
   }
 
   // Search along the long edge, so the ratio drives the short one rather than the other way round.
   if (height > width) {
     const [fittedHeight, fittedWidth] = fit(height, width);
-    return [fittedWidth, fittedHeight];
+    const items: [number, number] = [fittedWidth, fittedHeight];
+    return items;
   }
 
   const ratio = width / height;
@@ -35,7 +37,10 @@ export const fit = (width: number, height: number): [number, number] => {
   // `<` rather than `!==`: the two meet rather than cross, and a degenerate range must still terminate.
   while (low + 1 < high) {
     const candidate = Math.floor((low + high) / 2);
-    if (withinBudget(candidate, Math.max(Math.round(candidate / ratio), 1))) {
+
+    const fittedHeight = Math.max(Math.round(candidate / ratio), 1);
+
+    if (withinBudget(candidate, fittedHeight)) {
       low = candidate;
     }
     else {
@@ -43,5 +48,7 @@ export const fit = (width: number, height: number): [number, number] => {
     }
   }
 
-  return [low, Math.max(Math.round(low / ratio), 1)];
+  const rounded = Math.round(low / ratio);
+  const result: [number, number] = [low, Math.max(rounded, 1)];
+  return result;
 };

@@ -1,10 +1,12 @@
-import { HOST_NAME } from '@lib/protocol';
+import {
+  HOST_NAME,
+  type JsonObject,
+  type JsonValue,
+} from '@lib/protocol';
 
-import type { JsonObject, JsonValue } from '@lib/protocol';
 import type { Settings } from './connection';
 
-// The native host answers JSON across a process boundary, so the reply is described as what can arrive rather than
-// as the shape it is hoped to be; the fields are checked in `paired` below.
+// Describes what can arrive from the native host, not what is hoped for; `paired` checks the fields.
 interface BrokerReply extends JsonObject {
   ok?: JsonValue;
   port?: JsonValue;
@@ -19,24 +21,23 @@ export interface HostResult {
   settings: Settings | null;
 }
 
-/**
- * The reply crosses a process boundary, so every field is checked rather than asserted. `object` is what
- * `port.onMessage` hands over and the channel carries JSON, so `BrokerReply` describes the bag as three optional
- * `JsonValue`s; there is nothing left for a guard to test that the three checks below do not already do.
- */
+// The reply crosses a process boundary, so every field is checked rather than asserted.
 const paired = (raw: object): Settings | null => {
   const {
     ok,
     port,
     token,
   } = raw as BrokerReply;
+
   if (ok !== true || typeof port !== 'number' || !Number.isInteger(port) || typeof token !== 'string') {
     return null;
   }
-  return {
+
+  const result: Settings | null = {
     port,
     token,
   };
+  return result;
 };
 
 const TIMEOUT_MS = 3000;
@@ -44,14 +45,16 @@ const TIMEOUT_MS = 3000;
 // One round trip: a held port would not keep the event page alive anyway.
 export const tokenFromHost = async (): Promise<HostResult> => {
   let port: browser.runtime.Port;
+
   try {
     port = browser.runtime.connectNative(HOST_NAME);
   }
   catch {
-    return {
+    const reply: HostResult = {
       outcome: 'no-host',
       settings: null,
     };
+    return reply;
   }
 
   return new Promise<HostResult>((resolve) => {
@@ -61,14 +64,17 @@ export const tokenFromHost = async (): Promise<HostResult> => {
       if (settled) {
         return;
       }
+
       settled = true;
       clearTimeout(timer);
+
       try {
         port.disconnect();
       }
       catch {
         // Already gone, which is the common case after a reply.
       }
+
       resolve(value);
     };
 
@@ -80,26 +86,30 @@ export const tokenFromHost = async (): Promise<HostResult> => {
       });
     }, TIMEOUT_MS);
 
-    port.onDisconnect.addListener(() => {
-      finish({
-        outcome: 'no-host',
-        settings: null,
+    port.onDisconnect
+      .addListener(() => {
+        finish({
+          outcome: 'no-host',
+          settings: null,
+        });
       });
-    });
 
-    port.onMessage.addListener((raw) => {
-      const settings = paired(raw);
-      // An installed host that cannot answer means the server has never run.
-      finish(settings === null
-        ? {
-            outcome: 'no-server',
-            settings: null,
-          }
-        : {
-            outcome: 'paired',
-            settings,
-          });
-    });
+    port.onMessage
+      .addListener((raw) => {
+        const settings = paired(raw);
+
+        // An installed host that cannot answer means the server has never run.
+        const hostResult: HostResult = settings === null
+          ? {
+              outcome: 'no-server',
+              settings: null,
+            }
+          : {
+              outcome: 'paired',
+              settings,
+            };
+        finish(hostResult);
+      });
 
     port.postMessage({ type: 'get-connection' });
   });

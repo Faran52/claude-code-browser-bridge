@@ -8,14 +8,13 @@ import {
 } from 'vitest';
 
 import {
+  type Controls,
   installBrowserFake,
   present,
   uninstallBrowserFake,
 } from '@mocks/index';
 
 import { tokenFromHost } from './nativeToken';
-
-import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -36,23 +35,28 @@ describe('tokenFromHost', () => {
       token: 'from-host',
     };
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'paired',
       settings: {
         port: 9001,
         token: 'from-host',
       },
     });
-    expect(browser.runtime.connectNative).toHaveBeenCalledWith('claude_firefox');
+
+    expect(browser.runtime.connectNative).toHaveBeenCalledWith('claude_code_browser_bridge');
   });
 
   it('drops the port after the single round trip, since holding it keeps nothing alive', async () => {
     let port: browser.runtime.Port | undefined;
-    vi.mocked(browser.runtime.connectNative).mockImplementationOnce((name: string) => {
-      const real = present(vi.mocked(browser.runtime.connectNative).getMockImplementation());
-      port = real(name);
-      return port;
-    });
+
+    vi.mocked(browser.runtime.connectNative)
+      .mockImplementationOnce((name: string) => {
+        const real = present(vi.mocked(browser.runtime.connectNative).getMockImplementation());
+        port = real(name);
+        return port;
+      });
 
     await tokenFromHost();
 
@@ -62,7 +66,9 @@ describe('tokenFromHost', () => {
   it('reports no-host when the host is not installed at all', async () => {
     browserFake.nativeThrows = true;
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'no-host',
       settings: null,
     });
@@ -71,7 +77,9 @@ describe('tokenFromHost', () => {
   it('reports no-host when the host disconnects without answering', async () => {
     browserFake.nativeReply = null;
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'no-host',
       settings: null,
     });
@@ -83,7 +91,9 @@ describe('tokenFromHost', () => {
       ok: false,
     };
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'no-server',
       settings: null,
     });
@@ -95,7 +105,9 @@ describe('tokenFromHost', () => {
       port: 9001,
     };
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'no-server',
       settings: null,
     });
@@ -107,7 +119,9 @@ describe('tokenFromHost', () => {
       token: 'from-host',
     };
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'no-server',
       settings: null,
     });
@@ -129,7 +143,9 @@ describe('tokenFromHost', () => {
   it('ignores the disconnect that follows a successful reply', async () => {
     browserFake.nativeThenDisconnects = true;
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'paired',
       settings: {
         port: 8765,
@@ -141,7 +157,9 @@ describe('tokenFromHost', () => {
   it('survives a port that is already gone by the time it is disconnected', async () => {
     browserFake.nativeDisconnectThrows = true;
 
-    await expect(tokenFromHost()).resolves.toEqual({
+    const hostToken = tokenFromHost();
+
+    await expect(hostToken).resolves.toEqual({
       outcome: 'paired',
       settings: {
         port: 8765,
@@ -153,27 +171,36 @@ describe('tokenFromHost', () => {
 
 describe('a reply the host should never send', () => {
   it('is treated as unpaired rather than trusted', async () => {
-    for (const reply of ['not an object', {
-      ok: true,
-      port: '8765',
-      token: 'tok',
-    },
-    {
-      ok: true,
-      port: 8765.5,
-      token: 'tok',
-    }, {
-      ok: true,
-      port: 8765,
-      token: 42,
-    },
-    {
-      ok: false,
-      port: 8765,
-      token: 'tok',
-    }]) {
+    const items = [
+      'not an object',
+      {
+        ok: true,
+        port: '8765',
+        token: 'tok',
+      },
+      {
+        ok: true,
+        port: 8765.5,
+        token: 'tok',
+      },
+      {
+        ok: true,
+        port: 8765,
+        token: 42,
+      },
+      {
+        ok: false,
+        port: 8765,
+        token: 'tok',
+      },
+    ];
+
+    for (const reply of items) {
       browserFake.nativeReply = reply;
-      await expect(tokenFromHost()).resolves.toEqual({
+
+      const hostToken = tokenFromHost();
+
+      await expect(hostToken).resolves.toEqual({
         outcome: 'no-server',
         settings: null,
       });

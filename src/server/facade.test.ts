@@ -15,7 +15,11 @@ import {
   vi,
 } from 'vitest';
 
-import { createFacade, toContent } from './facade';
+import {
+  createFacade,
+  type Submit,
+  toContent,
+} from './facade';
 
 import type {
   JsonValue,
@@ -23,7 +27,6 @@ import type {
   Result,
 } from '@lib/protocol';
 import type { ToolName } from '@lib/tools';
-import type { Submit } from './facade';
 
 interface Sent {
   args: JsonValue;
@@ -35,15 +38,16 @@ let replies: Map<string, Result>;
 let facade: ReturnType<typeof createFacade>;
 
 const ok = (data: JsonValue): Result => {
-  return {
+  const result: Result = {
     data,
     id: 'x',
     ok: true,
   };
+  return result;
 };
 
 const failed = (message = 'nope'): Result => {
-  return {
+  const result: Result = {
     error: {
       code: 'NOT_FOUND',
       message,
@@ -51,6 +55,7 @@ const failed = (message = 'nope'): Result => {
     id: 'x',
     ok: false,
   };
+  return result;
 };
 
 const facadeUnderTest = (): ReturnType<typeof createFacade> => {
@@ -59,6 +64,7 @@ const facadeUnderTest = (): ReturnType<typeof createFacade> => {
       args,
       tool,
     });
+
     return Promise.resolve(replies.get(tool) ?? ok({ output: `${tool} done` }));
   });
   return createFacade(submit);
@@ -78,7 +84,6 @@ const run = (tool: ToolName, args: JsonValue = {}): Promise<Result[]> => {
   return facade.run(tool, args);
 };
 
-// The store lives inside the facade, so an id only exists once a capture has passed through it.
 const captureOnce = async (): Promise<void> => {
   const parts: Part[] = [
     {
@@ -92,16 +97,20 @@ const captureOnce = async (): Promise<void> => {
     },
   ];
   replies.set('computer', ok(parts));
+
   await run('computer', {
     action: 'screenshot',
     tabId: 1,
   });
+
   replies.delete('computer');
 };
 
 describe('toContent', () => {
   it('turns a string into one text block', () => {
-    expect(toContent([ok('plain')])).toEqual({
+    const content = toContent([ok('plain')]);
+
+    expect(content).toEqual({
       content: [{
         text: 'plain',
         type: 'text',
@@ -110,7 +119,9 @@ describe('toContent', () => {
   });
 
   it('lifts Chrome\'s `output` field out rather than dumping the whole object', () => {
-    expect(toContent([ok({ output: 'Clicked at (1, 2)' })]))
+    const content = toContent([ok({ output: 'Clicked at (1, 2)' })]);
+
+    expect(content)
       .toEqual({
         content: [{
           text: 'Clicked at (1, 2)',
@@ -121,7 +132,8 @@ describe('toContent', () => {
 
   it('falls back to formatted JSON for anything else', () => {
     expect(toContent([ok({ tabIds: [1] })]).content[0]).toMatchObject({ type: 'text' });
-    expect(JSON.stringify(toContent([ok({ tabIds: [1] })]))).toContain('tabIds');
+    const json = JSON.stringify(toContent([ok({ tabIds: [1] })]));
+    expect(json).toContain('tabIds');
   });
 
   it('emits an image as an image block, which is the whole point', () => {
@@ -154,6 +166,7 @@ describe('toContent', () => {
     const content = toContent([failed('gone')]);
 
     expect(content.isError).toBe(true);
+
     expect(content.content[0]).toEqual({
       text: 'NOT_FOUND: gone',
       type: 'text',
@@ -171,6 +184,7 @@ describe('pass-through', () => {
       depth: 5,
       tabId: 1,
     });
+
     expect(sent).toEqual([{
       args: {
         depth: 5,
@@ -191,10 +205,13 @@ describe('computer', () => {
     });
     await vi.advanceTimersByTimeAsync(2000);
 
-    expect(await pending).toMatchObject([{
+    const value = await pending;
+
+    expect(value).toMatchObject([{
       data: { output: 'Waited for 2 seconds' },
       ok: true,
     }]);
+
     expect(sent).toHaveLength(0);
   });
 
@@ -207,19 +224,24 @@ describe('computer', () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(JSON.stringify(await pending)).toContain('Waited for 1 second"');
+    const value = await pending;
+    const json = JSON.stringify(value);
+    expect(json).toContain('Waited for 1 second"');
   });
 
   it('refuses a wait with no positive duration', async () => {
-    await expect(run('computer', {
+    const results = run('computer', {
       action: 'wait',
       tabId: 1,
-    })).resolves.toMatchObject([{ ok: false }]);
-    await expect(run('computer', {
+    });
+    await expect(results).resolves.toMatchObject([{ ok: false }]);
+
+    const computerRunResult = run('computer', {
       action: 'wait',
       duration: 99,
       tabId: 1,
-    })).resolves.toMatchObject([{ ok: false }]);
+    });
+    await expect(computerRunResult).resolves.toMatchObject([{ ok: false }]);
   });
 
   it('files a screenshot so it can be referred to by id', async () => {
@@ -240,7 +262,8 @@ describe('computer', () => {
       action: 'screenshot',
       tabId: 1,
     });
-    expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('ss_1');
+    const json = JSON.stringify(result?.ok === true ? result.data : result);
+    expect(json).toContain('ss_1');
   });
 
   it('leaves a click result alone', async () => {
@@ -261,6 +284,7 @@ describe('navigate', () => {
       tabId: 4,
       url: 'https://example.com',
     });
+
     expect(sent).toEqual([{
       args: {
         tabId: 4,
@@ -282,6 +306,7 @@ describe('navigate', () => {
       args: { createIfEmpty: true },
       tool: 'tabs_context_mcp',
     });
+
     expect(sent[1]).toEqual({
       args: {
         tabId: 7,
@@ -289,13 +314,15 @@ describe('navigate', () => {
       },
       tool: 'navigate',
     });
+
     expect(results).toHaveLength(2);
   });
 
   it('gives up when the context call failed', async () => {
     replies.set('tabs_context_mcp', failed());
 
-    await expect(run('navigate', { url: 'https://example.com' })).resolves.toMatchObject([{ ok: false }]);
+    const results = run('navigate', { url: 'https://example.com' });
+    await expect(results).resolves.toMatchObject([{ ok: false }]);
     expect(sent).toHaveLength(1);
   });
 
@@ -303,6 +330,7 @@ describe('navigate', () => {
     replies.set('tabs_context_mcp', ok({ tabIds: [] }));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
+
     expect(result).toMatchObject({
       error: { code: 'TAB_GONE' },
       ok: false,
@@ -328,9 +356,12 @@ describe('browser_batch', () => {
       ],
     });
 
-    expect(sent.map((entry) => {
-      return entry.tool;
-    })).toEqual(['navigate', 'read_page']);
+    const items = sent
+      .map((entry) => {
+        return entry.tool;
+      });
+    expect(items).toEqual(['navigate', 'read_page']);
+
     expect(results).toHaveLength(2);
   });
 
@@ -353,9 +384,12 @@ describe('browser_batch', () => {
       ],
     });
 
-    expect(sent.map((entry) => {
-      return entry.tool;
-    })).toEqual(['navigate']);
+    const items = sent
+      .map((entry) => {
+        return entry.tool;
+      });
+    expect(items).toEqual(['navigate']);
+
     expect(results).toHaveLength(1);
   });
 
@@ -371,6 +405,7 @@ describe('browser_batch', () => {
       error: { code: 'INVALID_ARGS' },
       ok: false,
     });
+
     expect(sent).toHaveLength(0);
   });
 
@@ -382,7 +417,8 @@ describe('browser_batch', () => {
       }],
     });
 
-    expect(JSON.stringify(results)).toContain('cannot be used inside browser_batch');
+    const json = JSON.stringify(results);
+    expect(json).toContain('cannot be used inside browser_batch');
   });
 
   it('refuses a tabless navigate, which is what its own description promises inside a batch', async () => {
@@ -399,6 +435,7 @@ describe('browser_batch', () => {
       error: { code: 'INVALID_ARGS' },
       ok: false,
     });
+
     expect(sent).toHaveLength(0);
   });
 });
@@ -408,13 +445,15 @@ describe('uploads', () => {
   let cwd: string;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'facade-'));
+    const tempRoot = tmpdir();
+    root = mkdtempSync(join(tempRoot, 'facade-'));
     cwd = process.cwd();
     process.chdir(root);
   });
 
   afterEach(() => {
     process.chdir(cwd);
+
     rmSync(root, {
       force: true,
       recursive: true,
@@ -431,6 +470,7 @@ describe('uploads', () => {
     });
 
     expect(sent[0]?.tool).toBe('file_upload');
+
     expect(sent[0]?.args).toMatchObject({
       files: [{
         base64: Buffer.from('hello').toString('base64'),
@@ -451,6 +491,7 @@ describe('uploads', () => {
       error: { code: 'INVALID_ARGS' },
       ok: false,
     });
+
     expect(sent).toHaveLength(0);
   });
 
@@ -483,6 +524,7 @@ describe('uploads', () => {
       imageId: 'ss_1',
       tabId: 1,
     });
+
     expect(sent[1]?.args).toMatchObject({ coordinate: [10, 20] });
   });
 
@@ -492,6 +534,7 @@ describe('uploads', () => {
       ref: 'ref_1',
       tabId: 1,
     });
+
     expect(results[0]).toMatchObject({
       error: { code: 'INVALID_ARGS' },
       ok: false,
@@ -505,6 +548,7 @@ describe('gif_creator', () => {
       action: 'start_recording',
       tabId: 1,
     });
+
     expect(sent).toEqual([{
       args: {
         action: 'start_recording',
@@ -512,6 +556,58 @@ describe('gif_creator', () => {
       },
       tool: 'gif_creator',
     }]);
+  });
+
+  it('drops the export on the page when given a point', async () => {
+    const base64 = Buffer.from('GIF89a').toString('base64');
+
+    replies.set('gif_creator', ok({
+      base64,
+      frames: 2,
+    }));
+
+    await run('gif_creator', {
+      action: 'export',
+      coordinate: [5, 6],
+      filename: 'demo',
+      tabId: 1,
+    });
+
+    expect(sent[1]).toEqual({
+      args: {
+        coordinate: [5, 6],
+        files: [{
+          base64,
+          mimeType: 'image/gif',
+          name: 'demo.gif',
+        }],
+        tabId: 1,
+      },
+      tool: 'file_upload',
+    });
+  });
+
+  it('drops nothing when the export came back without a picture', async () => {
+    replies.set('gif_creator', ok({ output: 'odd' }));
+
+    await run('gif_creator', {
+      action: 'export',
+      coordinate: [5, 6],
+      tabId: 1,
+    });
+
+    expect(sent).toHaveLength(1);
+  });
+
+  it('passes a failed export back', async () => {
+    replies.set('gif_creator', failed());
+
+    const [result] = await run('gif_creator', {
+      action: 'export',
+      tabId: 1,
+    });
+
+    expect(result?.ok).toBe(false);
   });
 
   it('writes the bytes to disk on export', async () => {
@@ -526,7 +622,8 @@ describe('gif_creator', () => {
       tabId: 1,
     });
 
-    expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('run.gif');
+    const json = JSON.stringify(result?.ok === true ? result.data : result);
+    expect(json).toContain('run.gif');
   });
 });
 
@@ -542,6 +639,7 @@ describe('results with nothing in them', () => {
     replies.set('tabs_context_mcp', ok({}));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
+
     expect(result).toMatchObject({
       error: { code: 'TAB_GONE' },
       ok: false,
@@ -552,6 +650,7 @@ describe('results with nothing in them', () => {
     replies.set('tabs_context_mcp', ok('no tabs here'));
 
     const [result] = await run('navigate', { url: 'https://example.com' });
+
     expect(result).toMatchObject({
       error: { code: 'TAB_GONE' },
       ok: false,
@@ -576,10 +675,16 @@ describe('zoom', () => {
 
     const [result] = await run('computer', {
       action: 'zoom',
-      region: [0, 0, 10, 10],
+      region: [
+        0,
+        0,
+        10,
+        10,
+      ],
       tabId: 1,
     });
 
-    expect(JSON.stringify(result?.ok === true ? result.data : result)).toContain('ss_1');
+    const json = JSON.stringify(result?.ok === true ? result.data : result);
+    expect(json).toContain('ss_1');
   });
 });

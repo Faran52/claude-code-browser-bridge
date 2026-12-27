@@ -4,12 +4,11 @@ import {
   it,
 } from 'vitest';
 
+import { TOOL_DESCRIPTIONS, TOOL_NAMES } from './toolDescriptions';
 import {
   isToolName,
   isWireName,
   parseTool,
-  TOOL_DESCRIPTIONS,
-  TOOL_NAMES,
   TOOL_SCHEMAS,
   WIRE_SCHEMAS,
 } from './tools';
@@ -22,7 +21,7 @@ describe('the catalogue', () => {
   });
 
   it('exposes Chrome\'s names, so a model\'s habits transfer', () => {
-    for (const name of [
+    const items = [
       'computer',
       'read_page',
       'get_page_text',
@@ -39,46 +38,82 @@ describe('the catalogue', () => {
       'file_upload',
       'upload_image',
       'gif_creator',
-    ]) {
-      expect(isToolName(name), name).toBe(true);
+    ];
+
+    for (const name of items) {
+      const isKnownTool = isToolName(name);
+      expect(isKnownTool, name).toBe(true);
     }
   });
 
   it('keeps the three tools Chrome has no equivalent of', () => {
-    for (const name of ['wait_for', 'page_info', 'reload']) {
-      expect(isToolName(name), name).toBe(true);
+    const items = [
+      'wait_for',
+      'page_info',
+      'reload',
+    ];
+
+    for (const name of items) {
+      const isKnownTool = isToolName(name);
+      expect(isKnownTool, name).toBe(true);
     }
   });
 
   it('does not offer what this project cannot honour', () => {
-    for (const name of ['list_connected_browsers', 'select_browser', 'switch_browser', 'shortcuts_execute']) {
-      expect(isToolName(name), name).toBe(false);
+    const items = [
+      'list_connected_browsers',
+      'select_browser',
+      'switch_browser',
+      'shortcuts_execute',
+    ];
+
+    for (const name of items) {
+      const isKnownTool = isToolName(name);
+      expect(isKnownTool, name).toBe(false);
     }
   });
 
   it('keeps the internal commands off the public surface', () => {
-    for (const name of ['indicator', 'scroll_page']) {
-      expect(isToolName(name), name).toBe(false);
-      expect(isWireName(name), name).toBe(true);
+    const items = ['indicator', 'scroll_page'];
+
+    for (const name of items) {
+      const isKnownTool = isToolName(name);
+      expect(isKnownTool, name).toBe(false);
+      const nameIsWireName = isWireName(name);
+      expect(nameIsWireName, name).toBe(true);
     }
   });
 
   it('offers no way to execute code in the page', () => {
-    expect(isToolName('javascript_tool')).toBe(false);
-    expect(isWireName('javascript_tool')).toBe(false);
+    const javascriptToolIsToolName = isToolName('javascript_tool');
+    expect(javascriptToolIsToolName).toBe(false);
+    const javascriptToolIsWireName = isWireName('javascript_tool');
+    expect(javascriptToolIsWireName).toBe(false);
   });
 
   it('rewrites the uploads for the wire, from paths to bytes', () => {
-    expect(Object.hasOwn(TOOL_SCHEMAS.file_upload.shape, 'paths')).toBe(true);
-    expect(Object.hasOwn(WIRE_SCHEMAS.file_upload.shape, 'files')).toBe(true);
-    expect(Object.hasOwn(WIRE_SCHEMAS.file_upload.shape, 'coordinate')).toBe(true);
+    const shapeHasOwn = Object.hasOwn(TOOL_SCHEMAS.file_upload.shape, 'paths');
+    expect(shapeHasOwn).toBe(true);
+    const nextShapeHasOwn = Object.hasOwn(WIRE_SCHEMAS.file_upload.shape, 'files');
+    expect(nextShapeHasOwn).toBe(true);
+    const laterShapeHasOwn = Object.hasOwn(WIRE_SCHEMAS.file_upload.shape, 'coordinate');
+    expect(laterShapeHasOwn).toBe(true);
   });
 });
 
 describe('read_page', () => {
   it('spells its parameters the way Chrome does', () => {
-    for (const key of ['depth', 'filter', 'max_chars', 'ref_id', 'tabId']) {
-      expect(Object.hasOwn(TOOL_SCHEMAS.read_page.shape, key), key).toBe(true);
+    const items = [
+      'depth',
+      'filter',
+      'max_chars',
+      'ref_id',
+      'tabId',
+    ];
+
+    for (const key of items) {
+      const shapeHasOwn = Object.hasOwn(TOOL_SCHEMAS.read_page.shape, key);
+      expect(shapeHasOwn, key).toBe(true);
     }
   });
 });

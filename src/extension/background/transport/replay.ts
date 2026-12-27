@@ -1,12 +1,12 @@
-import { fieldOf, isResult } from '@lib/protocol';
+import {
+  fieldOf,
+  isResult,
+  type JsonObject,
+  type JsonValue,
+  type Result,
+} from '@lib/protocol';
 
 import { isString, readSession } from '../../storage';
-
-import type {
-  JsonObject,
-  JsonValue,
-  Result,
-} from '@lib/protocol';
 
 export interface Handled extends JsonObject {
   order: string[];
@@ -27,14 +27,18 @@ const isHandled = (value: JsonValue): value is Handled => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
+
   const order = fieldOf(value, 'order');
   const results = fieldOf(value, 'results');
+
   if (!Array.isArray(order) || !order.every(isString)) {
     return false;
   }
+
   if (typeof results !== 'object' || results === null) {
     return false;
   }
+
   return Object.values(results).every(isResult);
 };
 
@@ -45,11 +49,12 @@ const LIMIT = 200;
 export const createLedger = (): Ledger => {
   const claimed = new Set<string>();
 
-  return {
+  const ledger: Ledger = {
     claim: (id: string): boolean => {
       if (claimed.has(id)) {
         return false;
       }
+
       claimed.add(id);
       return true;
     },
@@ -70,9 +75,10 @@ export const createLedger = (): Ledger => {
 
       // Keep what survived eviction rather than deleting what did not: same outcome, no mutation.
       const results = Object.fromEntries(
-        Object.entries(all).filter(([id]) => {
-          return keep.has(id);
-        }),
+        Object.entries(all)
+          .filter(([id]) => {
+            return keep.has(id);
+          }),
       );
 
       await browser.storage.session.set({
@@ -83,4 +89,5 @@ export const createLedger = (): Ledger => {
       });
     },
   };
+  return ledger;
 };

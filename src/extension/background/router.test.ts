@@ -8,21 +8,23 @@ import {
 } from 'vitest';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
 } from '@mocks/index';
 
 import type { JsonValue, Result } from '@lib/protocol';
-import type { Controls } from '@mocks/index';
 
 const captured = vi.fn();
 
 vi.mock('./screenshot', async (original) => {
-  return {
-    ...await original<typeof import('./screenshot')>(),
+  const originalResult = await original<typeof import('./screenshot')>();
+  const result = {
+    ...originalResult,
     capture: captured,
   };
+  return result;
 });
 
 const { dispatch } = await import('./router');
@@ -41,7 +43,6 @@ const run = (tool: string, args: JsonValue = {}): Promise<Result> => {
   });
 };
 
-// `null`, not `undefined`: the wire is JSON, so an absent argument object arrives as null.
 const runBare = (tool: string): Promise<Result> => {
   return dispatch({
     args: null,
@@ -77,11 +78,13 @@ const whenListening = async (): Promise<void> => {
 beforeEach(() => {
   browserFake = installBrowserFake();
   captured.mockReset();
+
   captured.mockResolvedValue([{
     base64: 'aaa',
     kind: 'image',
     mimeType: 'image/jpeg',
   }]);
+
   allow('https://example.com');
   inGroup(1);
 });
@@ -92,18 +95,21 @@ afterEach(() => {
 
 describe('dispatch', () => {
   it('refuses a tool it does not know', async () => {
-    await expect(errorOf(run('teleport'))).resolves.toBe('INVALID_ARGS');
+    const failure = errorOf(run('teleport'));
+    await expect(failure).resolves.toBe('INVALID_ARGS');
   });
 
   it('refuses args that do not match the schema', async () => {
-    await expect(errorOf(run('read_page', {
+    const failure = errorOf(run('read_page', {
       depth: 'deep',
       tabId: 1,
-    }))).resolves.toBe('INVALID_ARGS');
+    }));
+    await expect(failure).resolves.toBe('INVALID_ARGS');
   });
 
   it('treats absent args as an empty object', async () => {
-    await expect(errorOf(runBare('tabs_context_mcp'))).resolves.toBe('no error');
+    const runBareResultError = errorOf(runBare('tabs_context_mcp'));
+    await expect(runBareResultError).resolves.toBe('no error');
   });
 
   it('forwards a content tool to the page and unwraps its reply', async () => {
@@ -118,18 +124,18 @@ describe('dispatch', () => {
       data: { pageContent: 'button' },
       ok: true,
     });
+
     expect(browserFake.sent[0]?.message).toMatchObject({ tool: 'read_page' });
   });
 
   it('turns an unexpected throw into SCRIPT_ERROR rather than dropping the command', async () => {
     vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce(new Error('boom'));
 
-    await expect(errorOf(run('tabs_context_mcp'))).resolves.toBe('SCRIPT_ERROR');
+    const failure = errorOf(run('tabs_context_mcp'));
+    await expect(failure).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('stringifies a thrown non-Error', async () => {
-    // Rejected, not thrown, and deliberately not an Error: this proves the router stringifies whatever it catches,
-    // and a rejected promise is how an async storage call actually fails.
     vi.spyOn(browser.storage.session, 'get').mockRejectedValueOnce('a bare string');
 
     const result = await run('tabs_context_mcp');
@@ -140,21 +146,25 @@ describe('dispatch', () => {
 describe('the two gates', () => {
   it('refuses a tab outside this session\'s group', async () => {
     inGroup(999);
-    await expect(errorOf(run('read_page', { tabId: 1 }))).resolves.toBe('NOT_IN_GROUP');
+    const failure = errorOf(run('read_page', { tabId: 1 }));
+    await expect(failure).resolves.toBe('NOT_IN_GROUP');
   });
 
   it('refuses a tab whose origin was never approved', async () => {
     browserFake.local.set('originPolicy', {});
     browserFake.granted.clear();
 
-    await expect(errorOf(run('read_page', { tabId: 1 }))).resolves.toBe('PERMISSION_REQUIRED');
+    const failure = errorOf(run('read_page', { tabId: 1 }));
+    await expect(failure).resolves.toBe('PERMISSION_REQUIRED');
   });
 
   it('refuses navigation to an unapproved destination even from an approved page', async () => {
-    await expect(errorOf(run('navigate', {
+    const failure = errorOf(run('navigate', {
       tabId: 1,
       url: 'https://elsewhere.test/',
-    })))
+    }));
+
+    await expect(failure)
       .resolves.toBe('PERMISSION_REQUIRED');
   });
 });
@@ -222,6 +232,7 @@ describe('computer', () => {
       coordinate: [10, 20],
       tabId: 1,
     });
+
     expect(browserFake.sent[0]?.message).toMatchObject({ args: { coordinate: [10, 20] } });
   });
 
@@ -238,6 +249,7 @@ describe('computer', () => {
       ref: 'ref_3',
       tabId: 1,
     });
+
     expect(browserFake.sent[0]?.message).toMatchObject({ args: { ref: 'ref_3' } });
   });
 
@@ -258,14 +270,16 @@ describe('computer', () => {
       full_page: true,
       tabId: 1,
     });
+
     expect(captured.mock.calls[0]?.[2]).toMatchObject({ fullPage: true });
   });
 
   it('requires a region for a zoom', async () => {
-    await expect(errorOf(run('computer', {
+    const failure = errorOf(run('computer', {
       action: 'zoom',
       tabId: 1,
-    }))).resolves.toBe('INVALID_ARGS');
+    }));
+    await expect(failure).resolves.toBe('INVALID_ARGS');
   });
 
   it('maps a zoom region out of screenshot space too', async () => {
@@ -278,19 +292,41 @@ describe('computer', () => {
 
     await run('computer', {
       action: 'zoom',
-      region: [10, 10, 50, 50],
+      region: [
+        10,
+        10,
+        50,
+        50,
+      ],
       tabId: 1,
     });
-    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [20, 20, 100, 100] });
+
+    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [
+      20,
+      20,
+      100,
+      100,
+    ] });
   });
 
   it('leaves a zoom region alone when there is no mapping to apply', async () => {
     await run('computer', {
       action: 'zoom',
-      region: [1, 2, 3, 4],
+      region: [
+        1,
+        2,
+        3,
+        4,
+      ],
       tabId: 1,
     });
-    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [1, 2, 3, 4] });
+
+    expect(captured.mock.calls[0]?.[2]).toMatchObject({ region: [
+      1,
+      2,
+      3,
+      4,
+    ] });
   });
 });
 
@@ -308,7 +344,9 @@ describe('navigate', () => {
       data: { url: 'https://example.com/next' },
       ok: true,
     });
-    expect(browserFake.tabUpdatedListeners()).toBe(0);
+
+    const listeners = browserFake.tabUpdatedListeners();
+    expect(listeners).toBe(0);
   });
 
   it('fills in a missing scheme rather than refusing a bare host', async () => {
@@ -379,7 +417,8 @@ describe('navigate', () => {
   });
 
   it('refuses to move through history without being told which tab', async () => {
-    await expect(errorOf(run('navigate', { url: 'back' }))).resolves.toBe('INVALID_ARGS');
+    const failure = errorOf(run('navigate', { url: 'back' }));
+    await expect(failure).resolves.toBe('INVALID_ARGS');
   });
 
   it('gives up waiting rather than hanging on a page that never finishes', async () => {
@@ -392,6 +431,164 @@ describe('navigate', () => {
 
     await expect(pending).resolves.toMatchObject({ ok: true });
     vi.useRealTimers();
+  });
+});
+
+describe('a page that holds on to its tab', () => {
+  const HELD = 'https://example.com/page';
+
+  const settle = async (args: JsonValue): Promise<Result> => {
+    vi.useFakeTimers();
+    vi.spyOn(browser.tabs, 'update').mockResolvedValue(fakeTab({ url: HELD }));
+    const pending = run('navigate', args);
+    await vi.advanceTimersByTimeAsync(21_000);
+    vi.useRealTimers();
+    return await pending;
+  };
+
+  const toolsSent = (): string[] => {
+    return browserFake.sent
+      .map((entry) => {
+        return entry.message.tool;
+      });
+  };
+
+  const land = async (args: JsonValue): Promise<Result> => {
+    const pending = run('navigate', args);
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+    return await pending;
+  };
+
+  it('is reported as not moved, and names the way past it', async () => {
+    const result = await settle({
+      tabId: 1,
+      url: 'https://example.com/next',
+    });
+
+    expect(result).toMatchObject({
+      error: { code: 'TIMEOUT' },
+      ok: false,
+    });
+
+    const text = JSON.stringify(result);
+    expect(text).toContain('force:true');
+  });
+
+  it('is not reported when the address asked for is the one it is on', async () => {
+    const result = await settle({
+      tabId: 1,
+      url: HELD,
+    });
+
+    expect(result.ok).toBe(true);
+  });
+
+  it('is told to drop unsaved changes only when forced', async () => {
+    await land({
+      tabId: 1,
+      url: 'https://example.com/next',
+    });
+
+    const unforced = toolsSent();
+    expect(unforced).not.toContain('discard_changes');
+
+    await land({
+      force: true,
+      tabId: 1,
+      url: 'https://example.com/other',
+    });
+
+    const forced = toolsSent();
+    expect(forced).toContain('discard_changes');
+  });
+
+  it('is told the same before a forced step through history', async () => {
+    await land({
+      force: true,
+      tabId: 1,
+      url: 'back',
+    });
+
+    const sentTools = toolsSent();
+    expect(sentTools).toContain('discard_changes');
+  });
+
+  it('is left alone when nobody approved the page being left', async () => {
+    browserFake.tabs = [fakeTab({ url: 'https://mail.internal/draft' })];
+
+    const result = await land({
+      force: true,
+      tabId: 1,
+      url: 'https://example.com/next',
+    });
+
+    expect(result.ok).toBe(true);
+    const sentTools = toolsSent();
+    expect(sentTools).not.toContain('discard_changes');
+  });
+
+  it('is still navigated away from when it cannot be reached', async () => {
+    vi.spyOn(browser.tabs, 'sendMessage').mockRejectedValue(new Error('no receiver'));
+
+    const result = await land({
+      force: true,
+      tabId: 1,
+      url: 'https://example.com/next',
+    });
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('points outside the computer tool', () => {
+  const mapped = {
+    screenshotHeight: 200,
+    screenshotWidth: 200,
+    viewportHeight: 100,
+    viewportWidth: 100,
+  };
+
+  it('maps a drop out of screenshot space before the page sees it', async () => {
+    await rememberViewport(1, mapped);
+
+    await run('file_upload', {
+      coordinate: [40, 60],
+      files: [{
+        base64: 'AAAA',
+        mimeType: 'image/png',
+        name: 'a.png',
+      }],
+      tabId: 1,
+    });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { coordinate: [20, 30] } });
+  });
+
+  it('maps a held press the same way', async () => {
+    await rememberViewport(1, mapped);
+
+    await run('browser_press_and_hold', {
+      coordinate: [40, 60],
+      seconds: 1,
+      tabId: 1,
+      target: 'the button',
+    });
+
+    expect(browserFake.sent[0]?.message).toMatchObject({ args: { coordinate: [20, 30] } });
+  });
+
+  it('leaves a ref-addressed press without a point', async () => {
+    await rememberViewport(1, mapped);
+
+    await run('browser_press_and_hold', {
+      seconds: 1,
+      tabId: 1,
+      target: 'ref_1',
+    });
+
+    const message = JSON.stringify(browserFake.sent[0]?.message);
+    expect(message).not.toContain('coordinate');
   });
 });
 
@@ -422,35 +619,43 @@ describe('reload', () => {
   it('reports a navigation that never started, and lets go of the load listener', async () => {
     vi.spyOn(browser.tabs, 'reload').mockRejectedValue(new Error('tab is gone'));
 
-    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('SCRIPT_ERROR');
-    expect(browserFake.tabUpdatedListeners()).toBe(0);
+    const failure = errorOf(run('reload', { tabId: 1 }));
+    await expect(failure).resolves.toBe('SCRIPT_ERROR');
+    const listeners = browserFake.tabUpdatedListeners();
+    expect(listeners).toBe(0);
   });
 
   it('reports one that failed with something that was never an Error', async () => {
     vi.spyOn(browser.tabs, 'reload').mockRejectedValue('tab is gone');
 
-    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('SCRIPT_ERROR');
+    const failure = errorOf(run('reload', { tabId: 1 }));
+    await expect(failure).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('hears a load that finished before the call that started it returned', async () => {
-    vi.spyOn(browser.tabs, 'reload').mockImplementation(() => {
-      browserFake.fireTabUpdated(1, { status: 'complete' });
-      return Promise.resolve();
-    });
+    vi.spyOn(browser.tabs, 'reload')
+      .mockImplementation(() => {
+        browserFake.fireTabUpdated(1, { status: 'complete' });
+        return Promise.resolve();
+      });
 
-    await expect(run('reload', { tabId: 1 })).resolves.toMatchObject({ ok: true });
-    expect(browserFake.tabUpdatedListeners()).toBe(0);
+    const results = run('reload', { tabId: 1 });
+    await expect(results).resolves.toMatchObject({ ok: true });
+    const listeners = browserFake.tabUpdatedListeners();
+    expect(listeners).toBe(0);
   });
 
   it('reports TAB_GONE for a tab with no URL', async () => {
     browserFake.tabs = [fakeTab({ url: undefined })];
-    await expect(errorOf(run('reload', { tabId: 1 }))).resolves.toBe('TAB_GONE');
+    const failure = errorOf(run('reload', { tabId: 1 }));
+    await expect(failure).resolves.toBe('TAB_GONE');
   });
 });
 
 describe('resize_window', () => {
   it('resizes the window holding the tab', async () => {
     const update = vi.spyOn(browser.windows, 'update');
+
     await run('resize_window', {
       height: 900,
       tabId: 1,
@@ -470,17 +675,20 @@ describe('resize_window', () => {
       url: 'https://example.com/',
       windowId: undefined,
     })];
-    await expect(errorOf(run('resize_window', {
+
+    const failure = errorOf(run('resize_window', {
       height: 900,
       tabId: 1,
       width: 1400,
-    }))).resolves.toBe('TAB_GONE');
+    }));
+    await expect(failure).resolves.toBe('TAB_GONE');
   });
 });
 
 describe('the tab group', () => {
   it('reports the tabs already in the group', async () => {
     const result = await run('tabs_context_mcp');
+
     expect(result).toMatchObject({
       data: {
         created: false,
@@ -492,6 +700,7 @@ describe('the tab group', () => {
 
   it('lists url and title for an approved origin', async () => {
     const result = await run('tabs_context_mcp');
+
     expect(result).toMatchObject({
       data: {
         tabs: [{
@@ -518,7 +727,9 @@ describe('the tab group', () => {
       },
       ok: true,
     });
-    expect(JSON.stringify(result)).not.toContain('example.com');
+
+    const json = JSON.stringify(result);
+    expect(json).not.toContain('example.com');
   });
 
   it('opens a tab and adds it to the group', async () => {
@@ -528,7 +739,10 @@ describe('the tab group', () => {
       data: { tabId: 99 },
       ok: true,
     });
-    expect(browserFake.session.get('groupTabs')).toContainEqual({
+
+    const found = browserFake.session.get('groupTabs');
+
+    expect(found).toContainEqual({
       sessionId: SESSION,
       tabIds: [1, 99],
     });
@@ -537,7 +751,8 @@ describe('the tab group', () => {
   it('closes a tab in the group and forgets it', async () => {
     await run('tabs_close_mcp', { tabId: 1 });
 
-    expect(browserFake.session.get('groupTabs')).toEqual([]);
+    const found = browserFake.session.get('groupTabs');
+    expect(found).toEqual([]);
   });
 
   it('refuses to close a tab that is not ours', async () => {
@@ -548,7 +763,8 @@ describe('the tab group', () => {
       windowId: 10,
     }));
 
-    await expect(errorOf(run('tabs_close_mcp', { tabId: 5 }))).resolves.toBe('NOT_IN_GROUP');
+    const failure = errorOf(run('tabs_close_mcp', { tabId: 5 }));
+    await expect(failure).resolves.toBe('NOT_IN_GROUP');
     expect(browserFake.tabs).toHaveLength(2);
   });
 });
@@ -561,7 +777,8 @@ describe('gif_creator', () => {
     });
 
     expect(result).toMatchObject({ ok: true });
-    expect(browserFake.session.get('gifSession')).toMatchObject({ recording: true });
+    const found = browserFake.session.get('gifSession');
+    expect(found).toMatchObject({ recording: true });
   });
 
   it('records a frame after an action while recording', async () => {
@@ -569,13 +786,15 @@ describe('gif_creator', () => {
       action: 'start_recording',
       tabId: 1,
     });
+
     await run('computer', {
       action: 'left_click',
       coordinate: [5, 6],
       tabId: 1,
     });
 
-    expect(browserFake.session.get('gifSession')).toMatchObject({ frames: [{ label: 'left click' }] });
+    const found = browserFake.session.get('gifSession');
+    expect(found).toMatchObject({ frames: [{ label: 'left click' }] });
   });
 
   it('records nothing when not recording', async () => {
@@ -584,17 +803,21 @@ describe('gif_creator', () => {
       coordinate: [5, 6],
       tabId: 1,
     });
-    expect(browserFake.session.get('gifSession')).toBeUndefined();
+
+    const found = browserFake.session.get('gifSession');
+    expect(found).toBeUndefined();
   });
 });
 
 describe('the last few refusals', () => {
   it('reports a tab with no URL when asked to photograph it', async () => {
     browserFake.tabs = [fakeTab({ url: undefined })];
-    await expect(errorOf(run('computer', {
+
+    const failure = errorOf(run('computer', {
       action: 'screenshot',
       tabId: 1,
-    }))).resolves.toBe('TAB_GONE');
+    }));
+    await expect(failure).resolves.toBe('TAB_GONE');
   });
 });
 
@@ -604,13 +827,15 @@ describe('the last of the branches', () => {
       action: 'start_recording',
       tabId: 1,
     });
+
     await run('computer', {
       action: 'type',
       tabId: 1,
       text: 'hello world',
     });
 
-    expect(browserFake.session.get('gifSession')).toMatchObject({ frames: [{ label: 'type: hello world' }] });
+    const found = browserFake.session.get('gifSession');
+    expect(found).toMatchObject({ frames: [{ label: 'type: hello world' }] });
   });
 
   it('maps a drag that names only where it started', async () => {
@@ -638,7 +863,8 @@ describe('the last of the branches', () => {
     await whenListening();
 
     browserFake.fireTabUpdated(999, { status: 'complete' });
-    expect(browserFake.tabUpdatedListeners()).toBe(1);
+    const listeners = browserFake.tabUpdatedListeners();
+    expect(listeners).toBe(1);
 
     browserFake.fireTabUpdated(1, { status: 'complete' });
     await expect(pending).resolves.toMatchObject({ ok: true });
@@ -662,7 +888,8 @@ describe('the coordinate mapping lifetime', () => {
       width: 1400,
     });
 
-    expect(await recall(1)).toBeUndefined();
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 
   it('is discarded when the tab navigates', async () => {
@@ -676,7 +903,8 @@ describe('the coordinate mapping lifetime', () => {
     browserFake.fireTabUpdated(1, { status: 'complete' });
     await pending;
 
-    expect(await recall(1)).toBeUndefined();
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 
   it('is discarded when the tab closes', async () => {
@@ -684,6 +912,7 @@ describe('the coordinate mapping lifetime', () => {
 
     await run('tabs_close_mcp', { tabId: 1 });
 
-    expect(await recall(1)).toBeUndefined();
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 });

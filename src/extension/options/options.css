@@ -1,15 +1,12 @@
-html {
-  scrollbar-gutter: stable;
-}
-
 :root {
   color-scheme: light dark;
 
   --fg: #1a1a18;
-  --muted: #6b6b66;
+  --muted: #62625d;
   --accent: #d97757;
-  --line: #d9d9d4;
+  --line: #dcdbd4;
   --bg: #faf9f5;
+  --card: #fff;
   --ok: #1a7f5a;
   --bad: #b3401f;
 }
@@ -17,16 +14,21 @@ html {
 @media (prefers-color-scheme: dark) {
   :root {
     --fg: #f0efea;
-    --muted: #9a9a92;
-    --line: #3a3a36;
+    --muted: #a6a69e;
+    --line: #3d3c38;
     --bg: #1f1e1c;
+    --card: #282724;
     --ok: #4cc79b;
     --bad: #e8836a;
   }
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
-  padding: 1rem 1.1rem 1.25rem;
+  padding: 0.9rem;
   margin: 0;
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--fg);
@@ -34,43 +36,88 @@ body {
 }
 
 main {
-  min-width: 19rem;
-  max-width: 26rem;
+  display: grid;
+  gap: 0.7rem;
+  min-width: 20rem;
+  max-width: 34rem;
   margin: 0 auto;
 }
 
-h2 {
-  margin: 0 0 0.4rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
+header {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.1rem 0.2rem;
 }
 
-section {
-  padding: 0.9rem 0;
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+h2 {
+  margin-bottom: 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+h3 {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+h3:not(:first-of-type) {
+  padding-top: 0.8rem;
+  margin-top: 0.9rem;
   border-top: 1px solid var(--line);
 }
 
-section[hidden] {
-  display: none;
+section {
+  min-width: 0;
+  padding: 0.8rem 0.9rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
-label {
-  display: block;
-  margin-bottom: 0.15rem;
-  font-size: 0.85rem;
-  font-weight: 500;
+h2.title {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--fg);
+}
+
+.question {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.bare {
+  padding: 0;
+  background: none;
+  border: 0;
 }
 
 .hint {
-  margin: 0.15rem 0 0.5rem;
-  font-size: 0.79rem;
+  margin: 0.3rem 0 0.55rem;
+  font-size: 0.82rem;
   color: var(--muted);
 }
 
-.hint:empty {
+.hint:last-child {
+  margin-bottom: 0;
+}
+
+.hint:empty,
+.question .hint {
   margin: 0;
 }
 
@@ -82,35 +129,27 @@ label {
 }
 
 .row.site {
+  flex-wrap: nowrap;
   justify-content: space-between;
 }
 
+/* Wrapped, never cut: the end of an address is the part that says whose site it is. */
 .origin {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
   font-weight: 500;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.45rem 0.55rem;
-  font: inherit;
-  color: inherit;
-  background: transparent;
+.boxed {
+  padding: 0.5rem 0.65rem;
+  background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
 }
 
-input[readonly] {
-  color: var(--muted);
-  cursor: default;
-}
-
 button {
   flex: none;
-  padding: 0.45rem 0.85rem;
+  padding: 0.4rem 0.8rem;
   font: inherit;
   font-weight: 500;
   color: #1a1a18;
@@ -120,10 +159,13 @@ button {
   border-radius: 6px;
 }
 
-input:focus-visible,
+button:hover {
+  filter: brightness(1.07);
+}
+
 button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
 }
 
 button.secondary {
@@ -132,12 +174,41 @@ button.secondary {
   border-color: var(--line);
 }
 
+button.secondary:hover {
+  background: var(--bg);
+  border-color: var(--muted);
+}
+
+button.quiet {
+  padding-inline: 0.4rem;
+  margin-left: auto;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+}
+
 .status {
-  margin: 0 0 0.15rem;
-  font-weight: 500;
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Filled or hollow as well as coloured, so the state does not rest on colour alone. */
+.status[data-state]::before {
+  box-sizing: border-box;
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  content: "";
+  border: 2px solid currentcolor;
+  border-radius: 50%;
 }
 
 .status[data-state="on"] { color: var(--ok); }
+.status[data-state="on"]::before { background: currentcolor; }
 .status[data-state="off"] { color: var(--bad); }
 
 .origins {
@@ -148,22 +219,31 @@ button.secondary {
 
 .origins li {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.6rem;
   align-items: center;
   justify-content: space-between;
-  padding: 0.35rem 0;
-  font-size: 0.85rem;
-  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0;
+  font-size: 0.88rem;
+  border-top: 1px solid var(--line);
+}
+
+.origins li:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .origins li:last-child {
-  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .origins li span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.origins button {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.82rem;
 }
 
 .origins .empty {
@@ -175,28 +255,80 @@ code {
 }
 
 .command {
-  display: flex;
-  gap: 0.4rem;
-  align-items: stretch;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
 }
 
 .command code {
-  flex: 1;
-  min-width: 0;
-  padding: 0.4rem 0.5rem;
-  overflow-x: auto;
-  font-size: 0.75rem;
-  line-height: 1.45;
-  white-space: nowrap;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
   user-select: all;
+  background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
 }
 
-.command button {
-  align-self: center;
+.steps {
+  display: grid;
+  gap: 0.9rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  counter-reset: step;
 }
 
-p[hidden] {
-  display: none;
+.step {
+  position: relative;
+  padding-left: 2.1rem;
+  counter-increment: step;
+}
+
+.step::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4rem;
+  text-align: center;
+  content: counter(step);
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+
+.step[data-done="true"]::before {
+  color: var(--card);
+  content: "\2713";
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.steps h3 {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.done {
+  margin-left: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--ok);
+}
+
+/* Moves only while the page is really looking, and holds still for anyone who asked for that. */
+@media (prefers-reduced-motion: no-preference) {
+  .status[data-state="wait"]::before {
+    animation: look 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes look {
+  50% { opacity: 0.25; }
 }

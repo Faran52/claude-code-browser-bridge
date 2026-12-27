@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/claude-firefox.iml" filepath="$PROJECT_DIR$/.idea/claude-firefox.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/claude-code-browser-bridge.iml" filepath="$PROJECT_DIR$/.idea/claude-code-browser-bridge.iml" />
     </modules>
   </component>
 </project>

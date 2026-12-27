@@ -1,5 +1,10 @@
 // gifenc ships no types. Only the four entry points this project uses are described.
 declare module 'gifenc' {
+  export interface FrameOptions {
+    delay?: number;
+    palette: number[][];
+  }
+
   export interface GifEncoder {
     bytes: () => Uint8Array;
     finish: () => void;
@@ -7,8 +12,7 @@ declare module 'gifenc' {
       index: Uint8Array,
       width: number,
       height: number,
-      options: { delay?: number;
-        palette: number[][]; },
+      options: FrameOptions,
     ) => void;
   }
 

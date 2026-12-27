@@ -8,15 +8,18 @@ import {
 
 import { CommandFailure } from '@lib/protocol';
 
-import { installBrowserFake, uninstallBrowserFake } from '@mocks/index';
+import {
+  type Controls,
+  installBrowserFake,
+  uninstallBrowserFake,
+} from '@mocks/index';
 
 import {
   assertAllowed,
+  assertAllowedInteractive,
   decide,
   setOriginPolicy,
 } from './permissions';
-
-import type { Controls } from '@mocks/index';
 
 let browserFake: Controls;
 
@@ -37,12 +40,23 @@ const rejection = async <T>(run: Promise<T>): Promise<CommandFailure> => {
       return error;
     }
   }
+
   throw new Error('expected a CommandFailure');
 };
 
+describe('assertAllowedInteractive', () => {
+  it('refuses an address with no origin without asking for access', async () => {
+    const attempt = assertAllowedInteractive('not a url');
+    const failure = await rejection(attempt);
+
+    expect(failure).toBeInstanceOf(CommandFailure);
+  });
+});
+
 describe('decide', () => {
   it('prompts for an origin nobody has ruled on', async () => {
-    await expect(decide('https://example.com/x')).resolves.toBe('prompt');
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
   });
 
   it('honours a stored allow and a stored deny', async () => {
@@ -51,43 +65,53 @@ describe('decide', () => {
       'https://yes.test': 'allow',
     });
 
-    await expect(decide('https://yes.test/a')).resolves.toBe('allow');
-    await expect(decide('https://no.test/a')).resolves.toBe('deny');
+    const decision = decide('https://yes.test/a');
+    await expect(decision).resolves.toBe('allow');
+    const nextDecision = decide('https://no.test/a');
+    await expect(nextDecision).resolves.toBe('deny');
   });
 
   it('reads only the persisted policy, not a session-scoped one', async () => {
     browserFake.session.set('sessionAllow', ['https://example.com']);
 
-    await expect(decide('https://example.com/x')).resolves.toBe('prompt');
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
   });
 
   it('lets the managed blocklist override a user allow', async () => {
     browserFake.local.set('originPolicy', { 'https://bank.test': 'allow' });
     browserFake.managed.set('blockedUrlPatterns', ['bank.test']);
 
-    await expect(decide('https://bank.test/accounts')).resolves.toBe('managed-deny');
+    const decision = decide('https://bank.test/accounts');
+    await expect(decision).resolves.toBe('managed-deny');
   });
 
   it('applies wildcard blocklist patterns', async () => {
     browserFake.managed.set('blockedUrlPatterns', ['*.internal.corp']);
 
-    await expect(decide('https://wiki.internal.corp/page')).resolves.toBe('managed-deny');
-    await expect(decide('https://example.com/page')).resolves.toBe('prompt');
+    const decision = decide('https://wiki.internal.corp/page');
+    await expect(decision).resolves.toBe('managed-deny');
+    const nextDecision = decide('https://example.com/page');
+    await expect(nextDecision).resolves.toBe('prompt');
   });
 
   it('denies a scheme an extension has no business driving', async () => {
-    await expect(decide('about:config')).resolves.toBe('deny');
-    await expect(decide('file:///etc/passwd')).resolves.toBe('deny');
+    const decision = decide('about:config');
+    await expect(decision).resolves.toBe('deny');
+    const fileEtcPasswdDecideResult = decide('file:///etc/passwd');
+    await expect(fileEtcPasswdDecideResult).resolves.toBe('deny');
   });
 
   it('treats absent managed storage as an empty blocklist', async () => {
-    await expect(decide('https://example.com/x')).resolves.toBe('prompt');
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
   });
 
   it('treats a managed policy that sets no blocklist as an empty one', async () => {
     browserFake.managed.set('somethingElse', true);
 
-    await expect(decide('https://example.com/x')).resolves.toBe('prompt');
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
   });
 });
 
@@ -96,7 +120,8 @@ describe('assertAllowed', () => {
     browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
     browserFake.granted.add('https://example.com/*');
 
-    await expect(assertAllowed('https://example.com/x')).resolves.toBeUndefined();
+    const assertAllowedResult = assertAllowed('https://example.com/x');
+    await expect(assertAllowedResult).resolves.toBeUndefined();
   });
 
   it('names administrator policy when the managed list blocks it', async () => {
@@ -136,14 +161,17 @@ describe('setOriginPolicy', () => {
   it('records a decision', async () => {
     await setOriginPolicy('https://example.com', 'allow');
 
-    expect(browserFake.local.get('originPolicy')).toEqual({ 'https://example.com': 'allow' });
+    const found = browserFake.local.get('originPolicy');
+    expect(found).toEqual({ 'https://example.com': 'allow' });
   });
 
   it('keeps decisions already recorded for other origins', async () => {
     await setOriginPolicy('https://a.test', 'allow');
     await setOriginPolicy('https://b.test', 'deny');
 
-    expect(browserFake.local.get('originPolicy')).toEqual({
+    const found = browserFake.local.get('originPolicy');
+
+    expect(found).toEqual({
       'https://a.test': 'allow',
       'https://b.test': 'deny',
     });
@@ -153,6 +181,7 @@ describe('setOriginPolicy', () => {
     await setOriginPolicy('https://a.test', 'allow');
     await setOriginPolicy('https://a.test', 'deny');
 
-    expect(browserFake.local.get('originPolicy')).toEqual({ 'https://a.test': 'deny' });
+    const found = browserFake.local.get('originPolicy');
+    expect(found).toEqual({ 'https://a.test': 'deny' });
   });
 });

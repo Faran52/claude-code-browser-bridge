@@ -7,22 +7,30 @@ import {
   vi,
 } from 'vitest';
 
-import { fieldOf } from '@lib/protocol';
+import { fieldOf, type JsonValue } from '@lib/protocol';
 
 import {
+  type Controls,
+  type FakeEventSource,
   installBrowserFake,
   installEventSourceFake,
   uninstallBrowserFake,
   uninstallEventSourceFake,
 } from '@mocks/index';
 
-import type { JsonValue } from '@lib/protocol';
-import type { Controls, FakeEventSource } from '@mocks/index';
+interface Posted {
+  body: JsonValue;
+  url: string;
+}
+
+interface FakeRequestInit {
+  body?: string;
+}
 
 let browserFake: Controls;
 let streams: FakeEventSource[];
-let posted: { body: JsonValue;
-  url: string; }[];
+
+let posted: Posted[];
 let statuses: number[];
 
 const load = async (): Promise<typeof import('./connection')> => {
@@ -40,12 +48,15 @@ beforeEach(() => {
   streams = installEventSourceFake();
   posted = [];
   statuses = [];
-  vi.stubGlobal('fetch', vi.fn((url: string, init?: { body?: string }) => {
+
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: FakeRequestInit) => {
     posted.push({
       body: JSON.parse(init?.body ?? 'null') as JsonValue,
       url,
     });
-    return Promise.resolve(new Response(null, { status: statuses.shift() ?? 200 }));
+
+    const response = new Response(null, { status: statuses.shift() ?? 200 });
+    return Promise.resolve(response);
   }));
 });
 
@@ -66,7 +77,8 @@ describe('connect', () => {
 
     expect(streams).toHaveLength(1);
     expect(streams[0]?.url).toBe('http://127.0.0.1:9000/events?token=a%20b%2Fc');
-    expect(isConnected()).toBe(true);
+    const isLinked = isConnected();
+    expect(isLinked).toBe(true);
   });
 
   it('closes the previous stream before opening another', async () => {
@@ -85,6 +97,7 @@ describe('connect', () => {
     connect(SETTINGS);
 
     streams[0]?.emit('open');
+
     await vi.waitFor(() => {
       expect(browser.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#00a67d' });
     });
@@ -97,6 +110,7 @@ describe('connect', () => {
     connect(SETTINGS);
 
     streams[0]?.emit('error');
+
     await vi.waitFor(() => {
       expect(browser.action.setBadgeText).toHaveBeenCalledWith({ text: '!' });
     });
@@ -117,11 +131,13 @@ describe('connect', () => {
         tool: 'tabs_context_mcp',
       }),
     );
+
     await vi.waitFor(() => {
       expect(posted).toHaveLength(1);
     });
 
     expect(posted[0]?.url).toBe('http://127.0.0.1:8765/result');
+
     expect(posted[0]?.body).toMatchObject({
       id: 'm1',
       ok: true,
@@ -132,7 +148,13 @@ describe('connect', () => {
     const { connect } = await load();
     connect(SETTINGS);
 
-    for (const id of ['a', 'b', 'c']) {
+    const items = [
+      'a',
+      'b',
+      'c',
+    ];
+
+    for (const id of items) {
       streams[0]?.emit('message', JSON.stringify({
         args: {},
         id,
@@ -140,14 +162,22 @@ describe('connect', () => {
         tool: 'tabs_context_mcp',
       }));
     }
+
     await vi.waitFor(() => {
       expect(posted).toHaveLength(3);
     });
 
-    expect(posted.map((entry) => {
-      const id = fieldOf(entry.body, 'id');
-      return id;
-    })).toEqual(['a', 'b', 'c']);
+    const nextItems = posted
+      .map((entry) => {
+        const id = fieldOf(entry.body, 'id');
+        return id;
+      });
+
+    expect(nextItems).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
   });
 });
 
@@ -155,7 +185,8 @@ describe('disconnect and isConnected', () => {
   it('reports disconnected before anything has opened', async () => {
     const { isConnected } = await load();
 
-    expect(isConnected()).toBe(false);
+    const isLinked = isConnected();
+    expect(isLinked).toBe(false);
   });
 
   it('closes the stream and reports disconnected', async () => {
@@ -169,7 +200,8 @@ describe('disconnect and isConnected', () => {
     disconnect();
 
     expect(streams[0]?.readyState).toBe(2);
-    expect(isConnected()).toBe(false);
+    const isLinked = isConnected();
+    expect(isLinked).toBe(false);
   });
 
   it('is a no-op when there is no stream to close', async () => {
@@ -233,7 +265,8 @@ describe('handle', () => {
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
     });
-    await expect(handle(command, SETTINGS)).resolves.toBeUndefined();
+    const handleResult = handle(command, SETTINGS);
+    await expect(handleResult).resolves.toBeUndefined();
   });
 
   it('answers a result the server refused with a small failure, so the caller is not left waiting', async () => {
@@ -248,6 +281,7 @@ describe('handle', () => {
     }), SETTINGS);
 
     expect(posted).toHaveLength(2);
+
     expect(posted[1]?.body).toMatchObject({
       error: { code: 'SCRIPT_ERROR' },
       id: 'r4',
@@ -274,14 +308,16 @@ describe('loadSettings', () => {
   it('returns null when nothing has been paired', async () => {
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toBeNull();
+    const settings = loadSettings();
+    await expect(settings).resolves.toBeNull();
   });
 
   it('returns null for an empty stored token', async () => {
     browserFake.local.set('token', '');
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toBeNull();
+    const settings = loadSettings();
+    await expect(settings).resolves.toBeNull();
   });
 
   it('returns the stored port and token', async () => {
@@ -289,7 +325,9 @@ describe('loadSettings', () => {
     browserFake.local.set('port', 9100);
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toEqual({
+    const settings = loadSettings();
+
+    await expect(settings).resolves.toEqual({
       port: 9100,
       token: 'stored',
     });
@@ -303,12 +341,16 @@ describe('loadSettings', () => {
     ['out of range', 70_000],
   ])('falls back to the default port when the stored one is %s', async (_label, port) => {
     browserFake.local.set('token', 'stored');
+
     if (port !== undefined) {
       browserFake.local.set('port', port);
     }
+
     const { loadSettings } = await load();
 
-    await expect(loadSettings()).resolves.toEqual({
+    const settings = loadSettings();
+
+    await expect(settings).resolves.toEqual({
       port: 8765,
       token: 'stored',
     });
@@ -322,7 +364,8 @@ describe('ensureConnected', () => {
 
     await ensureConnected();
 
-    expect(isConnected()).toBe(true);
+    const isLinked = isConnected();
+    expect(isLinked).toBe(true);
     expect(streams[0]?.url).toContain('token=stored');
   });
 
@@ -362,12 +405,15 @@ describe('ensureConnected', () => {
       port: 9200,
       token: 'from-host',
     };
+
     const { ensureConnected } = await load();
 
     await ensureConnected();
 
-    expect(browserFake.local.get('token')).toBe('from-host');
-    expect(browserFake.local.get('port')).toBe(9200);
+    const found = browserFake.local.get('token');
+    expect(found).toBe('from-host');
+    const portGetResult = browserFake.local.get('port');
+    expect(portGetResult).toBe(9200);
     expect(streams[0]?.url).toContain('9200');
   });
 
@@ -379,30 +425,27 @@ describe('ensureConnected', () => {
 
     expect(browser.action.setBadgeText).toHaveBeenCalledWith({ text: '?' });
     expect(browser.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#8a6d00' });
-    expect(isConnected()).toBe(false);
+    const isLinked = isConnected();
+    expect(isLinked).toBe(false);
   });
 
-  it('asks the host only once per page life, since the alarm fires every 20s', async () => {
+  it('keeps asking the host, so setup finished later is picked up without a restart', async () => {
     browserFake.nativeThrows = true;
     const { ensureConnected } = await load();
     await ensureConnected();
-    vi.mocked(browser.runtime.connectNative).mockClear();
+    expect(streams).toHaveLength(0);
+
+    browserFake.nativeThrows = false;
+
+    browserFake.nativeReply = {
+      ok: true,
+      port: 9200,
+      token: 'from-host',
+    };
 
     await ensureConnected();
 
-    expect(browser.runtime.connectNative).not.toHaveBeenCalled();
-  });
-
-  it('asks the host again once a cleared token resets the attempt', async () => {
-    browserFake.nativeThrows = true;
-    const { ensureConnected, resetHostAttempt } = await load();
-    await ensureConnected();
-    vi.mocked(browser.runtime.connectNative).mockClear();
-
-    resetHostAttempt();
-    await ensureConnected();
-
-    expect(browser.runtime.connectNative).toHaveBeenCalledOnce();
+    expect(streams).toHaveLength(1);
   });
 
   it('releases the single-flight latch even when the attempt throws', async () => {
@@ -410,8 +453,10 @@ describe('ensureConnected', () => {
     const { ensureConnected } = await load();
     vi.spyOn(browser.storage.local, 'get').mockRejectedValueOnce(new Error('storage gone'));
 
-    await expect(ensureConnected()).rejects.toThrow('storage gone');
-    await expect(ensureConnected()).resolves.toBeUndefined();
+    const ensureConnectedResult = ensureConnected();
+    await expect(ensureConnectedResult).rejects.toThrow('storage gone');
+    const nextEnsureConnectedResult = ensureConnected();
+    await expect(nextEnsureConnectedResult).resolves.toBeUndefined();
     expect(streams).toHaveLength(1);
   });
 });
@@ -438,6 +483,7 @@ describe('a command whose handling throws', () => {
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
     }), SETTINGS);
+
     await handle(JSON.stringify({
       args: {},
       id: 'after',
@@ -450,6 +496,7 @@ describe('a command whose handling throws', () => {
       id: 'boom',
       ok: false,
     });
+
     expect(posted[1]?.body).toMatchObject({
       id: 'after',
       ok: true,

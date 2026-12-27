@@ -7,9 +7,10 @@ import {
   vi,
 } from 'vitest';
 
-import { CommandFailure } from '@lib/protocol';
+import { CommandFailure, type ContentResponse } from '@lib/protocol';
 
 import {
+  type Controls,
   fakeTab,
   installBrowserFake,
   uninstallBrowserFake,
@@ -18,29 +19,35 @@ import {
 import { capture } from './screenshot';
 import { recall } from './viewportMap';
 
-import type { Controls } from '@mocks/index';
 import type { IdentifiedTab } from '../tabs';
 
-/**
- * The slice of a 2D context `screenshot.ts` actually touches, and `| null` at every site because that is what the
- * real `getContext` answers when it cannot allocate, which two cases below exercise deliberately.
- */
 interface FakeContext2D {
   drawImage: (bitmap: ImageBitmap, x: number, y: number, width: number, height: number) => void;
+}
+
+interface Drawn {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}
+
+interface CanvasSize {
+  height: number;
+  width: number;
+}
+
+interface BlobOptions {
+  quality?: number;
 }
 
 let browserFake: Controls;
 
 const SESSION = 'session-1';
 
-let drawn: {
-  height: number;
-  width: number;
-  x: number;
-  y: number;
-}[];
-let canvasSize: { height: number;
-  width: number; };
+let drawn: Drawn[];
+
+let canvasSize: CanvasSize;
 let qualities: (number | undefined)[];
 let blobBytes: number;
 
@@ -54,10 +61,12 @@ const METRICS = {
 
 const stubWorkerGraphics = (): void => {
   drawn = [];
+
   canvasSize = {
     height: 0,
     width: 0,
   };
+
   qualities = [];
   blobBytes = 10;
 
@@ -69,13 +78,14 @@ const stubWorkerGraphics = (): void => {
       };
     }
 
-    convertToBlob = (options?: { quality?: number }): Promise<Blob> => {
+    convertToBlob = (options?: BlobOptions): Promise<Blob> => {
       qualities.push(options?.quality);
-      return Promise.resolve(new Blob([new Uint8Array(blobBytes)]));
+      const blob = new Blob([new Uint8Array(blobBytes)]);
+      return Promise.resolve(blob);
     };
 
     getContext = (): FakeContext2D | null => {
-      return {
+      const result: FakeContext2D | null = {
         drawImage: vi.fn((
           _bitmap: ImageBitmap,
           x: number,
@@ -91,10 +101,12 @@ const stubWorkerGraphics = (): void => {
           });
         }),
       };
+      return result;
     };
   }
 
   vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
+
   vi.stubGlobal('createImageBitmap', vi.fn(() => {
     return Promise.resolve({
       close: vi.fn(),
@@ -102,17 +114,19 @@ const stubWorkerGraphics = (): void => {
       width: METRICS.viewportWidth * METRICS.devicePixelRatio,
     });
   }));
+
   vi.stubGlobal('fetch', vi.fn(() => {
     return Promise.resolve({
       blob: () => {
-        return Promise.resolve(new Blob());
+        const blob = new Blob();
+        return Promise.resolve(blob);
       },
     });
   }));
 };
 
 const tabOf = (props: Partial<browser.tabs.Tab> = {}): IdentifiedTab => {
-  return {
+  const identifiedTab: IdentifiedTab = {
     ...fakeTab({
       url: 'https://example.com/page',
       windowId: 10,
@@ -120,6 +134,7 @@ const tabOf = (props: Partial<browser.tabs.Tab> = {}): IdentifiedTab => {
     }),
     id: 1,
   };
+  return identifiedTab;
 };
 
 const codeOf = async <T>(run: Promise<T>): Promise<string> => {
@@ -129,22 +144,27 @@ const codeOf = async <T>(run: Promise<T>): Promise<string> => {
   catch (error) {
     return error instanceof CommandFailure ? error.code : String(error);
   }
+
   return 'nothing thrown';
 };
 
 beforeEach(() => {
   browserFake = installBrowserFake();
+
   browserFake.session.set('groupTabs', [{
     sessionId: SESSION,
     tabIds: [1],
   }]);
+
   browserFake.granted.add('https://example.com/*');
   browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
   browserFake.captureResult = 'data:image/png;base64,aGk=';
+
   browserFake.contentReplies.set('page_info', {
     data: { metrics: METRICS },
     ok: true,
   });
+
   stubWorkerGraphics();
 });
 
@@ -157,13 +177,16 @@ describe('capture', () => {
   it('returns a text part and an image part', async () => {
     const parts = await capture(SESSION, tabOf());
 
-    expect(parts.map((part) => {
-      return part.kind;
-    })).toEqual(['text', 'image']);
+    const items = parts
+      .map((part) => {
+        return part.kind;
+      });
+    expect(items).toEqual(['text', 'image']);
   });
 
   it('encodes as jpeg, which is what a photograph of a page should be', async () => {
-    expect(await capture(SESSION, tabOf())).toMatchObject([{ kind: 'text' }, { mimeType: 'image/jpeg' }]);
+    const nextCapture = await capture(SESSION, tabOf());
+    expect(nextCapture).toMatchObject([{ kind: 'text' }, { mimeType: 'image/jpeg' }]);
   });
 
   it('shrinks the device-pixel capture to fit the budget', async () => {
@@ -192,8 +215,29 @@ describe('capture', () => {
       viewportHeight: 1000,
       viewportWidth: 800,
     });
+
     expect(map?.screenshotWidth).toBe(canvasSize.width);
     expect(map?.screenshotHeight).toBe(canvasSize.height);
+  });
+
+  it('shrinks the picture on request and keeps clicks in the full-size frame', async () => {
+    await capture(SESSION, tabOf());
+    const full = { ...canvasSize };
+    const fullMap = await recall(1);
+
+    const parts = await capture(SESSION, tabOf(), { scale: 0.5 });
+    const shrunkMap = await recall(1);
+
+    expect(canvasSize).toEqual({
+      height: Math.round(full.height / 2),
+      width: Math.round(full.width / 2),
+    });
+
+    expect(shrunkMap).toEqual(fullMap);
+
+    const frame = `${String(full.width)}x${String(full.height)} frame`;
+    const text = JSON.stringify(parts[0]);
+    expect(text).toContain(frame);
   });
 
   it('steps the quality down until the bytes fit', async () => {
@@ -202,27 +246,33 @@ describe('capture', () => {
 
     expect(qualities[0]).toBe(0.75);
     expect(qualities.length).toBeGreaterThan(1);
-    expect(qualities.at(-1)).toBeLessThanOrEqual(0.1);
+    const mouseInit = qualities.at(-1);
+    expect(mouseInit).toBeLessThanOrEqual(0.1);
   });
 
   it('hides the automation overlay across the capture and puts it back', async () => {
     await capture(SESSION, tabOf());
-    const visibility = browserFake.sent.flatMap((entry) => {
-      return 'visible' in entry.message.args ? [entry.message.args.visible] : [];
-    });
+    const visibility = browserFake.sent
+      .flatMap((entry) => {
+        const value = 'visible' in entry.message.args ? [entry.message.args.visible] : [];
+        return value;
+      });
 
     expect(visibility).toEqual([false, true]);
   });
 
   it('puts the overlay back even when the capture failed', async () => {
     vi.stubGlobal('createImageBitmap', vi.fn(() => {
-      return Promise.reject(new Error('decode failed'));
+      const error = new Error('decode failed');
+      return Promise.reject(error);
     }));
 
-    await expect(capture(SESSION, tabOf())).rejects.toThrow();
-    const restored = browserFake.sent.filter((entry) => {
-      return 'visible' in entry.message.args && entry.message.args.visible;
-    });
+    const nextCapture = capture(SESSION, tabOf());
+    await expect(nextCapture).rejects.toThrow();
+    const restored = browserFake.sent
+      .filter((entry) => {
+        return 'visible' in entry.message.args && entry.message.args.visible;
+      });
     expect(restored).toHaveLength(1);
   });
 
@@ -235,7 +285,8 @@ describe('capture', () => {
       ok: false,
     });
 
-    await expect(capture(SESSION, tabOf())).resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
+    const nextCapture = capture(SESSION, tabOf());
+    await expect(nextCapture).resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
   });
 
   it('focuses the tab it is photographing, then restores the one that was active', async () => {
@@ -253,6 +304,7 @@ describe('capture', () => {
         windowId: 10,
       }),
     ];
+
     const update = vi.spyOn(browser.tabs, 'update');
 
     await capture(SESSION, tabOf({ active: false }));
@@ -262,7 +314,9 @@ describe('capture', () => {
   });
 
   it('reports a tab with no window rather than guessing one', async () => {
-    await expect(codeOf(capture(SESSION, tabOf({ windowId: undefined })))).resolves.toBe('TAB_GONE');
+    const tab = tabOf({ windowId: undefined });
+    const captureCode = codeOf(capture(SESSION, tab));
+    await expect(captureCode).resolves.toBe('TAB_GONE');
   });
 
   it('reports a page that measures no viewport', async () => {
@@ -276,7 +330,9 @@ describe('capture', () => {
       ok: true,
     });
 
-    await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('reports a page that reports no metrics at all', async () => {
@@ -285,7 +341,9 @@ describe('capture', () => {
       ok: true,
     });
 
-    await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('reports a page that answers with something other than an object', async () => {
@@ -294,13 +352,16 @@ describe('capture', () => {
       ok: true,
     });
 
-    await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 
   it('reports a canvas it cannot draw on', async () => {
     class NoContext {
       convertToBlob = (): Promise<Blob> => {
-        return Promise.resolve(new Blob());
+        const blob = new Blob();
+        return Promise.resolve(blob);
       };
 
       getContext = (): FakeContext2D | null => {
@@ -309,13 +370,20 @@ describe('capture', () => {
     }
     vi.stubGlobal('OffscreenCanvas', NoContext);
 
-    await expect(codeOf(capture(SESSION, tabOf()))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 });
 
 describe('a region', () => {
   it('crops in device pixels from a region given in css pixels', async () => {
-    await capture(SESSION, tabOf(), { region: [100, 50, 300, 250] });
+    await capture(SESSION, tabOf(), { region: [
+      100,
+      50,
+      300,
+      250,
+    ] });
 
     expect(drawn[0]).toMatchObject({
       height: 400,
@@ -326,10 +394,16 @@ describe('a region', () => {
   });
 
   it('holds a region that runs off the edge inside the picture, rather than drawing black past it', async () => {
-    await capture(SESSION, tabOf(), { region: [-50, -50, 100_000, 100_000] });
+    await capture(SESSION, tabOf(), { region: [
+      -50,
+      -50,
+      100_000,
+      100_000,
+    ] });
 
     const bitmapWidth = METRICS.viewportWidth * METRICS.devicePixelRatio;
     const bitmapHeight = METRICS.viewportHeight * METRICS.devicePixelRatio;
+
     expect(drawn[0]).toMatchObject({
       height: bitmapHeight,
       width: bitmapWidth,
@@ -339,31 +413,48 @@ describe('a region', () => {
   });
 
   it('does not record a mapping, since a crop is not what a click is measured against', async () => {
-    await capture(SESSION, tabOf(), { region: [0, 0, 100, 100] });
-    expect(await recall(1)).toBeUndefined();
+    await capture(SESSION, tabOf(), { region: [
+      0,
+      0,
+      100,
+      100,
+    ] });
+
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 
   it('refuses a region with no area', async () => {
-    await expect(codeOf(capture(SESSION, tabOf(), { region: [10, 10, 10, 40] }))).resolves.toBe('INVALID_ARGS');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab, { region: [
+      10,
+      10,
+      10,
+      40,
+    ] }));
+    await expect(captureCode).resolves.toBe('INVALID_ARGS');
   });
 });
 
 describe('a full page', () => {
   beforeEach(() => {
-    browserFake.contentReplies.set('scroll_page', (request) => {
-      return {
-        data: { scrollY: 'y' in request.args ? request.args.y : 0 },
-        ok: true,
-      };
-    });
+    browserFake.contentReplies
+      .set('scroll_page', (request) => {
+        const result: ContentResponse = {
+          data: { scrollY: 'y' in request.args ? request.args.y : 0 },
+          ok: true,
+        };
+        return result;
+      });
   });
 
   it('stitches several strips into one tall canvas', async () => {
     await capture(SESSION, tabOf(), { fullPage: true });
 
-    expect(browserFake.sent.filter((entry) => {
-      return entry.message.tool === 'scroll_page';
-    }).length).toBeGreaterThan(1);
+    expect(browserFake.sent
+      .filter((entry) => {
+        return entry.message.tool === 'scroll_page';
+      }).length).toBeGreaterThan(1);
   });
 
   it('puts the page back where it found it', async () => {
@@ -374,15 +465,18 @@ describe('a full page', () => {
         return entry.message.tool === 'scroll_page';
       })
       .flatMap((entry) => {
-        return 'y' in entry.message.args ? [entry.message.args.y] : [];
+        const value = 'y' in entry.message.args ? [entry.message.args.y] : [];
+        return value;
       });
 
-    expect(scrolls.at(-1)).toBe(METRICS.scrollY);
+    const mouseInit = scrolls.at(-1);
+    expect(mouseInit).toBe(METRICS.scrollY);
   });
 
   it('does not record a mapping for a stitched page', async () => {
     await capture(SESSION, tabOf(), { fullPage: true });
-    expect(await recall(1)).toBeUndefined();
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 
   it('takes a single capture when the page fits in one screen', async () => {
@@ -399,31 +493,41 @@ describe('a full page', () => {
 
     await capture(SESSION, tabOf(), { fullPage: true });
 
-    expect(browserFake.sent.filter((entry) => {
-      return entry.message.tool === 'scroll_page';
-    })).toHaveLength(0);
+    const matches = browserFake.sent
+      .filter((entry) => {
+        return entry.message.tool === 'scroll_page';
+      });
+    expect(matches).toHaveLength(0);
   });
 
   it('carries on when restoring the scroll position fails', async () => {
     let calls = 0;
-    browserFake.contentReplies.set('scroll_page', () => {
-      calls += 1;
-      if (calls > 3) {
-        return {
-          error: {
-            code: 'SCRIPT_ERROR',
-            message: 'gone',
-          },
-          ok: false,
-        };
-      }
-      return {
-        data: { scrollY: 0 },
-        ok: true,
-      };
-    });
 
-    await expect(capture(SESSION, tabOf(), { fullPage: true }))
+    browserFake.contentReplies
+      .set('scroll_page', () => {
+        calls += 1;
+
+        if (calls > 3) {
+          const result: ContentResponse = {
+            error: {
+              code: 'SCRIPT_ERROR',
+              message: 'gone',
+            },
+            ok: false,
+          };
+          return result;
+        }
+
+        const outcome: ContentResponse = {
+          data: { scrollY: 0 },
+          ok: true,
+        };
+        return outcome;
+      });
+
+    const nextCapture = capture(SESSION, tabOf(), { fullPage: true });
+
+    await expect(nextCapture)
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
   });
 
@@ -433,7 +537,9 @@ describe('a full page', () => {
       ok: true,
     });
 
-    await expect(capture(SESSION, tabOf(), { fullPage: true }))
+    const nextCapture = capture(SESSION, tabOf(), { fullPage: true });
+
+    await expect(nextCapture)
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
   });
 });
@@ -444,9 +550,11 @@ describe('a canvas the stitcher cannot draw on', () => {
       data: { scrollY: 0 },
       ok: true,
     });
+
     vi.stubGlobal('OffscreenCanvas', class {
       convertToBlob = (): Promise<Blob> => {
-        return Promise.resolve(new Blob());
+        const blob = new Blob();
+        return Promise.resolve(blob);
       };
 
       getContext = (): FakeContext2D | null => {
@@ -454,7 +562,9 @@ describe('a canvas the stitcher cannot draw on', () => {
       };
     });
 
-    await expect(codeOf(capture(SESSION, tabOf(), { fullPage: true }))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab, { fullPage: true }));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 });
 
@@ -470,7 +580,14 @@ describe('a page that reports no pixel ratio', () => {
       ok: true,
     });
 
-    await expect(codeOf(capture(SESSION, tabOf(), { region: [0, 0, 100, 100] }))).resolves.toBe('SCRIPT_ERROR');
+    const tab = tabOf();
+    const captureCode = codeOf(capture(SESSION, tab, { region: [
+      0,
+      0,
+      100,
+      100,
+    ] }));
+    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
   });
 });
 
@@ -486,14 +603,19 @@ describe('a page too tall to photograph in full', () => {
       },
       ok: true,
     });
+
     browserFake.contentReplies.set('scroll_page', {
       data: { scrollY: 0 },
       ok: true,
     });
 
-    await expect(capture(SESSION, tabOf(), { fullPage: true }))
+    const nextCapture = capture(SESSION, tabOf(), { fullPage: true });
+
+    await expect(nextCapture)
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
-    expect(await recall(1)).toBeUndefined();
+
+    const recalled = await recall(1);
+    expect(recalled).toBeUndefined();
   });
 });
 
@@ -509,6 +631,7 @@ describe('a page cropped by the strip limit', () => {
       },
       ok: true,
     });
+
     browserFake.contentReplies.set('scroll_page', {
       data: { scrollY: 0 },
       ok: true,
@@ -516,6 +639,7 @@ describe('a page cropped by the strip limit', () => {
 
     const [text] = await capture(SESSION, tabOf(), { fullPage: true });
 
-    expect(JSON.stringify(text)).toContain('truncated');
+    const json = JSON.stringify(text);
+    expect(json).toContain('truncated');
   });
 });

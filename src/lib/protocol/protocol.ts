@@ -1,29 +1,11 @@
 // The wire contract. Both sides import it, so a mismatch is a compile error rather than a runtime surprise.
 
-/**
- * What can actually cross the wire. Every hop is JSON: the server writes `data:` into an SSE frame and the extension
- * posts a JSON body back, so a payload is never a function, a symbol, a class instance or a cycle. `unknown` claimed
- * it might be any of those.
- *
- * Naming it is what lets a reader index into a payload. Every `Reflect.get(data, 'tabIds')` below existed only because
- * `data` was `unknown`; with the object arm narrowed, `data[name]` is a `JsonValue` and the guard does the narrowing
- * instead of a reach around the type.
- */
+// Every hop is JSON, so a payload is never a function, a symbol, a class instance or a cycle.
 export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 
-/**
- * The index signature is the honest shape of a JSON object and there is no other spelling of it: a type alias to
- * `Record<string, JsonValue>` cannot close the recursion (TS2456), and an interface is what resolves it lazily. This
- * is why `protocol.ts` is the one file in `PROJECT_SKIPPED` in `scripts/checkBannedPatterns.ts`. The floor bans index
- * signatures because they are usually a dodge around building a type; here the type being built *is* "string keys to
- * JSON values", and naming it once here is what removed seventy `unknown`s from the files that read a payload.
- */
+// An interface, because a `Record` alias cannot close the recursion (TS2456); `PROJECT_SKIPPED` exempts this file.
 export interface JsonObject {
-  /**
-   * `| undefined` because an optional property is the normal shape of a payload built in TypeScript, and it is also
-   * what indexing already answers under `noUncheckedIndexedAccess`. Serialisation drops those keys, which is the
-   * same thing said at runtime.
-   */
+  // `| undefined` lets a payload hold optional properties; serialisation drops those keys.
   [key: string]: JsonValue | undefined;
 }
 
@@ -61,40 +43,44 @@ export interface CallBody extends JsonObject {
   tool: string;
 }
 
+interface ImagePart extends JsonObject {
+  base64: string;
+  kind: 'image';
+  mimeType: string;
+}
+
+interface TextPart extends JsonObject {
+  kind: 'text';
+  text: string;
+}
+
 // An image must arrive as a Part or the model receives a megabyte of base64 as text.
 export type Part
-  = | {
-    base64: string;
-    kind: 'image';
-    mimeType: string;
-  }
-  | {
-    kind: 'text';
-    text: string;
-  };
+  = | ImagePart
+    | TextPart;
 
-/**
- * A file on its way to a page: read from disk by the server, rebuilt as a File by the content script. Declared as a
- * `JsonObject` because that is what it is, and because an interface without one carries no index signature, so it
- * would not be assignable to the payload type it is always sent inside.
- */
+// Extends JsonObject because an interface without an index signature is not assignable to its payload.
 export interface UploadFile extends JsonObject {
   base64: string;
   mimeType: string;
   name: string;
 }
 
+interface SuccessResult extends JsonObject {
+  data: JsonValue;
+  id: string;
+  ok: true;
+}
+
+interface FailureResult extends JsonObject {
+  error: CommandError;
+  id: string;
+  ok: false;
+}
+
 export type Result
-  = | {
-    data: JsonValue;
-    id: string;
-    ok: true;
-  }
-  | {
-    error: CommandError;
-    id: string;
-    ok: false;
-  };
+  = | SuccessResult
+    | FailureResult;
 
 // The object arm, which is what every payload reader wants before it indexes.
 export const isJsonObject = (value: JsonValue): value is JsonObject => {
@@ -107,9 +93,11 @@ export const fieldOf = (value: JsonValue, name: string): JsonValue | undefined =
 };
 
 export const isCommand = (value: unknown): value is Command => {
-  return typeof value === 'object'
-    && value !== null
-    && typeof Reflect.get(value, 'id') === 'string'
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return typeof Reflect.get(value, 'id') === 'string'
     && typeof Reflect.get(value, 'tool') === 'string'
     && typeof Reflect.get(value, 'sessionId') === 'string';
 };
@@ -119,11 +107,12 @@ export const isResult = (value: unknown): value is Result => {
   if (typeof value !== 'object' || value === null || typeof Reflect.get(value, 'id') !== 'string') {
     return false;
   }
-  // Read inline rather than bound to a local: `Reflect.get` answers `any`, and the only honest annotation for that
-  // local is the one the type floor bans. `typeof` narrows the expression just as well.
+
+  // Read inline: `Reflect.get` answers `any`, and `typeof` narrows the expression without a local.
   if (typeof Reflect.get(value, 'ok') !== 'boolean') {
     return false;
   }
+
   if (Reflect.get(value, 'ok') === true) {
     return true;
   }
@@ -133,6 +122,7 @@ export const isResult = (value: unknown): value is Result => {
   if (typeof error !== 'object' || error === null) {
     return false;
   }
+
   return typeof Reflect.get(error, 'code') === 'string' && typeof Reflect.get(error, 'message') === 'string';
 };
 
@@ -140,22 +130,26 @@ export const isPart = (value: unknown): value is Part => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
+
   return Reflect.get(value, 'kind') === 'image' || Reflect.get(value, 'kind') === 'text';
 };
 
 export const isCallBody = (value: unknown): value is CallBody => {
-  return typeof value === 'object'
-    && value !== null
-    && typeof Reflect.get(value, 'tool') === 'string'
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return typeof Reflect.get(value, 'tool') === 'string'
     && typeof Reflect.get(value, 'sessionId') === 'string'
     && Reflect.get(value, 'args') !== undefined;
 };
 
 // The native messaging host, named identically in the manifest the server writes and the extension's lookup.
-export const HOST_NAME = 'claude_firefox';
+export const HOST_NAME = 'claude_code_browser_bridge';
 
 // Loopback only. A second server instance is expected to fail on EADDRINUSE and exit.
 export const DEFAULT_PORT = 8765;
+export const MAX_PORT = 65_535;
 export const DEFAULT_HOST = '127.0.0.1';
 
 // Doubles as the queue's eviction bound: Claude Code awaits each call, so a late one is worthless.
@@ -167,15 +161,16 @@ export const messageOf = (error: unknown): string => {
 };
 
 export const ok = (id: string, data: JsonValue): Result => {
-  return {
+  const result: Result = {
     data,
     id,
     ok: true,
   };
+  return result;
 };
 
 export const fail = (id: string, code: ErrorCode, message: string): Result => {
-  return {
+  const result: Result = {
     error: {
       code,
       message,
@@ -183,6 +178,7 @@ export const fail = (id: string, code: ErrorCode, message: string): Result => {
     id,
     ok: false,
   };
+  return result;
 };
 
 // Thrown inside the extension and converted to a `Result` at the router boundary.

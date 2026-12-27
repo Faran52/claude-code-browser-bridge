@@ -1,9 +1,14 @@
 // An event page doing only HTTP work dies at 30s, so a repeating alarm is the connection's life support.
 
 import {
+  CONNECT_NOW,
+  fieldOf,
+  type JsonValue,
+} from '@lib/protocol';
+
+import {
   disconnect,
   ensureConnected,
-  resetHostAttempt,
 } from './transport';
 
 const KEEPALIVE = 'keepalive';
@@ -24,8 +29,14 @@ browser.runtime.onStartup.addListener(() => {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && ('token' in changes || 'port' in changes)) {
-    resetHostAttempt();
     disconnect();
+    void ensureConnected();
+  }
+});
+
+// An open setup page asks for this every couple of seconds, so that pairing shows up as soon as it can happen.
+browser.runtime.onMessage.addListener((message: JsonValue) => {
+  if (fieldOf(message, 'type') === CONNECT_NOW) {
     void ensureConnected();
   }
 });

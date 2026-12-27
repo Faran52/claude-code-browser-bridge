@@ -1,19 +1,20 @@
-import { createServer } from 'node:http';
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
 
 import {
+  type Command,
   COMMAND_TIMEOUT_MS,
   DEFAULT_HOST,
   DEFAULT_PORT,
   isCallBody,
   isResult,
+  type JsonValue,
 } from '@lib/protocol';
 
-import type { Command, JsonValue } from '@lib/protocol';
-import type {
-  IncomingMessage,
-  Server,
-  ServerResponse,
-} from 'node:http';
 import type { Credential } from './credential';
 import type { CommandQueue } from './queue';
 
@@ -25,8 +26,24 @@ interface Options {
   queue: CommandQueue;
 }
 
+interface HttpServer {
+  close: () => Promise<void>;
+  listen: () => Promise<void>;
+  server: Server;
+}
+
+const HEARTBEAT_MS = 15_000;
+
+const STATUS = {
+  ok: 200,
+  badRequest: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  notFound: 404,
+} as const;
+
 // A gif_creator export is the largest legitimate body by far: forty 800px frames, base64.
-const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_BODY_BYTES = 33_554_432;
 
 const EXTENSION_ORIGIN = 'moz-extension://';
 
@@ -36,11 +53,7 @@ export const createHttpServer = ({
   host = DEFAULT_HOST,
   port = DEFAULT_PORT,
   queue,
-}: Options): {
-  close: () => Promise<void>;
-  listen: () => Promise<void>;
-  server: Server;
-} => {
+}: Options): HttpServer => {
   const server = createServer((req, res) => {
     // A client dropping mid-body rejects the iterator, which is routine: the event page suspends by design.
     void (async () => {
@@ -52,18 +65,22 @@ export const createHttpServer = ({
           res.end();
           return;
         }
-        send(res, 400, { error: 'bad request' });
+
+        send(res, STATUS.badRequest, { error: 'bad request' });
       }
     })();
   });
 
-  return {
+  const result: HttpServer = {
     close: () => {
       return new Promise<void>((resolve) => {
         queue.drain();
-        server.close(() => {
-          resolve();
-        });
+
+        server
+          .close(() => {
+            resolve();
+          });
+
         // The SSE stream never ends on its own, and close() waits for open connections.
         server.closeAllConnections();
       });
@@ -72,15 +89,18 @@ export const createHttpServer = ({
     listen: () => {
       return new Promise<void>((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, host, () => {
-          server.off('error', reject);
-          resolve();
-        });
+
+        server
+          .listen(port, host, () => {
+            server.off('error', reject);
+            resolve();
+          });
       });
     },
 
     server,
   };
+  return result;
 };
 
 const route = async (
@@ -93,15 +113,18 @@ const route = async (
   const url = parseTarget(req.url);
 
   // A page cannot forge Origin, so a wrong one is conclusive. An absent one is not, and the token covers it.
-  const origin = req.headers.origin;
+  const { origin } = req.headers;
+
   if (typeof origin === 'string' && !origin.startsWith(EXTENSION_ORIGIN)) {
-    send(res, 403, { error: 'forbidden origin' });
+    send(res, STATUS.forbidden, { error: 'forbidden origin' });
     return;
   }
 
   // Every route needs the token: it is handed out by the native messaging host and nowhere else.
-  if (!credential.verify(bearerFrom(req, url))) {
-    send(res, 401, { error: 'unauthorized' });
+  const bearer = bearerFrom(req, url);
+
+  if (!credential.verify(bearer)) {
+    send(res, STATUS.unauthorized, { error: 'unauthorized' });
     return;
   }
 
@@ -134,71 +157,82 @@ const handleAuthed = async (
 
   if (req.method === 'POST' && url.pathname === '/result') {
     const body = await readJson(req);
+
     if (!isResult(body)) {
-      send(res, 400, { error: 'malformed result' });
+      send(res, STATUS.badRequest, { error: 'malformed result' });
       return;
     }
-    send(res, 200, { accepted: queue.settle(body) });
+
+    send(res, STATUS.ok, { accepted: queue.settle(body) });
     return;
   }
 
   // A follower forwarding a tool call it would otherwise have run against its own queue. See src/server/facade.ts.
   if (req.method === 'POST' && url.pathname === '/call') {
     const body = await readJson(req);
+
     if (!isCallBody(body)) {
-      send(res, 400, { error: 'malformed call' });
+      send(res, STATUS.badRequest, { error: 'malformed call' });
       return;
     }
+
     const result = await queue.submit(body.sessionId, body.tool, body.args, commandTimeoutMs);
-    send(res, 200, result);
+    send(res, STATUS.ok, result);
     return;
   }
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    send(res, 200, {
+    send(res, STATUS.ok, {
       connected: queue.connected,
       depth: queue.depth,
     });
+
     return;
   }
 
-  send(res, 404, { error: 'not found' });
+  send(res, STATUS.notFound, { error: 'not found' });
 };
 
 const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQueue): void => {
-  res.writeHead(200, {
+  res.writeHead(STATUS.ok, {
     'Cache-Control': 'no-cache, no-transform',
     'Connection': 'keep-alive',
     'Content-Type': 'text/event-stream',
   });
+
   // Tell EventSource to come back fast; the event page is suspended often and by design.
   res.write('retry: 1000\n\n');
 
   const lastEventId = Number.parseInt(String(req.headers['last-event-id'] ?? ''), 10);
+
   // Held by identity so only this stream can detach. See CommandQueue.detach.
   const emit = (seq: number, command: Command): void => {
     res.write(`id: ${String(seq)}\ndata: ${JSON.stringify(command)}\n\n`);
   };
+
   // Keeps the client from calling the stream dead. It does not keep the event page alive.
   const ping = setInterval(() => {
     res.write(': ping\n\n');
-  }, 15_000);
+  }, HEARTBEAT_MS);
 
   // Registered before attach: attach emits synchronously, and a throw there would strand the queue.
-  req.on('close', () => {
-    clearInterval(ping);
-    queue.detach(emit);
-  });
+  req
+    .on('close', () => {
+      clearInterval(ping);
+      queue.detach(emit);
+    });
 
   queue.attach(emit, Number.isFinite(lastEventId) ? lastEventId : 0);
 };
 
 const send = (res: ServerResponse, status: number, body: JsonValue): void => {
   const payload = JSON.stringify(body);
+
   res.writeHead(status, {
     'Content-Length': Buffer.byteLength(payload),
     'Content-Type': 'application/json',
   });
+
   res.end(payload);
 };
 
@@ -207,15 +241,20 @@ const readJson = async (req: IncomingMessage): Promise<JsonValue> => {
   let size = 0;
   // IncomingMessage is typed as yielding `any`; the runtime yields Buffers because nothing set an encoding.
   const body: AsyncIterable<Buffer> = req;
+
   for await (const buf of body) {
     size += buf.length;
+
     if (size > MAX_BODY_BYTES) {
       return null;
     }
+
     chunks.push(buf);
   }
+
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as JsonValue;
+    const text = Buffer.concat(chunks).toString('utf8');
+    return JSON.parse(text) as JsonValue;
   }
   catch {
     return null;

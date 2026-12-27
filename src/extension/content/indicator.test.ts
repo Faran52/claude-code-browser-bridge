@@ -4,10 +4,9 @@ import {
   describe,
   expect,
   it,
+  type MockInstance,
   vi,
 } from 'vitest';
-
-import type { MockInstance } from 'vitest';
 
 let attachShadow: MockInstance<(init: ShadowRootInit) => ShadowRoot>;
 
@@ -18,15 +17,17 @@ const load = async (): Promise<typeof import('./indicator')> => {
 
 const shadow = (): ShadowRoot => {
   const attached = attachShadow.mock.results[0];
+
   if (attached?.type !== 'return') {
     throw new Error('the overlay never attached a shadow root');
   }
+
   return attached.value;
 };
 
 const reducedMotion = (matches: boolean): void => {
   window.matchMedia = vi.fn((media: string) => {
-    return {
+    const result = {
       addEventListener: () => {
         return undefined;
       },
@@ -46,27 +47,8 @@ const reducedMotion = (matches: boolean): void => {
         return undefined;
       },
     };
+    return result;
   });
-};
-
-const elementAt = (rect: Partial<DOMRect>): Element => {
-  const element = document.createElement('div');
-  document.body.appendChild(element);
-  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
-    bottom: 0,
-    height: 0,
-    left: 0,
-    right: 0,
-    top: 0,
-    width: 0,
-    x: 0,
-    y: 0,
-    ...rect,
-    toJSON: () => {
-      return {};
-    },
-  });
-  return element;
 };
 
 beforeEach(() => {
@@ -74,102 +56,170 @@ beforeEach(() => {
     document.replaceChildren(document.createElement('html'));
     document.documentElement.appendChild(document.createElement('body'));
   }
+
   document.body.innerHTML = '';
-  for (const stale of document.querySelectorAll('#claude-firefox-indicator')) {
+
+  for (const stale of document.querySelectorAll('#claude-code-browser-bridge-indicator')) {
     stale.remove();
   }
+
   attachShadow = vi.spyOn(Element.prototype, 'attachShadow');
   reducedMotion(true);
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 describe('the overlay host', () => {
   it('is attached to the document element in a closed shadow root', async () => {
-    const { setBusy } = await load();
+    const { begin } = await load();
 
-    setBusy(true);
+    begin();
 
-    const host = document.documentElement.querySelector('#claude-firefox-indicator');
+    const host = document.documentElement.querySelector('#claude-code-browser-bridge-indicator');
     expect(host).not.toBeNull();
     expect(host?.shadowRoot).toBeNull();
     expect(attachShadow).toHaveBeenCalledWith({ mode: 'closed' });
   });
 
   it('is built without innerHTML, which AMO review flags', async () => {
-    const { setBusy } = await load();
+    const { begin } = await load();
 
-    setBusy(true);
+    begin();
 
-    expect(shadow().querySelector('style')).not.toBeNull();
-    expect(shadow().querySelector('.cursor')).not.toBeNull();
-    expect(shadow().querySelector('.glow')).not.toBeNull();
+    const styleElement = shadow().querySelector('style');
+    expect(styleElement).not.toBeNull();
+    const cursorElement = shadow().querySelector('.cursor');
+    expect(cursorElement).not.toBeNull();
+    const glowElement = shadow().querySelector('.glow');
+    expect(glowElement).not.toBeNull();
   });
 
   it('is built once and reused', async () => {
-    const { ripple, setBusy } = await load();
+    const {
+      begin,
+      end,
+      ripple,
+    } = await load();
 
-    setBusy(true);
-    setBusy(false);
+    begin();
+    end();
     ripple(0, 0);
 
     expect(attachShadow).toHaveBeenCalledOnce();
-    expect(document.querySelectorAll('#claude-firefox-indicator')).toHaveLength(1);
+    const elements = document.querySelectorAll('#claude-code-browser-bridge-indicator');
+    expect(elements).toHaveLength(1);
   });
 
   it('does nothing at all before there is a document to attach to', async () => {
-    const target = elementAt({});
     document.replaceChildren();
 
     const {
+      begin,
       pointAt,
       ripple,
-      setBusy,
     } = await load();
 
-    setBusy(true);
+    begin();
     ripple(1, 2);
-    await pointAt(target);
+
+    await pointAt({
+      x: 1,
+      y: 2,
+    });
 
     expect(attachShadow).not.toHaveBeenCalled();
   });
 });
 
-describe('setBusy', () => {
-  it('lights the edge glow while a command runs', async () => {
-    const { setBusy } = await load();
+const BOTH = ['.glow', '.cursor'];
 
-    setBusy(true);
+const partsShown = (): string[] => {
+  return BOTH
+    .filter((selector) => {
+      const found = shadow().querySelector(selector);
+      return found?.classList.contains('on') === true;
+    });
+};
 
-    expect(shadow().querySelector('.glow')?.classList.contains('on')).toBe(true);
+describe('prime', () => {
+  it('builds the overlay without showing it', async () => {
+    const { prime } = await load();
+
+    prime();
+
+    const shown = partsShown();
+    expect(shown).toEqual([]);
+  });
+});
+
+describe('begin and end', () => {
+  it('shows the border and the cursor for every command, one that never points included', async () => {
+    const { begin } = await load();
+
+    begin();
+
+    const shown = partsShown();
+    expect(shown).toEqual(BOTH);
+    const cursor = shadow().querySelector<HTMLElement>('.cursor');
+    const centre = `translate(${String(window.innerWidth / 2)}px, ${String(window.innerHeight / 2)}px)`;
+    expect(cursor?.style.transform).toBe(centre);
   });
 
-  it('puts the glow out and takes the cursor with it', async () => {
-    const { pointAt, setBusy } = await load();
-    await pointAt(elementAt({
-      height: 10,
-      width: 10,
-    }));
+  it('says who is acting and on what, without telling a screen reader about it on every page', async () => {
+    const { begin } = await load();
 
-    setBusy(false);
+    begin('Typing');
+    begin();
 
-    expect(shadow().querySelector('.glow')?.classList.contains('on')).toBe(false);
-    expect(shadow().querySelector('.cursor')?.classList.contains('on')).toBe(false);
+    expect(shadow().textContent).toContain('Claude Code is working here');
+    expect(shadow().textContent).toContain('Typing');
+    const host = document.querySelector('#claude-code-browser-bridge-indicator');
+    expect(host?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('outlasts a command too quick to be painted, then goes away', async () => {
+    vi.useFakeTimers();
+    const { begin, end } = await load();
+
+    begin();
+    end();
+    await vi.advanceTimersByTimeAsync(5000);
+    const shown = partsShown();
+    expect(shown).toEqual(BOTH);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const later = partsShown();
+    expect(later).toEqual([]);
+  });
+
+  it('stays up through a command that starts while the last one is fading', async () => {
+    vi.useFakeTimers();
+    const { begin, end } = await load();
+
+    begin();
+    end();
+    await vi.advanceTimersByTimeAsync(5000);
+    begin();
+    await vi.advanceTimersByTimeAsync(9000);
+
+    const shown = partsShown();
+    expect(shown).toEqual(BOTH);
   });
 });
 
 describe('pointAt', () => {
-  it('shows the cursor at the centre of the target', async () => {
+  const somewhere = {
+    x: 60,
+    y: 40,
+  };
+
+  it('puts the tip of the cursor on the point', async () => {
     const { pointAt } = await load();
 
-    await pointAt(elementAt({
-      height: 40,
-      left: 10,
-      top: 20,
-      width: 100,
-    }));
+    await pointAt(somewhere);
 
     const cursor = shadow().querySelector<HTMLElement>('.cursor');
     expect(cursor?.classList.contains('on')).toBe(true);
@@ -180,7 +230,18 @@ describe('pointAt', () => {
     vi.useFakeTimers();
     const { pointAt } = await load();
 
-    await expect(pointAt(elementAt({}))).resolves.toBeUndefined();
+    const pointAtResult = pointAt(somewhere);
+    await expect(pointAtResult).resolves.toBeUndefined();
+  });
+
+  it('returns at once in a hidden tab, where nobody sees the travel', async () => {
+    vi.useFakeTimers();
+    reducedMotion(false);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { pointAt } = await load();
+
+    const pointAtResult = pointAt(somewhere);
+    await expect(pointAtResult).resolves.toBeUndefined();
   });
 
   it('waits for the travel to finish so the user sees where it went', async () => {
@@ -190,13 +251,13 @@ describe('pointAt', () => {
     let arrived = false;
 
     const pending = (async (): Promise<void> => {
-      await pointAt(elementAt({}));
+      await pointAt(somewhere);
       arrived = true;
     })();
 
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(200);
     expect(arrived).toBe(false);
-    await vi.advanceTimersByTimeAsync(80);
+    await vi.advanceTimersByTimeAsync(40);
     await pending;
 
     expect(arrived).toBe(true);
@@ -211,9 +272,11 @@ describe('ripple', () => {
     ripple(60, 40);
 
     const dot = shadow().querySelector<HTMLElement>('.ripple');
-    expect(dot?.style.transform).toBe('translate(60px, 40px)');
+    expect(dot?.style.left).toBe('60px');
+    expect(dot?.style.top).toBe('40px');
 
     await vi.advanceTimersByTimeAsync(500);
-    expect(shadow().querySelector('.ripple')).toBeNull();
+    const rippleElement = shadow().querySelector('.ripple');
+    expect(rippleElement).toBeNull();
   });
 });

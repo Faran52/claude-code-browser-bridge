@@ -1,8 +1,6 @@
 // The page's own realm. Xray vision makes console, fetch and XHR in a content script the sandbox's copies.
 
-import { PAGE_BRIDGE } from '@lib/protocol';
-
-import type { PageEvent } from '@lib/protocol';
+import { PAGE_BRIDGE, type PageEvent } from '@lib/protocol';
 
 interface RequestState {
   at: number;
@@ -10,14 +8,16 @@ interface RequestState {
   url: string;
 }
 
-/**
- * Every value JavaScript has, which is what a console call accepts: not `JsonValue`, because the whole reason this
- * function exists is that a caller may pass a function, a symbol, a bigint or a cycle, and each of those needs its
- * own branch below. A closed union says that, where `unknown` only said "something".
- */
+// Not JsonValue: a page may log a function, a symbol, a bigint or a cycle, and each needs its own branch.
 export type Loggable = bigint | boolean | number | object | string | symbol | null | undefined;
 
-const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
+const LEVELS = [
+  'debug',
+  'error',
+  'info',
+  'log',
+  'warn',
+] as const;
 
 // '/' is "this window's origin" without naming it: location.origin is "null" in a sandboxed frame.
 const post = (event: PageEvent): void => {
@@ -28,34 +28,34 @@ const post = (event: PageEvent): void => {
 };
 
 const asText = (args: Loggable[]): string => {
-  return args.map((arg) => {
-    if (typeof arg === 'string') {
-      return arg;
-    }
-    // An Error stringifies to "{}", and console.error(err) is the line most worth reading.
-    if (arg instanceof Error) {
-      return String(arg);
-    }
-    // These stringify to nothing at all, or throw, and reach the model as a blank log line.
-    if (arg === undefined || typeof arg === 'function' || typeof arg === 'symbol' || typeof arg === 'bigint') {
-      return String(arg);
-    }
-    try {
-      return JSON.stringify(arg);
-    }
-    catch {
-      // All that is left is a circular structure, which has no useful text form.
-      return '[circular]';
-    }
-  }).join(' ');
+  return args
+    .map((arg) => {
+      if (typeof arg === 'string') {
+        return arg;
+      }
+
+      // An Error stringifies to "{}", and console.error(err) is the line most worth reading.
+      if (arg instanceof Error) {
+        return String(arg);
+      }
+
+      // These stringify to nothing at all, or throw, and reach the model as a blank log line.
+      if (arg === undefined || typeof arg === 'function' || typeof arg === 'symbol' || typeof arg === 'bigint') {
+        return String(arg);
+      }
+
+      try {
+        return JSON.stringify(arg);
+      }
+      catch {
+        // All that is left is a circular structure, which has no useful text form.
+        return '[circular]';
+      }
+    })
+    .join(' ');
 };
 
-/**
- * `globalThis.console`, not the bare `console`: this replaces the page's console methods so their calls can be
- * reported, which is the opposite of logging, and naming the global says the object is being patched deliberately.
- * `no-console` exists to catch a stray `console.log` left in shipped code, and it reads a bare `console` as exactly
- * that.
- */
+// `globalThis.console`, because `no-console` reads a bare `console` as a stray log, and this patches it.
 const captureConsole = (): void => {
   for (const level of LEVELS) {
     const original = globalThis.console[level].bind(globalThis.console);
@@ -69,6 +69,7 @@ const captureConsole = (): void => {
         },
         kind: 'console',
       });
+
       original(...args);
     };
   }
@@ -83,8 +84,10 @@ const captureFetch = (): void => {
     const started = Date.now();
 
     post({ kind: 'request-start' });
+
     try {
       const response = await originalFetch(request);
+
       post({
         entry: {
           at: started,
@@ -95,6 +98,7 @@ const captureFetch = (): void => {
         },
         kind: 'request-end',
       });
+
       return response;
     }
     catch (error) {
@@ -102,6 +106,7 @@ const captureFetch = (): void => {
         entry: null,
         kind: 'request-end',
       });
+
       throw error;
     }
   };
@@ -114,9 +119,11 @@ const captureXhr = (): void => {
 
   const stateOf = (xhr: XMLHttpRequest): RequestState => {
     const existing = states.get(xhr);
+
     if (existing !== undefined) {
       return existing;
     }
+
     const created: RequestState = {
       at: 0,
       method: '',
@@ -126,13 +133,11 @@ const captureXhr = (): void => {
     return created;
   };
 
-  // Read as properties, not method references: patching needs the originals held as values, and every call below
-  // supplies the receiver itself. Reflect.get types both as XMLHttpRequest's own members, so nothing is widened.
+  // Read as properties, because patching needs the originals as values and each call supplies its receiver.
   const originalOpen = Reflect.get(XMLHttpRequest.prototype, 'open');
   const originalSend = Reflect.get(XMLHttpRequest.prototype, 'send');
 
-  // The trailing three spelled out rather than collected: open() declares them, so naming them is what lets the
-  // call below pass them straight through. `async` defaults to what the two-argument overload already means.
+  // The last three are spelled out so they pass straight through; `async` defaults as the short overload does.
   XMLHttpRequest.prototype.open = function patchedOpen(
     this: XMLHttpRequest,
     method: string,
@@ -159,18 +164,20 @@ const captureXhr = (): void => {
     // Once per object: an XHR reused for a second request would report every earlier one again.
     if (!listening.has(this)) {
       listening.add(this);
-      this.addEventListener('loadend', () => {
-        post({
-          entry: {
-            at: state.at,
-            durationMs: Date.now() - state.at,
-            method: state.method,
-            status: this.status,
-            url: state.url,
-          },
-          kind: 'request-end',
+
+      this
+        .addEventListener('loadend', () => {
+          post({
+            entry: {
+              at: state.at,
+              durationMs: Date.now() - state.at,
+              method: state.method,
+              status: this.status,
+              url: state.url,
+            },
+            kind: 'request-end',
+          });
         });
-      });
     }
 
     // Before the call: a synchronous XHR completes inside send(), so a start posted after arrives behind its end.

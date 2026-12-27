@@ -2,45 +2,58 @@
 import {
   fieldOf,
   isPart,
+  type JsonObject,
+  type JsonValue,
   messageOf,
+  type Part,
+  type Result,
 } from '@lib/protocol';
-import { isToolName, parseTool } from '@lib/tools';
-
-import { createImageStore, writeGif } from './images';
-import { readFiles } from './uploads';
-
-import type {
-  JsonObject,
-  JsonValue,
-  Part,
-  Result,
-} from '@lib/protocol';
-import type {
-  ParsedTool,
-  ToolArgs,
-  ToolName,
+import {
+  isToolName,
+  type ParsedTool,
+  parseTool,
+  type ToolArgs,
+  type ToolName,
 } from '@lib/tools';
 
-// `extends JsonObject` for the index signature the MCP SDK's open result type needs: without one the handler's
-// return is rejected as too narrow, and the shape it wants is exactly a JSON object.
+import {
+  createImageStore,
+  gifFile,
+  writeGif,
+} from './images';
+import { readFiles } from './uploads';
+
+interface ImageBlock extends JsonObject {
+  data: string;
+  mimeType: string;
+  type: 'image';
+}
+
+interface TextBlock extends JsonObject {
+  text: string;
+  type: 'text';
+}
+
+// Extends JsonObject for the index signature the MCP SDK's open result type needs.
 export interface Content extends JsonObject {
-  content: ({
-    data: string;
-    mimeType: string;
-    type: 'image';
-  }
-  | { text: string;
-    type: 'text'; })[];
+  content: (ImageBlock
+    | TextBlock)[];
   isError?: boolean;
 }
 
 export type Submit = (tool: string, args: JsonValue) => Promise<Result>;
 
-type UploadCall = Extract<ParsedTool, { tool: 'file_upload' | 'upload_image' }>;
+interface UploadToolMatch {
+  tool: 'file_upload' | 'upload_image';
+}
+
+type UploadCall = Extract<ParsedTool, UploadToolMatch>;
 
 type Run = (tool: ToolName, args: JsonValue) => Promise<Result[]>;
 
 type Images = ReturnType<typeof createImageStore>;
+
+const MS_PER_SECOND = 1000;
 
 const MAX_WAIT_SECONDS = 10;
 
@@ -51,7 +64,7 @@ const sleep = (ms: number): Promise<void> => {
 };
 
 const refuse = (id: string, message: string): Result => {
-  return {
+  const result: Result = {
     error: {
       code: 'INVALID_ARGS',
       message,
@@ -59,6 +72,7 @@ const refuse = (id: string, message: string): Result => {
     id,
     ok: false,
   };
+  return result;
 };
 
 // Everything a tool returned, flattened into MCP content blocks.
@@ -72,18 +86,21 @@ export const toContent = (results: Result[]): Content => {
         text: `${result.error.code}: ${result.error.message}`,
         type: 'text',
       });
+
       failed = true;
       continue;
     }
+
     content.push(...parts(result.data));
   }
 
-  return failed
+  const outcome: Content = failed
     ? {
         content,
         isError: true,
       }
     : { content };
+  return outcome;
 };
 
 // `output` is Chrome's own field for the one-line summary a tool reports back.
@@ -95,27 +112,34 @@ const parts = (data: JsonValue): Content['content'] => {
   if (Array.isArray(data) && data.every(isPart)) {
     return data.map(toBlock);
   }
+
   if (typeof data === 'string') {
-    return [{
+    const items: Content['content'] = [{
       text: data,
       type: 'text',
     }];
+    return items;
   }
+
   const output = outputOf(data);
+
   if (typeof output === 'string') {
-    return [{
+    const items: Content['content'] = [{
       text: output,
       type: 'text',
     }];
+    return items;
   }
-  return [{
+
+  const result: Content['content'] = [{
     text: JSON.stringify(data, null, 2),
     type: 'text',
   }];
+  return result;
 };
 
 const toBlock = (part: Part): Content['content'][number] => {
-  return part.kind === 'image'
+  const value: Content['content'][number] = part.kind === 'image'
     ? {
         data: part.base64,
         mimeType: part.mimeType,
@@ -125,6 +149,7 @@ const toBlock = (part: Part): Content['content'][number] => {
         text: part.text,
         type: 'text',
       };
+  return value;
 };
 
 // A leader wires submit to its own queue; a follower posts to the leader's /call. The facade needs only the shape.
@@ -134,16 +159,20 @@ export const createFacade = (submit: Submit) => {
   // One tool call, resolved into however many wire commands it turns out to need.
   const run: Run = async (tool, args) => {
     const parsed = parseTool(tool, args);
+
     if (!parsed.ok) {
-      return [refuse(tool, parsed.issues)];
+      const items = [refuse(tool, parsed.issues)];
+      return items;
     }
+
     return await dispatch(parsed.call, images, submit, run);
   };
 
-  return {
+  const result = {
     run,
     submit,
   };
+  return result;
 };
 
 const dispatch = async (call: ParsedTool, images: Images, submit: Submit, run: Run): Promise<Result[]> => {
@@ -151,25 +180,60 @@ const dispatch = async (call: ParsedTool, images: Images, submit: Submit, run: R
     case 'browser_batch': {
       return await batch(call.args, run);
     }
+
     case 'navigate': {
       return await navigate(call.args, submit);
     }
+
     case 'computer': {
       return await computer(call.args, images, submit);
     }
+
     case 'file_upload':
+
     case 'upload_image': {
-      return [await upload(call, images, submit)];
+      const uploaded = await upload(call, images, submit);
+      const results: Result[] = [uploaded];
+      return results;
     }
+
     case 'gif_creator': {
-      // The frames and the encoder live in the extension; only the finished bytes land here.
-      const result = await submit('gif_creator', call.args);
-      return [call.args.action === 'export' ? writeGif(result, call.args.filename) : result];
+      const recorded = await recordGif(call.args, submit);
+      const results: Result[] = [recorded];
+      return results;
     }
+
     default: {
-      return [await submit(call.tool, call.args)];
+      const submitted = await submit(call.tool, call.args);
+      const results: Result[] = [submitted];
+      return results;
     }
   }
+};
+
+// The frames and the encoder live in the extension; only the finished bytes land here.
+const recordGif = async (args: ToolArgs<'gif_creator'>, submit: Submit): Promise<Result> => {
+  const result = await submit('gif_creator', args);
+
+  if (args.action !== 'export' || !result.ok) {
+    return result;
+  }
+
+  if (args.coordinate === undefined || args.download === true) {
+    return writeGif(result, args.filename);
+  }
+
+  const file = gifFile(result.data, args.filename);
+
+  if (file === undefined) {
+    return result;
+  }
+
+  return await submit('file_upload', {
+    coordinate: args.coordinate,
+    files: [file],
+    tabId: args.tabId,
+  });
 };
 
 const batch = async (args: ToolArgs<'browser_batch'>, run: Run): Promise<Result[]> => {
@@ -189,10 +253,12 @@ const batch = async (args: ToolArgs<'browser_batch'>, run: Run): Promise<Result[
 
     const results = await run(action.name, action.input);
     collected.push(...results);
+
     // Stops on the first error, so a batch never carries on acting against a page it misread.
-    if (results.some((result) => {
-      return !result.ok;
-    })) {
+    if (results
+      .some((result) => {
+        return !result.ok;
+      })) {
       return collected;
     }
   }
@@ -206,25 +272,32 @@ const firstTabId = (data: JsonValue): number | undefined => {
   if (!Array.isArray(tabIds)) {
     return undefined;
   }
-  return tabIds.find((id): id is number => {
-    return typeof id === 'number';
-  });
+
+  return tabIds
+    .find((id): id is number => {
+      return typeof id === 'number';
+    });
 };
 
 const navigate = async (args: ToolArgs<'navigate'>, submit: Submit): Promise<Result[]> => {
   if (args.tabId !== undefined) {
-    return [await submit('navigate', args)];
+    const submitted = await submit('navigate', args);
+    const results: Result[] = [submitted];
+    return results;
   }
 
   // Chrome resolves the tab here too, and appends the context so the caller holds the ids it needs next.
   const context = await submit('tabs_context_mcp', { createIfEmpty: true });
+
   if (!context.ok) {
-    return [context];
+    const results: Result[] = [context];
+    return results;
   }
 
   const tabId = firstTabId(context.data);
+
   if (tabId === undefined) {
-    return [{
+    const results: Result[] = [{
       error: {
         code: 'TAB_GONE',
         message: 'No tab available to navigate.',
@@ -232,34 +305,44 @@ const navigate = async (args: ToolArgs<'navigate'>, submit: Submit): Promise<Res
       id: 'navigate',
       ok: false,
     }];
+    return results;
   }
 
-  return [await submit('navigate', {
+  const nextSubmitted = await submit('navigate', {
     ...args,
     tabId,
-  }), context];
+  });
+  const result: Result[] = [nextSubmitted, context];
+  return result;
 };
 
 const computer = async (args: ToolArgs<'computer'>, images: Images, submit: Submit): Promise<Result[]> => {
   if (args.action === 'wait') {
     const duration = args.duration ?? 0;
+
     if (duration <= 0 || duration > MAX_WAIT_SECONDS) {
-      return [refuse('wait', 'Duration parameter is required and must be positive')];
+      const results: Result[] = [refuse('wait', 'Duration parameter is required and must be positive')];
+      return results;
     }
-    await sleep(Math.round(duration * 1000));
-    return [{
+
+    await sleep(Math.round(duration * MS_PER_SECOND));
+    const outcome: Result[] = [{
       data: { output: `Waited for ${String(duration)} second${duration === 1 ? '' : 's'}` },
       id: 'wait',
       ok: true,
     }];
+    return outcome;
   }
 
   const result = await submit('computer', args);
 
   if (result.ok && (args.action === 'screenshot' || args.action === 'zoom')) {
-    return [images.remember(result, args.save_to_disk === true)];
+    const results: Result[] = [images.remember(result, args.save_to_disk === true)];
+    return results;
   }
-  return [result];
+
+  const finalResults: Result[] = [result];
+  return finalResults;
 };
 
 const upload = async (call: UploadCall, images: Images, submit: Submit): Promise<Result> => {
@@ -276,6 +359,7 @@ const upload = async (call: UploadCall, images: Images, submit: Submit): Promise
     });
   }
   catch (error) {
-    return refuse(call.tool, messageOf(error));
+    const errorMessage = messageOf(error);
+    return refuse(call.tool, errorMessage);
   }
 };

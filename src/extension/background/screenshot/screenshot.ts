@@ -1,19 +1,20 @@
-import { CommandFailure, fieldOf } from '@lib/protocol';
+import {
+  CommandFailure,
+  fieldOf,
+  type Part,
+} from '@lib/protocol';
 
-import { sendToContent } from '../tabs';
+import { type IdentifiedTab, sendToContent } from '../tabs';
 
 import { fit } from './sizing';
-import { planStrips } from './stripPlan';
+import { type PageMetrics, planStrips } from './stripPlan';
 import { rememberViewport } from './viewportMap';
-
-import type { Part } from '@lib/protocol';
-import type { IdentifiedTab } from '../tabs';
-import type { PageMetrics } from './stripPlan';
 
 export interface CaptureOptions {
   fullPage?: boolean | undefined;
   // [x0, y0, x1, y1] in CSS pixels, already mapped out of screenshot space by the router.
   region?: number[] | undefined;
+  scale?: number | undefined;
 }
 
 interface Raw {
@@ -49,6 +50,7 @@ export const capture = async (
     active: true,
     windowId: tab.windowId,
   });
+
   if (!tab.active) {
     await browser.tabs.update(tab.id, { active: true });
   }
@@ -56,10 +58,11 @@ export const capture = async (
   try {
     const metrics = await readMetrics(sessionId, tab.id);
     await showIndicator(sessionId, tab.id, false);
+
     try {
       const raw = options.fullPage === true
         ? await stitch(sessionId, tab.id, tab.windowId, metrics)
-        : { dataUrl: await shoot(tab.windowId, metrics.devicePixelRatio) };
+        : await shoot(tab.windowId, metrics.devicePixelRatio);
 
       return await encode(tab.id, raw, metrics, options);
     }
@@ -75,11 +78,13 @@ export const capture = async (
 };
 
 // Stated, not defaulted: every offset and region below is measured against the ratio the page reported.
-const shoot = async (windowId: number, ratio: number): Promise<string> => {
-  return await browser.tabs.captureVisibleTab(windowId, {
+const shoot = async (windowId: number, ratio: number): Promise<Raw> => {
+  const dataUrl = await browser.tabs.captureVisibleTab(windowId, {
     format: 'png',
     scale: ratio,
   });
+  const raw: Raw = { dataUrl };
+  return raw;
 };
 
 // Best effort on both edges: a page that cannot answer is still a page worth photographing.
@@ -106,36 +111,45 @@ const encode = async (
   options: CaptureOptions,
 ): Promise<Part[]> => {
   const { region } = options;
-  const bitmap = await createImageBitmap(await (await fetch(raw.dataUrl)).blob());
+  const response = await fetch(raw.dataUrl);
+  const blob = await response.blob();
+  const bitmap = await createImageBitmap(blob);
   const ratio = metrics.devicePixelRatio;
 
   // A region arrives in CSS pixels; the bitmap is in device pixels.
-  const [x0 = 0, y0 = 0, x1 = bitmap.width / ratio, y1 = bitmap.height / ratio] = region ?? [];
-  const source = clamp(
-    region === undefined
-      ? {
-          height: bitmap.height,
-          width: bitmap.width,
-          x: 0,
-          y: 0,
-        }
-      : {
-          height: (y1 - y0) * ratio,
-          width: (x1 - x0) * ratio,
-          x: x0 * ratio,
-          y: y0 * ratio,
-        },
-    bitmap,
-  );
+  const [
+    x0 = 0,
+    y0 = 0,
+    x1 = bitmap.width / ratio,
+    y1 = bitmap.height / ratio,
+  ] = region ?? [];
+  const wanted = region === undefined
+    ? {
+        height: bitmap.height,
+        width: bitmap.width,
+        x: 0,
+        y: 0,
+      }
+    : {
+        height: (y1 - y0) * ratio,
+        width: (x1 - x0) * ratio,
+        x: x0 * ratio,
+        y: y0 * ratio,
+      };
+  const source = clamp(wanted, bitmap);
 
   if (source.width <= 0 || source.height <= 0) {
     bitmap.close();
     throw new CommandFailure('INVALID_ARGS', 'Region has no area.');
   }
 
-  const [width, height] = fit(Math.round(source.width), Math.round(source.height));
+  const [fullWidth, fullHeight] = fit(Math.round(source.width), Math.round(source.height));
+  const scale = options.scale ?? 1;
+  const width = Math.max(1, Math.round(fullWidth * scale));
+  const height = Math.max(1, Math.round(fullHeight * scale));
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext('2d');
+
   if (context === null) {
     bitmap.close();
     throw new CommandFailure('SCRIPT_ERROR', 'Could not get a 2d context to encode the screenshot.');
@@ -147,20 +161,26 @@ const encode = async (
   const base64 = await toJpeg(canvas);
 
   // Only a plain viewport capture is a picture the page showed at once, so only it defines a clickable space.
-  if (region === undefined && options.fullPage !== true) {
+  const isClickable = region === undefined && options.fullPage !== true;
+
+  // The full size, not the shrunk one, so that coordinates mean the same at every scale.
+  if (isClickable) {
     await rememberViewport(tabId, {
-      screenshotHeight: height,
-      screenshotWidth: width,
+      screenshotHeight: fullHeight,
+      screenshotWidth: fullWidth,
       viewportHeight: metrics.viewportHeight,
       viewportWidth: metrics.viewportWidth,
     });
   }
 
   const cropped = raw.truncated === true ? ', truncated: the page is taller than 20 screens' : '';
+  const frame = isClickable && scale < 1
+    ? `, shrunk: coordinates use the full ${String(fullWidth)}x${String(fullHeight)} frame`
+    : '';
   const parts: Part[] = [
     {
       kind: 'text',
-      text: `Screenshot ${String(width)}x${String(height)}${cropped}`,
+      text: `Screenshot ${String(width)}x${String(height)}${cropped}${frame}`,
     },
     {
       base64,
@@ -175,29 +195,34 @@ const encode = async (
 const clamp = (source: Source, bitmap: ImageBitmap): Source => {
   const x = Math.min(Math.max(source.x, 0), bitmap.width);
   const y = Math.min(Math.max(source.y, 0), bitmap.height);
-  return {
+  const result: Source = {
     height: Math.min(source.height, bitmap.height - y),
     width: Math.min(source.width, bitmap.width - x),
     x,
     y,
   };
+  return result;
 };
 
 // Steps the quality down until it fits, exactly as Chrome does, rather than failing outright.
 const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
   let quality = INITIAL_QUALITY;
-  let encoded = await blobToBase64(await canvas.convertToBlob({
+  const blob = await canvas.convertToBlob({
     quality,
     type: 'image/jpeg',
-  }));
+  });
+  let encoded = await blobToBase64(blob);
 
   while (encoded.length > MAX_BASE64_CHARS && quality > MIN_QUALITY) {
     quality -= QUALITY_STEP;
-    encoded = await blobToBase64(await canvas.convertToBlob({
+
+    const nextBlob = await canvas.convertToBlob({
       quality,
       type: 'image/jpeg',
-    }));
+    });
+    encoded = await blobToBase64(nextBlob);
   }
+
   return encoded;
 };
 
@@ -210,11 +235,12 @@ const stitch = async (
   const plan = planStrips(metrics);
 
   if (plan.offsets.length <= 1) {
-    return { dataUrl: await shoot(windowId, metrics.devicePixelRatio) };
+    return await shoot(windowId, metrics.devicePixelRatio);
   }
 
   const canvas = new OffscreenCanvas(plan.canvasWidth, plan.canvasHeight);
   const ctx = canvas.getContext('2d');
+
   if (ctx === null) {
     throw new CommandFailure('SCRIPT_ERROR', 'Could not get a 2d context to stitch the screenshot.');
   }
@@ -223,8 +249,10 @@ const stitch = async (
     for (const offset of plan.offsets) {
       // Draw where the page reached: the browser clamps the last scroll, and the asked-for offset duplicates a band.
       const reached = await scrollTo(sessionId, tabId, offset);
-      const dataUrl = await shoot(windowId, metrics.devicePixelRatio);
-      const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const { dataUrl } = await shoot(windowId, metrics.devicePixelRatio);
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
       ctx.drawImage(bitmap, 0, reached * metrics.devicePixelRatio);
       bitmap.close();
     }
@@ -233,10 +261,13 @@ const stitch = async (
     await restore(sessionId, tabId, metrics.scrollY);
   }
 
-  return {
-    dataUrl: await blobToDataUrl(await canvas.convertToBlob({ type: 'image/png' })),
+  const nextBlob = await canvas.convertToBlob({ type: 'image/png' });
+  const nextDataUrl = await blobToDataUrl(nextBlob);
+  const result: Raw = {
+    dataUrl: nextDataUrl,
     ...plan.truncated ? { truncated: true } : {},
   };
+  return result;
 };
 
 const METRIC_FIELDS: (keyof PageMetrics)[] = [
@@ -251,9 +282,11 @@ const isMetrics = (value: unknown): value is PageMetrics => {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  return METRIC_FIELDS.every((field) => {
-    return typeof Reflect.get(value, field) === 'number';
-  });
+
+  return METRIC_FIELDS
+    .every((field) => {
+      return typeof Reflect.get(value, field) === 'number';
+    });
 };
 
 // Absolute, and internal: the page answers with where it actually landed, which is what gets drawn.
@@ -293,18 +326,23 @@ export const readMetrics = async (sessionId: string, tabId: number): Promise<Pag
     || metrics.viewportHeight <= 0 || metrics.viewportWidth <= 0 || metrics.devicePixelRatio <= 0) {
     throw new CommandFailure('SCRIPT_ERROR', 'Page reported no usable viewport to capture.');
   }
+
   return metrics;
 };
 
 const blobToBase64 = async (blob: Blob): Promise<string> => {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
   let binary = '';
+
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
+
   return btoa(binary);
 };
 
 const blobToDataUrl = async (blob: Blob): Promise<string> => {
-  return `data:image/png;base64,${await blobToBase64(blob)}`;
+  const base64 = await blobToBase64(blob);
+  return `data:image/png;base64,${base64}`;
 };

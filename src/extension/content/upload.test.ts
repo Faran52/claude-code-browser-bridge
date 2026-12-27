@@ -13,6 +13,10 @@ import { present } from '@mocks/present';
 import { readPage, resetRefs } from './accessibilityTree';
 import { upload } from './upload';
 
+interface DragInit {
+  dataTransfer?: DataTransfer;
+}
+
 const FILE = {
   base64: btoa('hello'),
   mimeType: 'text/plain',
@@ -27,16 +31,20 @@ const refFor = (selector: string): string => {
   readPage(document);
   const element = present(document.querySelector(selector));
   const marker = element.getAttribute('data-marker');
-  const line = readPage(document).pageContent.split('\n').find((entry) => {
-    return entry.includes(marker ?? '');
-  });
-  return present(present(/(ref_\d+)/.exec(line ?? ''))[1]);
+  const line = readPage(document).pageContent
+    .split('\n')
+    .find((entry) => {
+      return entry.includes(marker ?? '');
+    });
+  const execution = /(ref_\d+)/.exec(line ?? '');
+  return present(present(execution)[1]);
 };
 
 beforeEach(() => {
   resetRefs();
+
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
-    return {
+    const rect: DOMRect = {
       bottom: 20,
       height: 20,
       left: 0,
@@ -49,6 +57,7 @@ beforeEach(() => {
         return {};
       },
     };
+    return rect;
   };
 });
 
@@ -57,10 +66,14 @@ describe('upload', () => {
     render('<input type="file" aria-label="marker-a" data-marker="marker-a">');
     const input = present(document.querySelector('input'));
     const events: string[] = [];
-    for (const name of ['input', 'change']) {
-      input.addEventListener(name, () => {
-        events.push(name);
-      });
+
+    const items = ['input', 'change'];
+
+    for (const name of items) {
+      input
+        .addEventListener(name, () => {
+          events.push(name);
+        });
     }
 
     const result = upload({
@@ -75,12 +88,14 @@ describe('upload', () => {
 
   it('carries the mime type through', () => {
     render('<input type="file" aria-label="marker-b" data-marker="marker-b">');
+
     upload({
       files: [FILE],
       ref: refFor('input'),
     });
 
-    expect((present(document.querySelector('input'))).files?.[0]?.type).toBe('text/plain');
+    const inputElement = document.querySelector('input');
+    expect((present(inputElement)).files?.[0]?.type).toBe('text/plain');
   });
 
   it('uploads several files at once', () => {
@@ -98,6 +113,7 @@ describe('upload', () => {
 
   it('refuses an element that is not a file input', () => {
     render('<button aria-label="marker-d" data-marker="marker-d">Upload</button>');
+
     expect(() => {
       return upload({
         files: [FILE],
@@ -108,6 +124,7 @@ describe('upload', () => {
 
   it('refuses a text input', () => {
     render('<input type="text" aria-label="marker-e" data-marker="marker-e">');
+
     expect(() => {
       return upload({
         files: [FILE],
@@ -120,11 +137,12 @@ describe('upload', () => {
     class CarriesDataTransfer extends Event {
       readonly dataTransfer: DataTransfer | null;
 
-      constructor(type: string, init: { dataTransfer?: DataTransfer } = {}) {
+      constructor(type: string, init: DragInit = {}) {
         super(type, {
           bubbles: true,
           cancelable: true,
         });
+
         this.dataTransfer = init.dataTransfer ?? null;
       }
     }
@@ -132,16 +150,25 @@ describe('upload', () => {
 
     render('<div id="zone">Drop here</div>');
     const zone = present(document.querySelector('#zone'));
+
     document.elementFromPoint = (): Element => {
       return zone;
     };
 
     const seen: string[] = [];
-    for (const name of ['dragenter', 'dragover', 'drop']) {
-      zone.addEventListener(name, (event) => {
-        seen.push(name);
-        expect(event instanceof DragEvent && event.dataTransfer?.files).toHaveLength(1);
-      });
+
+    const items = [
+      'dragenter',
+      'dragover',
+      'drop',
+    ];
+
+    for (const name of items) {
+      zone
+        .addEventListener(name, (event) => {
+          seen.push(name);
+          expect(event instanceof DragEvent && event.dataTransfer?.files).toHaveLength(1);
+        });
     }
 
     const result = upload({
@@ -150,7 +177,12 @@ describe('upload', () => {
     });
 
     expect(result).toMatchObject({ dropped: 1 });
-    expect(seen).toEqual(['dragenter', 'dragover', 'drop']);
+
+    expect(seen).toEqual([
+      'dragenter',
+      'dragover',
+      'drop',
+    ]);
   });
 
   it('refuses to guess when given neither a ref nor a coordinate', () => {
@@ -161,12 +193,15 @@ describe('upload', () => {
 
   it('decodes the bytes rather than passing base64 through', async () => {
     render('<input type="file" aria-label="marker-f" data-marker="marker-f">');
+
     upload({
       files: [FILE],
       ref: refFor('input'),
     });
 
-    const stored = present(present((present(document.querySelector('input'))).files)[0]);
-    expect(await stored.text()).toBe('hello');
+    const inputElement = document.querySelector('input');
+    const stored = present(present((present(inputElement)).files)[0]);
+    const textResult = await stored.text();
+    expect(textResult).toBe('hello');
   });
 });

@@ -1,6 +1,6 @@
 import { resetRefs } from './accessibilityTree';
 import { respond } from './dispatch';
-import { setBusy } from './indicator';
+import { prime } from './indicator';
 import { installObservers } from './observers';
 
 import type { ContentResponse } from '@lib/protocol';
@@ -19,5 +19,5 @@ browser.runtime.onMessage.addListener((message: ContentRequest): Promise<Content
 
 // Prime the overlay in the top frame at load; a sub-frame builds one only if a command reaches it.
 if (window.top === window) {
-  setBusy(false);
+  prime();
 }

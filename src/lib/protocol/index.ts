@@ -9,6 +9,7 @@ export type {
   PermissionPromptResult,
 } from './messages';
 export {
+  CONNECT_NOW,
   PAGE_BRIDGE,
   PERMISSION_PROMPT_RESULT,
 } from './messages';
@@ -36,6 +37,7 @@ export {
   isJsonObject,
   isPart,
   isResult,
+  MAX_PORT,
   messageOf,
   ok,
 } from './protocol';

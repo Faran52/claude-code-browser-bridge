@@ -6,12 +6,13 @@ import {
   it,
 } from 'vitest';
 
-import { PAGE_BRIDGE } from '@lib/protocol';
+import {
+  type JsonValue,
+  PAGE_BRIDGE,
+  type PageMessage,
+} from '@lib/protocol';
 
-import { installPageObservers } from './pageObservers';
-
-import type { JsonValue, PageMessage } from '@lib/protocol';
-import type { Loggable } from './pageObservers';
+import { installPageObservers, type Loggable } from './pageObservers';
 
 const posted: PageMessage[] = [];
 
@@ -27,27 +28,37 @@ const record = (message: JsonValue): void => {
 
 const passedThrough: string[] = [];
 
-const LEVELS = ['debug', 'error', 'info', 'log', 'warn'] as const;
+const LEVELS = [
+  'debug',
+  'error',
+  'info',
+  'log',
+  'warn',
+] as const;
 
 const noContent = (input: RequestInfo | URL): Promise<Response> => {
-  return Promise.resolve(new Response(null, {
+  const response = new Response(null, {
     status: 204,
     statusText: new Request(input).url,
-  }));
+  });
+  return Promise.resolve(response);
 };
 
 let respond: (input: RequestInfo | URL) => Promise<Response> = noContent;
 
 const kinds = (): string[] => {
-  return posted.map((message) => {
-    return message.kind;
-  });
+  return posted
+    .map((message) => {
+      return message.kind;
+    });
 };
 
 const entries = (): JsonValue[] => {
-  return posted.flatMap((message) => {
-    return 'entry' in message ? [message.entry] : [];
-  });
+  return posted
+    .flatMap((message) => {
+      const value = 'entry' in message ? [message.entry] : [];
+      return value;
+    });
 };
 
 const onInstall: PageMessage[] = [];
@@ -58,15 +69,19 @@ beforeAll(() => {
       passedThrough.push(`${level}:${typeof args[0] === 'string' ? args[0] : JSON.stringify(args[0])}`);
     };
   }
+
   window.fetch = (input: RequestInfo | URL): Promise<Response> => {
     return respond(input);
   };
+
   XMLHttpRequest.prototype.open = (): void => {
     return undefined;
   };
+
   XMLHttpRequest.prototype.send = (): void => {
     return undefined;
   };
+
   window.postMessage = record;
 
   installPageObservers();
@@ -94,20 +109,26 @@ describe('console capture', () => {
       globalThis.console[level](`marker-${level}`);
     }
 
-    expect(entries()).toMatchObject(LEVELS.map((level) => {
-      return {
-        at: expect.any(Number) as number,
-        level,
-        text: `marker-${level}`,
-      };
-    }));
+    const nextEntries = entries();
+
+    expect(nextEntries).toMatchObject(LEVELS
+      .map((level) => {
+        const result = {
+          at: expect.any(Number) as number,
+          level,
+          text: `marker-${level}`,
+        };
+        return result;
+      }));
+
     expect(passedThrough).toContain('warn:marker-warn');
   });
 
   it('joins several arguments, serialising the ones that are not strings', () => {
     globalThis.console.log('joined-args', { a: 1 }, 42, null);
 
-    expect(entries()).toMatchObject([{ text: 'joined-args {"a":1} 42 null' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ text: 'joined-args {"a":1} 42 null' }]);
   });
 
   it('names a circular value rather than describing it as an object', () => {
@@ -116,19 +137,22 @@ describe('console capture', () => {
 
     globalThis.console.log('unserialisable', circular);
 
-    expect(entries()).toMatchObject([{ text: 'unserialisable [circular]' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ text: 'unserialisable [circular]' }]);
   });
 
   it('reports the error itself, which JSON would flatten to an empty object', () => {
     globalThis.console.error(new TypeError('cannot read x of undefined'));
 
-    expect(entries()).toMatchObject([{ text: 'TypeError: cannot read x of undefined' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ text: 'TypeError: cannot read x of undefined' }]);
   });
 
   it('spells out the values JSON drops entirely, rather than logging a blank line', () => {
     globalThis.console.log('dropped', undefined, 9n, Symbol('tag'));
 
-    expect(entries()).toMatchObject([{ text: 'dropped undefined 9 Symbol(tag)' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ text: 'dropped undefined 9 Symbol(tag)' }]);
   });
 });
 
@@ -136,8 +160,12 @@ describe('fetch capture', () => {
   it('reads the method off a Request rather than off an absent init', async () => {
     await window.fetch(new Request('https://example.test/api/orders', { method: 'POST' }));
 
-    expect(kinds()).toEqual(['request-start', 'request-end']);
-    expect(entries()).toMatchObject([
+    const nextKinds = kinds();
+    expect(nextKinds).toEqual(['request-start', 'request-end']);
+
+    const nextEntries = entries();
+
+    expect(nextEntries).toMatchObject([
       {
         durationMs: expect.any(Number) as number,
         method: 'POST',
@@ -150,7 +178,9 @@ describe('fetch capture', () => {
   it('resolves a URL object, which has no .url to read', async () => {
     await window.fetch(new URL('https://example.test/api/from-url'));
 
-    expect(entries()).toMatchObject([{
+    const nextEntries = entries();
+
+    expect(nextEntries).toMatchObject([{
       method: 'GET',
       url: 'https://example.test/api/from-url',
     }]);
@@ -159,18 +189,23 @@ describe('fetch capture', () => {
   it('takes the method from init when the caller passes one', async () => {
     await window.fetch('https://example.test/api/init-method', { method: 'DELETE' });
 
-    expect(entries()).toMatchObject([{ method: 'DELETE' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ method: 'DELETE' }]);
   });
 
   it('ends a failed request without an entry, and rethrows', async () => {
     respond = () => {
-      return Promise.reject(new Error('offline'));
+      const error = new Error('offline');
+      return Promise.reject(error);
     };
 
-    await expect(window.fetch('https://example.test/api/broken')).rejects.toThrow('offline');
+    const response = window.fetch('https://example.test/api/broken');
+    await expect(response).rejects.toThrow('offline');
 
-    expect(kinds()).toEqual(['request-start', 'request-end']);
-    expect(entries()).toEqual([null]);
+    const nextKinds = kinds();
+    expect(nextKinds).toEqual(['request-start', 'request-end']);
+    const nextEntries = entries();
+    expect(nextEntries).toEqual([null]);
   });
 });
 
@@ -182,8 +217,12 @@ describe('XMLHttpRequest capture', () => {
     request.send();
     request.dispatchEvent(new Event('loadend'));
 
-    expect(kinds()).toEqual(['request-start', 'request-end']);
-    expect(entries()).toMatchObject([
+    const nextKinds = kinds();
+    expect(nextKinds).toEqual(['request-start', 'request-end']);
+
+    const nextEntries = entries();
+
+    expect(nextEntries).toMatchObject([
       {
         method: 'PUT',
         status: 0,
@@ -199,7 +238,8 @@ describe('XMLHttpRequest capture', () => {
     request.send();
     request.dispatchEvent(new Event('loadend'));
 
-    expect(entries()).toMatchObject([{ url: 'https://example.test/api/url-object' }]);
+    const nextEntries = entries();
+    expect(nextEntries).toMatchObject([{ url: 'https://example.test/api/url-object' }]);
   });
 
   it('counts nothing for a request that is opened and never sent', () => {
@@ -221,8 +261,18 @@ describe('XMLHttpRequest capture', () => {
     request.send();
     request.dispatchEvent(new Event('loadend'));
 
-    expect(kinds()).toEqual(['request-start', 'request-end', 'request-start', 'request-end']);
-    expect(entries()).toMatchObject([
+    const nextKinds = kinds();
+
+    expect(nextKinds).toEqual([
+      'request-start',
+      'request-end',
+      'request-start',
+      'request-end',
+    ]);
+
+    const nextEntries = entries();
+
+    expect(nextEntries).toMatchObject([
       {
         method: 'GET',
         url: 'https://example.test/api/first',

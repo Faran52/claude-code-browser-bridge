@@ -6,26 +6,27 @@ import {
   vi,
 } from 'vitest';
 
-import { isJsonObject } from '@lib/protocol';
+import {
+  isJsonObject,
+  type JsonValue,
+  type Part,
+  type Result,
+} from '@lib/protocol';
 
 import { runDemo } from './demo';
 
-import type {
-  JsonValue,
-  Part,
-  Result,
-} from '@lib/protocol';
 import type { ToolName } from '@lib/tools';
 
 let said: string[];
 let calls: ToolName[];
 
 const ok = (data: JsonValue): Result[] => {
-  return [{
+  const results: Result[] = [{
     data,
     id: 'x',
     ok: true,
   }];
+  return results;
 };
 
 const opened = (data: JsonValue): Result[] => {
@@ -37,13 +38,14 @@ const opened = (data: JsonValue): Result[] => {
 };
 
 const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<typeof runDemo>[0] => {
-  return {
+  const result: Parameters<typeof runDemo>[0] = {
     connected: () => {
       return connected;
     },
     run: (tool) => {
       calls.push(tool);
-      return Promise.resolve(run(tool));
+      const results = run(tool);
+      return Promise.resolve(results);
     },
     say: (line) => {
       said.push(line);
@@ -52,6 +54,7 @@ const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<t
       return Promise.resolve();
     },
   };
+  return result;
 };
 
 beforeEach(() => {
@@ -66,8 +69,16 @@ describe('runDemo', () => {
     }));
 
     expect(code).toBe(0);
-    expect(calls).toEqual(['tabs_context_mcp', 'navigate', 'read_page', 'computer']);
-    expect(said.join('\n')).toContain('All four steps completed');
+
+    expect(calls).toEqual([
+      'tabs_context_mcp',
+      'navigate',
+      'read_page',
+      'computer',
+    ]);
+
+    const text = said.join('\n');
+    expect(text).toContain('All four steps completed');
   });
 
   it('says what each step should look like, so a reviewer knows what to watch', async () => {
@@ -83,7 +94,7 @@ describe('runDemo', () => {
   it('stops at the first failure and names the usual cause', async () => {
     const code = await runDemo(deps((tool) => {
       if (tool === 'navigate') {
-        return [{
+        const items: Result[] = [{
           error: {
             code: 'PERMISSION_REQUIRED',
             message: 'not allowed',
@@ -91,13 +102,16 @@ describe('runDemo', () => {
           id: 'x',
           ok: false,
         }];
+        return items;
       }
+
       return tool === 'tabs_context_mcp' ? opened({}) : ok({ output: 'done' });
     }));
 
     expect(code).toBe(1);
     expect(calls).toEqual(['tabs_context_mcp', 'navigate']);
-    expect(said.join('\n')).toContain('press Allow');
+    const text = said.join('\n');
+    expect(text).toContain('press Allow');
   });
 
   it('names an image rather than printing a megabyte of base64', async () => {
@@ -112,6 +126,7 @@ describe('runDemo', () => {
         mimeType: 'image/jpeg',
       },
     ];
+
     await runDemo(deps(() => {
       return ok(parts);
     }));
@@ -126,7 +141,8 @@ describe('runDemo', () => {
       return ok({ tabIds: [7] });
     }));
 
-    expect(said.join('\n')).toContain('tabIds');
+    const text = said.join('\n');
+    expect(text).toContain('tabIds');
   });
 
   it('truncates a long summary rather than flooding the terminal', async () => {
@@ -134,9 +150,11 @@ describe('runDemo', () => {
       return ok({ output: 'x'.repeat(5000) });
     }));
 
-    expect(said.every((line) => {
-      return line.length < 400;
-    })).toBe(true);
+    const everyResult = said
+      .every((line) => {
+        return line.length < 400;
+      });
+    expect(everyResult).toBe(true);
   });
 
   it('gives up on a browser that never attaches, pointing at the popup', async () => {
@@ -148,7 +166,8 @@ describe('runDemo', () => {
 
     expect(code).toBe(1);
     expect(calls).toEqual([]);
-    expect(said.join('\n')).toContain('names whichever setup step is still outstanding');
+    const text = said.join('\n');
+    expect(text).toContain('names whichever setup step is still outstanding');
   });
 });
 
@@ -158,7 +177,8 @@ describe('a result with no payload at all', () => {
       return ok(null);
     }));
 
-    expect(said.join('\n')).toContain('null');
+    const text = said.join('\n');
+    expect(text).toContain('null');
   });
 });
 
@@ -170,12 +190,13 @@ describe('an opening step that names no tab', () => {
 
     expect(code).toBe(1);
     expect(calls).toEqual(['tabs_context_mcp']);
-    expect(said.join('\n')).toContain('nothing to run the rest of the script against');
+    const text = said.join('\n');
+    expect(text).toContain('nothing to run the rest of the script against');
   });
 
   it('says the same when the opening step failed outright', async () => {
     const code = await runDemo(deps(() => {
-      return [{
+      const items: Result[] = [{
         error: {
           code: 'EXTENSION_UNREACHABLE',
           message: 'gone',
@@ -183,9 +204,11 @@ describe('an opening step that names no tab', () => {
         id: 'x',
         ok: false,
       }];
+      return items;
     }));
 
     expect(code).toBe(1);
-    expect(said.join('\n')).toContain('nothing to run the rest of the script against');
+    const text = said.join('\n');
+    expect(text).toContain('nothing to run the rest of the script against');
   });
 });
