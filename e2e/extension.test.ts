@@ -45,17 +45,7 @@ let home: string;
 let port: number;
 let tabId: number;
 
-const listen = async (): Promise<number> => {
-  const server = createServer((_request, response) => {
-    response.writeHead(200, { 'Content-Type': 'text/html' });
-    response.end(site);
-  });
-  servers.push(server);
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
-  });
-
+const portOf = (server: Server): number => {
   const address = server.address();
 
   if (address === null || typeof address === 'string') {
@@ -65,12 +55,32 @@ const listen = async (): Promise<number> => {
   return address.port;
 };
 
-const freePort = async (): Promise<number> => {
-  const found = await listen();
+const serveSite = async (): Promise<Server> => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.end(site);
+  });
 
-  servers
-    .pop()
-    ?.close();
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  return server;
+};
+
+const listen = async (): Promise<number> => {
+  const server = await serveSite();
+  servers.push(server);
+  return portOf(server);
+};
+
+const freePort = async (): Promise<number> => {
+  const server = await serveSite();
+  const found = portOf(server);
+
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
 
   return found;
 };
@@ -121,16 +131,9 @@ beforeAll(async () => {
   home = mkdtempSync(join(tempRoot, 'browser-bridge-firefox-'));
   mkdirSync(join(home, 'profile'));
 
-  const [
-    bridgePort,
-    driverPort,
-    sitePort,
-  ] = await Promise.all([
-    freePort(),
-    freePort(),
-    listen(),
-  ]);
-  port = sitePort;
+  port = await listen();
+  const bridgePort = await freePort();
+  const driverPort = await freePort();
 
   await client.connect(new StdioClientTransport({
     args: ['dist-server/index.js'],

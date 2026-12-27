@@ -6,8 +6,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['e2e/**/*.test.ts'],
-    // One browser runs through every step in order, so a failed step would only fail the rest.
-    bail: 1,
     testTimeout: 60_000,
   },
 });
