@@ -1,14 +1,15 @@
 // Firefox spawns this only for the extension ID in allowed_extensions, so reaching it is proof of identity.
 
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { DEFAULT_PORT } from '@lib/protocol';
 
+import { stateDir } from '../server/stateDir';
+
 import { decode, encode } from './framing';
 
-const dir = join(homedir(), '.claude-code-browser-bridge');
+const dir = stateDir();
 
 const read = (name: string): string | null => {
   try {

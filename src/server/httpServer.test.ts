@@ -209,7 +209,6 @@ describe('command round trip', () => {
 
     expect(command.tool).toBe('browser_tabs');
     expect(buffer).toContain('retry:');
-    expect(buffer).toMatch(/^id: 1$/m);
 
     await fetch(`${base}/result`, {
       body: JSON.stringify({
@@ -475,34 +474,10 @@ describe('two streams at once', () => {
 });
 
 describe('resume', () => {
-  it('replays only what the client has not already seen', async () => {
-    const first = queue.submit('session-1', 'browser_snapshot', {}, 5000);
-    const second = queue.submit('session-1', 'browser_tabs', {}, 5000);
-
-    const stream = await openEvents({ 'Last-Event-ID': '1' });
-    const command = await stream.nextCommand();
-
-    expect(command.tool).toBe('browser_tabs');
-
-    await postResult({
-      data: [],
-      id: command.id,
-      ok: true,
-    });
-
-    await expect(second).resolves.toMatchObject({ ok: true });
-    const nextHealth = await health();
-    expect(nextHealth).toMatchObject({ depth: 1 });
-    await stream.close();
-
-    queue.drain();
-    await expect(first).resolves.toMatchObject({ error: { code: 'EXTENSION_UNREACHABLE' } });
-  });
-
-  it('replays everything when the Last-Event-ID makes no sense', async () => {
+  it('sends what is waiting to a browser that last heard from an earlier server', async () => {
     const pending = queue.submit('session-1', 'browser_snapshot', {}, 5000);
 
-    const stream = await openEvents({ 'Last-Event-ID': 'not-a-number' });
+    const stream = await openEvents({ 'Last-Event-ID': '50' });
     const command = await stream.nextCommand();
 
     expect(command.tool).toBe('browser_snapshot');

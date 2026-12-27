@@ -26,7 +26,7 @@ export default defineConfig(({ mode }): UserConfig => {
   if (mode === 'server' || mode === 'broker') {
     const isBroker = mode === 'broker';
 
-    const result: UserConfig = {
+    const nodeConfig: UserConfig = {
       ...shared,
       // public/ holds the extension manifest and managed schema; the server has no use for either.
       publicDir: false,
@@ -47,11 +47,11 @@ export default defineConfig(({ mode }): UserConfig => {
         },
       },
     };
-    return result;
+    return nodeConfig;
   }
 
   if (mode === 'options') {
-    const result2: UserConfig = {
+    const optionsConfig: UserConfig = {
       ...shared,
       // The manifest references options.html at the archive root.
       root: `${root}src/extension/options`,
@@ -72,10 +72,10 @@ export default defineConfig(({ mode }): UserConfig => {
         },
       },
     };
-    return result2;
+    return optionsConfig;
   }
 
-  const result3: UserConfig = {
+  const scriptConfig: UserConfig = {
     ...shared,
     build: {
       outDir: 'dist',
@@ -91,5 +91,5 @@ export default defineConfig(({ mode }): UserConfig => {
       },
     },
   };
-  return result3;
+  return scriptConfig;
 });

@@ -19,6 +19,9 @@ const LEVELS = [
   'warn',
 ] as const;
 
+// One logged store or response can run to megabytes, and all of it would cross to the content script.
+const MAX_TEXT = 10_000;
+
 // '/' is "this window's origin" without naming it: location.origin is "null" in a sandboxed frame.
 const post = (event: PageEvent): void => {
   window.postMessage({
@@ -28,7 +31,7 @@ const post = (event: PageEvent): void => {
 };
 
 const asText = (args: Loggable[]): string => {
-  return args
+  const text = args
     .map((arg) => {
       if (typeof arg === 'string') {
         return arg;
@@ -53,6 +56,7 @@ const asText = (args: Loggable[]): string => {
       }
     })
     .join(' ');
+  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}… [cut]` : text;
 };
 
 // `globalThis.console`, because `no-console` reads a bare `console` as a stray log, and this patches it.

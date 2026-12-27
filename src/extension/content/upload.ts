@@ -59,8 +59,12 @@ const intoInput = (element: Element, transfer: DataTransfer): Uploaded => {
 };
 
 const ontoPoint = (point: number[], transfer: DataTransfer): Dropped => {
-  const [x = 0, y = 0] = point;
-  const { element } = elementAt(document, x, y);
+  const [left = 0, top = 0] = point;
+  const {
+    element,
+    x,
+    y,
+  } = elementAt(document, left, top);
 
   const init = {
     bubbles: true,

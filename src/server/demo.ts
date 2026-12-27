@@ -16,7 +16,7 @@ interface StepExpectation {
 type Step = ParsedTool & StepExpectation;
 
 export interface DemoDeps {
-  connected: () => boolean;
+  connected: () => Promise<boolean>;
   run: (tool: ToolName, args: JsonValue) => Promise<Result[]>;
   say: (line: string) => void;
   sleep: (ms: number) => Promise<void>;
@@ -118,15 +118,14 @@ export const runDemo = async (deps: DemoDeps): Promise<number> => {
   say('Demo mode. Load the extension in Firefox if you have not already; it connects on its own.');
   say('Waiting for the browser to attach…');
 
-  for (let waited = 0; waited < WAIT_LIMIT_MS; waited += WAIT_STEP_MS) {
-    if (connected()) {
-      break;
-    }
+  let isAttached = await connected();
 
+  for (let waited = 0; !isAttached && waited < WAIT_LIMIT_MS; waited += WAIT_STEP_MS) {
     await sleep(WAIT_STEP_MS);
+    isAttached = await connected();
   }
 
-  if (!connected()) {
+  if (!isAttached) {
     say('No browser attached after two minutes.');
     say('Check the toolbar popup: it names whichever setup step is still outstanding.');
     return 1;

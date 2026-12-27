@@ -48,6 +48,37 @@ vi.mock('node:os', async (importOriginal) => {
   return result;
 });
 
+const url = vi.hoisted(() => {
+  const real = { entry: '' };
+  return real;
+});
+
+vi.mock('node:url', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:url')>();
+  const patched = {
+    ...actual,
+    fileURLToPath: (from: URL) => {
+      return url.entry === '' ? actual.fileURLToPath(from) : url.entry;
+    },
+  };
+  return patched;
+});
+
+const copied = vi.hoisted((): string[] => {
+  return [];
+});
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const patched = {
+    ...actual,
+    copyFileSync: (_from: URL, to: string) => {
+      copied.push(to);
+    },
+  };
+  return patched;
+});
+
 const {
   ensureHostInstalled,
   EXTENSION_ID,
@@ -63,6 +94,7 @@ beforeEach(() => {
   const tempRoot = tmpdir();
   os.home = mkdtempSync(join(tempRoot, 'claude-code-browser-bridge-setup-'));
   os.platform = 'darwin';
+  url.entry = '';
   appData = process.env.APPDATA;
   printed = [];
 
@@ -154,6 +186,25 @@ describe('setup', () => {
     expect(output).toContain('"mcpServers"');
   });
 
+  it('registers an installed package by name, so clearing the npx cache breaks nothing', () => {
+    url.entry = '/home/me/.npm/_npx/ab12/node_modules/claude-code-browser-bridge/dist-server/index.js';
+    setup();
+
+    const output = printed.join('\n');
+    expect(output).toContain('-- npx -y claude-code-browser-bridge\n');
+    expect(output).not.toContain('_npx');
+    const kept = copied.at(-1);
+    expect(kept).toContain('.claude-code-browser-bridge/broker.mjs');
+  });
+
+  it('quotes a checkout path with a space in it', () => {
+    url.entry = '/my code/dist-server/index.js';
+    setup();
+
+    const output = printed.join('\n');
+    expect(output).toContain('"/my code/dist-server/index.js"');
+  });
+
   it('writes a manifest naming exactly one allowed extension', () => {
     setup();
 
@@ -174,7 +225,7 @@ describe('setup', () => {
     const launcherPathResult = launcherPath(manifestPath());
     expect(launcherPathResult).toBe(join(os.home, '.claude-code-browser-bridge', 'broker.sh'));
     expect(launcher).toContain(`exec ${JSON.stringify(process.execPath)}`);
-    expect(launcher).toContain('broker.js');
+    expect(launcher).toContain('broker.mjs');
     const startsWithResult = launcher.startsWith('#!/bin/sh\n');
     expect(startsWithResult).toBe(true);
   });
@@ -247,7 +298,7 @@ describe('setup on Windows', () => {
     const startsWithResult = launcher.startsWith('@echo off\r\n');
     expect(startsWithResult).toBe(true);
     expect(launcher).toContain(`"${process.execPath}"`);
-    expect(launcher).toContain('broker.js');
+    expect(launcher).toContain('broker.mjs');
     expect(launcher).not.toContain('\\\\');
   });
 

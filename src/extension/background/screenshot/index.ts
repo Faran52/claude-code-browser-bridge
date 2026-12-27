@@ -1,3 +1,4 @@
+export { photograph } from './photograph';
 export {
   capture,
   readMetrics,
@@ -9,3 +10,4 @@ export {
   rememberViewport,
   toCss,
 } from './viewportMap';
+export { withOverlayHidden } from './withOverlayHidden';

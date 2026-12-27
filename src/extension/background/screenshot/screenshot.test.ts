@@ -150,6 +150,7 @@ const codeOf = async <T>(run: Promise<T>): Promise<string> => {
 
 beforeEach(() => {
   browserFake = installBrowserFake();
+  browserFake.granted.add('<all_urls>');
 
   browserFake.session.set('groupTabs', [{
     sessionId: SESSION,

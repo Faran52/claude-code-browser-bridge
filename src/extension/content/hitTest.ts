@@ -1,6 +1,8 @@
 // elementFromPoint stops at the shadow host and at the iframe, so both have to be descended into.
 import { CommandFailure } from '@lib/protocol';
 
+import { contentOrigin, isIframe } from './frames';
+
 export interface Hit {
   // Coordinates translated into the frame the element actually lives in.
   element: Element;
@@ -38,12 +40,12 @@ const descend = (
     }
   }
 
-  if (found instanceof HTMLIFrameElement) {
+  if (isIframe(found)) {
     const doc = found.contentDocument;
 
     if (doc !== null) {
-      const rect = found.getBoundingClientRect();
-      const inner = descend(doc, x - rect.left, y - rect.top, seen);
+      const origin = contentOrigin(found);
+      const inner = descend(doc, x - origin.x, y - origin.y, seen);
 
       if (inner !== null) {
         return inner;

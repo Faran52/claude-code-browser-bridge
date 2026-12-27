@@ -1,4 +1,4 @@
-// Names and parameters follow Claude in Chrome's, because they are what steer the model.
+// Names and parameters follow Claude in Chrome's, because the model already knows them.
 import { z } from 'zod';
 
 import { type ToolName } from './toolDescriptions';
@@ -102,8 +102,7 @@ z.config({ jitless: true });
 const tabId = z.number()
   .int()
   .describe(
-    'Tab ID. Must be a tab in the current group. Use tabs_context_mcp first if you don\'t have a '
-    + 'valid tab ID.',
+    'The tab to use: one of the IDs from tabs_context_mcp.',
   );
 
 const optionalTabId = tabId.optional();
@@ -143,7 +142,7 @@ const paths = z.array(z.string());
 
 export const TOOL_SCHEMAS = {
   computer: z.object({
-    action: z.enum(COMPUTER_ACTIONS).describe('The action to perform.'),
+    action: z.enum(COMPUTER_ACTIONS).describe('What to do.'),
     coordinate: point
       .optional()
       .describe('(x, y) in screenshot pixels. Required for click and scroll; the end point for left_click_drag.'),
@@ -212,7 +211,7 @@ export const TOOL_SCHEMAS = {
       .min(1)
       .max(LIMITS.depth)
       .optional()
-      .describe('Maximum depth of the tree (default: 15).'),
+      .describe('How many levels deep to read. Defaults to 15.'),
     filter: z.enum(['interactive', 'all'])
       .optional()
       .describe('"interactive" for buttons/links/inputs only, "all" for everything including non-visible.'),
@@ -220,7 +219,7 @@ export const TOOL_SCHEMAS = {
       .int()
       .min(LIMITS.minChars)
       .optional()
-      .describe('Maximum characters for output (default: 50000).'),
+      .describe('Most characters to return. Defaults to 50000.'),
     ref_id: z.string()
       .optional()
       .describe('Read this element and its children only.'),
@@ -232,12 +231,12 @@ export const TOOL_SCHEMAS = {
       .int()
       .min(LIMITS.minChars)
       .optional()
-      .describe('Maximum characters for output (default: 50000).'),
+      .describe('Most characters to return. Defaults to 50000.'),
     tabId,
   }),
 
   find: z.object({
-    query: z.string().describe('Natural language description of what to find (e.g. "search bar").'),
+    query: z.string().describe('What to look for, in plain words, such as "search box".'),
     tabId,
   }),
 
@@ -247,8 +246,7 @@ export const TOOL_SCHEMAS = {
       .describe('Discard unsaved changes on the current page instead of letting it hold the tab with a dialog.'),
     tabId: optionalTabId,
     url: z.string().describe(
-      'The URL to navigate to, with or without protocol (defaults to https://). '
-      + 'Use "forward" or "back" to move in history.',
+      'The address to open, https:// if you leave out the scheme. Or "back" or "forward".',
     ),
   }),
 
@@ -266,7 +264,7 @@ export const TOOL_SCHEMAS = {
   read_console_messages: z.object({
     clear: z.boolean()
       .optional()
-      .describe('Clear messages after reading to avoid duplicates.'),
+      .describe('Forget these messages once read, so the next call returns only new ones.'),
     limit: z.number()
       .int()
       .min(1)
@@ -275,7 +273,7 @@ export const TOOL_SCHEMAS = {
       .describe('Maximum messages to return. Defaults to 100.'),
     onlyErrors: z.boolean()
       .optional()
-      .describe('Only return error and exception messages.'),
+      .describe('Keep only errors and exceptions.'),
     pattern: z.string()
       .optional()
       .describe('Regex filter over the message text. Always provide one.'),
@@ -285,7 +283,7 @@ export const TOOL_SCHEMAS = {
   read_network_requests: z.object({
     clear: z.boolean()
       .optional()
-      .describe('Clear requests after reading to avoid duplicates.'),
+      .describe('Forget these requests once read, so the next call returns only new ones.'),
     limit: z.number()
       .int()
       .min(1)
@@ -301,7 +299,7 @@ export const TOOL_SCHEMAS = {
   tabs_context_mcp: z.object({
     createIfEmpty: z.boolean()
       .optional()
-      .describe('Create a new window and tab group if none exists yet.'),
+      .describe('Open a window with a tab group when this session has none.'),
   }),
 
   tabs_create_mcp: z.object({}),
@@ -315,7 +313,7 @@ export const TOOL_SCHEMAS = {
   browser_batch: z.object({
     actions: z.array(batchedCall)
       .min(1)
-      .describe('Tool calls to execute sequentially.'),
+      .describe('The calls to run, in order.'),
   }),
 
   resize_window: z.object({
@@ -386,7 +384,8 @@ export const TOOL_SCHEMAS = {
         .int()
         .min(1)
         .max(LIMITS.gifQuality)
-        .optional(),
+        .optional()
+        .describe('Accepted for compatibility. It changes nothing: every GIF gets the full 256 colours.'),
       showActionLabels: z.boolean().optional(),
       showClickIndicators: z.boolean().optional(),
       showDragPaths: z.boolean().optional(),

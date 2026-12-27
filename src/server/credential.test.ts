@@ -1,11 +1,12 @@
 import {
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -13,9 +14,35 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
-import { Credential, stateDir } from './credential';
+import { Credential } from './credential';
+
+interface Race {
+  before: () => void;
+}
+
+const race = vi.hoisted((): Race => {
+  const quiet: Race = {
+    before: () => {
+      return undefined;
+    },
+  };
+  return quiet;
+});
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const patched = {
+    ...actual,
+    linkSync: (from: string, to: string) => {
+      race.before();
+      actual.linkSync(from, to);
+    },
+  };
+  return patched;
+});
 
 const dirs: string[] = [];
 
@@ -32,6 +59,10 @@ const tokenIn = (dir: string): string => {
 };
 
 afterEach(() => {
+  race.before = () => {
+    return undefined;
+  };
+
   for (const dir of dirs.splice(0)) {
     rmSync(dir, {
       force: true,
@@ -84,6 +115,20 @@ describe('Credential', () => {
     expect(isVerified).toBe(true);
   });
 
+  it('takes the token of another session that got there first', () => {
+    const dir = scratch();
+    const theirs = 'a'.repeat(64);
+
+    race.before = () => {
+      writeFileSync(join(dir, 'token'), theirs);
+    };
+
+    const credential = new Credential(dir);
+    expect(credential.token).toBe(theirs);
+    const left = readdirSync(dir);
+    expect(left).toEqual(['token']);
+  });
+
   it('rejects a wrong, absent or malformed token', () => {
     const credential = new Credential(scratch());
 
@@ -106,13 +151,5 @@ describe('Credential', () => {
     expect(isVerified).toBe(true);
     const nextIsVerified = other.verify(tokenIn(dir));
     expect(nextIsVerified).toBe(false);
-  });
-});
-
-describe('stateDir', () => {
-  it('defaults to a dot directory in the user home, where the native host looks for it', () => {
-    const directory = stateDir();
-    const home = homedir();
-    expect(directory).toBe(join(home, '.claude-code-browser-bridge'));
   });
 });

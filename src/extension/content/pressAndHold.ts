@@ -43,6 +43,7 @@ export const pressAndHold = async (args: HoldArgs): Promise<Held> => {
   const aim: Target = args.coordinate === undefined ? { ref: args.target } : { point: args.coordinate };
   const {
     element,
+    marker,
     x,
     y,
   } = await place(aim);
@@ -64,7 +65,7 @@ export const pressAndHold = async (args: HoldArgs): Promise<Held> => {
     buttons: 1,
   };
 
-  ripple(x, y);
+  ripple(marker.x, marker.y);
   pointerOnto(element, base);
 
   element.dispatchEvent(new PointerEvent('pointerdown', {

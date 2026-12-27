@@ -34,6 +34,9 @@ const ledger = createLedger();
 // Commands arrive in bursts on replay; running them concurrently would reorder a click and a type.
 let queue: Promise<void> = Promise.resolve();
 
+// The server refused the stored token. Trying the same one again would fail forever, so the host is asked instead.
+let rejected = false;
+
 export const isConnected = (): boolean => {
   return stream !== null && stream.readyState !== EventSource.CLOSED;
 };
@@ -64,11 +67,14 @@ export const connect = (settings: Settings): void => {
 
   source
     .addEventListener('open', () => {
+      rejected = false;
       void setBadge('', '#00a67d');
     });
 
   source
     .addEventListener('error', () => {
+      // A server that is merely away leaves the stream reconnecting. Only a refusal closes it.
+      rejected = source.readyState === EventSource.CLOSED;
       void setBadge('!', '#d13212');
     });
 };
@@ -105,10 +111,12 @@ export const handle = async (raw: string, settings: Settings): Promise<void> => 
       return;
     }
 
-    if (!ledger.claim(command.id)) {
+    // Its caller has already been told it failed, and may have asked again.
+    if (Date.now() > command.expiresAt) {
       return;
     }
 
+    await ledger.begin(command.id);
     const result = await dispatch(command);
     await ledger.record(result);
     await report(result, settings);
@@ -183,10 +191,12 @@ export const ensureConnected = async (): Promise<void> => {
 };
 
 const attempt = async (): Promise<void> => {
-  let settings = await loadSettings();
+  if (isConnected()) {
+    return;
+  }
 
-  // On every alarm: the alarm keeps this page alive, so asking once per page life could mean never asking again.
-  settings ??= await adoptFromHost();
+  const stored = rejected ? null : await loadSettings();
+  const settings = stored ?? await adoptFromHost();
 
   if (settings === null) {
     disconnect();
@@ -194,9 +204,7 @@ const attempt = async (): Promise<void> => {
     return;
   }
 
-  if (!isConnected()) {
-    connect(settings);
-  }
+  connect(settings);
 };
 
 const adoptFromHost = async (): Promise<Settings | null> => {

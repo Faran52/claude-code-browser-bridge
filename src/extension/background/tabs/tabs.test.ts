@@ -243,6 +243,39 @@ describe('sendToContent', () => {
   });
 });
 
+describe('a page that never answers', () => {
+  it('is reported as a likely dialog, once the time the command asked for has passed too', async () => {
+    vi.useFakeTimers();
+    allow('https://example.com');
+    inGroup(1);
+
+    vi.spyOn(browser.tabs, 'sendMessage').mockReturnValueOnce(new Promise(() => {
+      return undefined;
+    }));
+
+    let isSettled = false;
+    const sent = (async () => {
+      const code = await codeOf(sendToContent(SESSION, 1, {
+        args: {
+          seconds: 5,
+          tabId: 1,
+          target: 'ref_1',
+        },
+        kind: 'command',
+        tool: 'browser_press_and_hold',
+      }));
+      isSettled = true;
+      return code;
+    })();
+
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(isSettled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(sent).resolves.toBe('TIMEOUT');
+    vi.useRealTimers();
+  });
+});
+
 describe('a tab without an id', () => {
   it('is reported as gone rather than acted on', async () => {
     browserFake.tabs = [fakeTab({ id: undefined })];

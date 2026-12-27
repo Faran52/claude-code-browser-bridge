@@ -61,12 +61,21 @@
                 class="question"
                 hidden
             >
-                <h2 class="title">Allow Claude Code to use this site?</h2>
-                <p id="promptOrigin" class="origin boxed"></p>
-                <p class="hint">
-                    It can read the page and click, type and upload files there, signed in as you. You can
-                    remove access at any time.
-                </p>
+                <div id="promptSite">
+                    <h2 class="title">Allow Claude Code to use this site?</h2>
+                    <p id="promptOrigin" class="origin boxed"></p>
+                    <p class="hint">
+                        It can read the page and click, type and upload files there, signed in as you. You can
+                        remove access at any time.
+                    </p>
+                </div>
+                <div id="promptCapture" hidden>
+                    <h2 class="title">Allow Claude Code to take screenshots?</h2>
+                    <p class="hint">
+                        Firefox only lets an add-on take screenshots if it may read every site, so that is what
+                        it will ask you next. Claude Code still asks you before it uses a new site.
+                    </p>
+                </div>
                 <div class="row">
                     <button id="promptAllow" type="button">Allow this site</button>
                     <button

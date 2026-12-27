@@ -6,26 +6,20 @@ import {
   type JsonObject,
   messageOf,
   type NetworkEntry,
+  type PageMetrics,
 } from '@lib/protocol';
 
 import { readPage, type Tree } from './accessibilityTree';
 import {
   click,
   drag,
-  formInput,
-  type FormInputResult,
   hover,
   place,
-  pressKey,
-  scroll,
-  type ScrolledTo,
-  type ScrollResult,
-  scrollTo,
-  type,
 } from './actions';
 import { describeStep } from './describeStep';
 import { discardChanges, type Discarding } from './discardChanges';
 import { find, type FindResult } from './find';
+import { formInput, type FormInputResult } from './formInput';
 import {
   begin,
   conceal,
@@ -36,6 +30,13 @@ import { readConsole, readNetwork } from './observers';
 import { getPageText, type PageText } from './pageText';
 import { type Held, pressAndHold } from './pressAndHold';
 import {
+  scroll,
+  type ScrolledTo,
+  type ScrollResult,
+  scrollTo,
+} from './scrolling';
+import { pressKey, type } from './typing';
+import {
   type Dropped,
   upload,
   type Uploaded,
@@ -45,14 +46,6 @@ import { type Waited, waitFor } from './waiting';
 import type { ParsedCommand, WireArgs } from '@lib/tools';
 
 type ClickAction = 'double_click' | 'left_click' | 'right_click' | 'triple_click';
-
-export interface PageMetrics extends JsonObject {
-  devicePixelRatio: number;
-  scrollHeight: number;
-  scrollY: number;
-  viewportHeight: number;
-  viewportWidth: number;
-}
 
 export interface PageInfo extends JsonObject {
   metrics: PageMetrics;

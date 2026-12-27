@@ -16,13 +16,13 @@ disagreement rather than inventing a third behavior.
 
 ## Engineering constraints
 
-- Use pnpm only and Node 24.
+- Use pnpm only and Node 26 to develop. The published package has to run on Node 24.
 - Keep TypeScript pinned to the version declared in `package.json`.
 - Use arrow functions. TypeScript files are camelCase; source folders are kebab-case.
 - One package, no workspace. Keep `src/lib` free of browser and Node APIs, `src/extension` the only
   WebExtension-aware layer, and `src/server` the only Node-aware layer.
-- The tool surface mirrors Claude in Chrome's names, parameters and descriptions verbatim, including
-  snake_case `ref_id` and `max_chars`. Do not tidy them.
+- Tool and parameter names mirror Claude in Chrome's exactly, including snake_case `ref_id` and
+  `max_chars`. Do not tidy them. Descriptions are written in our own words, never copied.
 - No code execution in the extension. No `eval`, no `Function`, no remotely supplied script.
 - Keep everything local. No telemetry, accounts, backend or remote runtime code. `<all_urls>` stays
   in `optional_host_permissions`, requested per site or, via Allow all sites, all at once — always

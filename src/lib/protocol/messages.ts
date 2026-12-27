@@ -15,6 +15,15 @@ export type ContentResponse
   = | ContentSuccess
     | ContentFailure;
 
+// What the page measures for a screenshot, all in CSS pixels but the ratio.
+export interface PageMetrics extends JsonObject {
+  devicePixelRatio: number;
+  scrollHeight: number;
+  scrollY: number;
+  viewportHeight: number;
+  viewportWidth: number;
+}
+
 export interface ConsoleEntry extends JsonObject {
   at: number;
   level: string;

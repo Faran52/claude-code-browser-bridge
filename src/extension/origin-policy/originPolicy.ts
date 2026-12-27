@@ -1,9 +1,12 @@
 // The per-origin allow/deny store, shared by the background's permission gate and the options page.
 import { readLocal } from '../storage';
 
-export type OriginPolicy = Record<string, 'allow' | 'deny'>;
+export type OriginPolicy = Record<string, 'allow'>;
 
 const KEY = 'originPolicy';
+
+// Both a policy entry, for "use any site", and the only host permission Firefox takes screenshots under.
+export const ALL_SITES = '<all_urls>';
 
 export const originOf = (url: string): string | null => {
   try {
@@ -15,6 +18,16 @@ export const originOf = (url: string): string | null => {
   }
 };
 
+// Host permissions cannot name a port, so one covers every port and only the policy tells them apart.
+export const hostPattern = (origin: string): string => {
+  if (origin === ALL_SITES) {
+    return ALL_SITES;
+  }
+
+  const { hostname, protocol } = new URL(origin);
+  return `${protocol}//${hostname}/*`;
+};
+
 const isOriginPolicy = (value: unknown): value is OriginPolicy => {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -22,7 +35,7 @@ const isOriginPolicy = (value: unknown): value is OriginPolicy => {
 
   return Object.values(value)
     .every((entry) => {
-      return entry === 'allow' || entry === 'deny';
+      return entry === 'allow';
     });
 };
 
@@ -31,13 +44,13 @@ export const readOriginPolicy = async (): Promise<OriginPolicy> => {
   return local ?? {};
 };
 
-export const setOriginPolicy = async (origin: string, value: 'allow' | 'deny'): Promise<void> => {
+export const allowOrigin = async (origin: string): Promise<void> => {
   const policy = await readOriginPolicy();
 
   await browser.storage.local.set({
     [KEY]: {
       ...policy,
-      [origin]: value,
+      [origin]: 'allow',
     },
   });
 };
@@ -51,16 +64,22 @@ export const clearOriginPolicy = async (origin: string): Promise<void> => {
       }),
   );
   await browser.storage.local.set({ [KEY]: next });
-  await browser.permissions.remove({ origins: [`${origin}/*`] });
+
+  const pattern = hostPattern(origin);
+  const isShared = Object.keys(next)
+    .some((key) => {
+      return hostPattern(key) === pattern;
+    });
+
+  // Another port of the same host may still be allowed, and it stands on the same permission.
+  if (!isShared) {
+    await browser.permissions.remove({ origins: [pattern] });
+  }
 };
 
-// Revokes granted origins too: `decide` falls back to a held permission, so they would stay allowed.
 export const clearAllOriginPolicy = async (): Promise<void> => {
   const policy = await readOriginPolicy();
   await browser.storage.local.set({ [KEY]: {} });
-
-  await Promise.all(Object.keys(policy)
-    .map((origin) => {
-      return browser.permissions.remove({ origins: [`${origin}/*`] });
-    }));
+  const patterns = Object.keys(policy).map(hostPattern);
+  await browser.permissions.remove({ origins: [...new Set([...patterns, ALL_SITES])] });
 };

@@ -6,6 +6,7 @@ export type {
   NetworkEntry,
   PageEvent,
   PageMessage,
+  PageMetrics,
   PermissionPromptResult,
 } from './messages';
 export {

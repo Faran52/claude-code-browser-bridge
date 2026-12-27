@@ -300,8 +300,10 @@ describe('installOptionsPage', () => {
   });
 
   it('shows All sites in the approved list instead of the individual sites it makes redundant', async () => {
-    setPaired({ 'https://example.com': 'allow' });
-    browserFake.granted.add('<all_urls>');
+    setPaired({
+      '<all_urls>': 'allow',
+      'https://example.com': 'allow',
+    });
 
     await installOptionsPage();
 
@@ -313,8 +315,7 @@ describe('installOptionsPage', () => {
   });
 
   it('says the site in front is covered by all sites, rather than offering to allow it', async () => {
-    setPaired();
-    browserFake.granted.add('<all_urls>');
+    setPaired({ '<all_urls>': 'allow' });
 
     await installOptionsPage();
 
@@ -375,7 +376,11 @@ describe('installOptionsPage', () => {
   });
 
   it('revokes all sites on a second click, clearing individually approved sites too', async () => {
-    setPaired({ 'https://example.com': 'allow' });
+    setPaired({
+      '<all_urls>': 'allow',
+      'https://example.com': 'allow',
+    });
+
     browserFake.granted.add('<all_urls>');
     browserFake.granted.add('https://example.com/*');
 
@@ -614,6 +619,25 @@ describe('the standalone grant popup', () => {
       origin: ORIGIN,
       type: PERMISSION_PROMPT_RESULT,
     });
+  });
+
+  it('asks for screenshots without allowing any site', async () => {
+    window.history.replaceState(null, '', `?prompt=${encodeURIComponent('<all_urls>')}`);
+    await installOptionsPage();
+
+    expect(element('#promptSite', HTMLElement).hidden).toBe(true);
+    expect(element('#promptCapture', HTMLElement).hidden).toBe(false);
+    expect(element('#promptAllowAll', HTMLElement).hidden).toBe(true);
+    expect(element('#promptAllow', HTMLElement).textContent).toBe('Allow screenshots');
+    click('#promptAllow');
+
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+    const stored = browserFake.local.get('originPolicy');
+    expect(stored).toBeUndefined();
   });
 
   it('reports a decline when the browser refuses all sites', async () => {

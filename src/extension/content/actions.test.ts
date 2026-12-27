@@ -15,14 +15,9 @@ import { refFor, resetRefs } from './accessibilityTree';
 import {
   click,
   drag,
-  formInput,
   hover,
   modifierFlags,
   place,
-  pressKey,
-  scroll,
-  scrollTo,
-  type,
 } from './actions';
 
 const render = (html: string): void => {
@@ -168,6 +163,10 @@ describe('place', () => {
 
     await expect(placement).resolves.toEqual({
       element: button,
+      marker: {
+        x: 7,
+        y: 9,
+      },
       x: 7,
       y: 9,
     });
@@ -440,443 +439,64 @@ describe('drag', () => {
   });
 });
 
-describe('type', () => {
-  it('types into whichever element has focus', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.focus();
+describe('what a real press does besides clicking', () => {
+  it('hands focus to the control around an icon', async () => {
+    render('<button><svg></svg></button>');
+    await click({ ref: refOf('svg') });
 
-    type({ text: 'hello' });
-
-    expect(input.value).toBe('hello');
+    const button = document.querySelector('button');
+    expect(document.activeElement).toBe(button);
   });
 
-  it('fires an input event per character, which is what React listens for', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    let inputs = 0;
-
-    input
-      .addEventListener('input', () => {
-        inputs += 1;
-      });
-
-    input.focus();
-
-    type({ text: 'abc' });
-    expect(inputs).toBe(3);
-  });
-
-  it('appends to what the field already holds', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.value = 'old';
-    input.focus();
-
-    type({ text: '-new' });
-    expect(input.value).toBe('old-new');
-  });
-
-  it('writes into a contenteditable host', () => {
-    render('<div id="editor" contenteditable="true" tabindex="0"></div>');
+  it('puts the caret where an editor was pressed', async () => {
+    render('<div id="editor" contenteditable="true" tabindex="0"><b>bold</b></div>');
     const editor = present(document.querySelector<HTMLElement>('#editor'));
+    const bold = present(document.querySelector('b'));
+    const text = present(bold.firstChild);
     Object.defineProperty(editor, 'isContentEditable', { value: true });
-    editor.focus();
+    const caretAt = vi.fn();
 
-    type({ text: 'rich' });
-    expect(editor.textContent).toBe('rich');
-  });
-});
-
-describe('pressKey', () => {
-  it('sends a key to the focused element', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.focus();
-    const keys: string[] = [];
-
-    input
-      .addEventListener('keydown', (event) => {
-        keys.push(event.key);
-      });
-
-    pressKey({ key: 'Enter' });
-    expect(keys).toEqual(['Enter']);
-  });
-
-  it('sends a space-separated sequence in order', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.focus();
-    const keys: string[] = [];
-
-    input
-      .addEventListener('keydown', (event) => {
-        keys.push(event.key);
-      });
-
-    pressKey({ key: 'Backspace Backspace Delete' });
-
-    expect(keys).toEqual([
-      'Backspace',
-      'Backspace',
-      'Delete',
-    ]);
-  });
-
-  it('splits a shortcut into its key and its modifiers', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.focus();
-    let event: KeyboardEvent | undefined;
-
-    input
-      .addEventListener('keydown', (received) => {
-        event = received;
-      });
-
-    pressKey({ key: 'cmd+a' });
-
-    expect(event?.key).toBe('a');
-    expect(event?.metaKey).toBe(true);
-  });
-
-  it('repeats the sequence', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    input.focus();
-    let downs = 0;
-
-    input
-      .addEventListener('keydown', () => {
-        downs += 1;
-      });
-
-    const result = pressKey({
-      key: 'ArrowDown',
-      repeat: 4,
-    });
-
-    expect(downs).toBe(4);
-    expect(result).toMatchObject({ repeated: 4 });
-  });
-});
-
-describe('formInput', () => {
-  it('sets a text field and tells the page', () => {
-    render('<input>');
-    const input = present(document.querySelector('input'));
-    const seen = record(input, ['input', 'change']);
-
-    const outcome = formInput({
-      ref: refOf('input'),
-      value: 'typed',
-    });
-    expect(outcome).toEqual({ set: true });
-
-    expect(input.value).toBe('typed');
-    expect(seen).toEqual(['input', 'change']);
-  });
-
-  it('sets a textarea, which has no input type', () => {
-    render('<textarea></textarea>');
-
-    const outcome = formInput({
-      ref: refOf('textarea'),
-      value: 'typed',
-    });
-    expect(outcome).toEqual({ set: true });
-
-    const textarea = present(document.querySelector('textarea'));
-    expect(textarea.value).toBe('typed');
-  });
-
-  it('stringifies a number', () => {
-    render('<input>');
-
-    formInput({
-      ref: refOf('input'),
-      value: 42,
-    });
-
-    const inputElement = document.querySelector('input');
-    expect((present(inputElement)).value).toBe('42');
-  });
-
-  it('ticks and unticks a checkbox from a boolean', () => {
-    render('<input type="checkbox">');
-    const box = present(document.querySelector('input'));
-    const ref = refOf('input');
-
-    const outcome = formInput({
-      ref,
-      value: true,
-    });
-    expect(outcome).toEqual({ checked: true });
-
-    expect(box.checked).toBe(true);
-
-    const nextOutcome = formInput({
-      ref,
-      value: false,
-    });
-    expect(nextOutcome).toEqual({ checked: false });
-
-    expect(box.checked).toBe(false);
-  });
-
-  it('treats every spelling of off a model is likely to send as off', () => {
-    render('<input type="checkbox" checked>');
-    const ref = refOf('input');
-
-    const items = [
-      'false',
-      '0',
-      '',
-      0,
-      false,
-    ];
-
-    for (const value of items) {
-      const outcome = formInput({
-        ref,
-        value,
-      });
-      expect(outcome).toEqual({ checked: false });
-    }
-  });
-
-  it('leaves anything else on, including the strings that only look falsey', () => {
-    render('<input type="checkbox">');
-    const ref = refOf('input');
-
-    const items = [
-      'true',
-      'no',
-      1,
-      true,
-    ];
-
-    for (const value of items) {
-      const outcome = formInput({
-        ref,
-        value,
-      });
-      expect(outcome).toEqual({ checked: true });
-    }
-  });
-
-  it('chooses an option by value', () => {
-    render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
-
-    formInput({
-      ref: refOf('select'),
-      value: 'b',
-    });
-
-    const selectElement = document.querySelector('select');
-    expect((present(selectElement)).value).toBe('b');
-  });
-
-  it('chooses an option by its label, which is what a tree shows', () => {
-    render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
-
-    formInput({
-      ref: refOf('select'),
-      value: 'Banana',
-    });
-
-    const selectElement = document.querySelector('select');
-    expect((present(selectElement)).value).toBe('b');
-  });
-
-  it('refuses an option that is not there', () => {
-    render('<select><option value="a">Apple</option></select>');
-
-    expect(() => {
-      return formInput({
-        ref: refOf('select'),
-        value: 'Durian',
-      });
-    }).toThrow('No option matches Durian');
-  });
-});
-
-describe('scroll', () => {
-  it('scrolls the page when given no point', () => {
-    const by = vi.fn();
-    window.scrollBy = by;
-
-    scroll({ direction: 'down' });
-
-    expect(by).toHaveBeenCalledWith({
-      behavior: 'instant',
-      left: 0,
-      top: 300,
-    });
-  });
-
-  it('turns ticks into pixels', () => {
-    const by = vi.fn();
-    window.scrollBy = by;
-
-    scroll({
-      amount: 5,
-      direction: 'up',
-    });
-
-    expect(by).toHaveBeenCalledWith({
-      behavior: 'instant',
-      left: 0,
-      top: -500,
-    });
-  });
-
-  it('scrolls horizontally', () => {
-    const by = vi.fn();
-    window.scrollBy = by;
-
-    scroll({ direction: 'right' });
-
-    expect(by).toHaveBeenCalledWith({
-      behavior: 'instant',
-      left: 300,
-      top: 0,
-    });
-
-    scroll({ direction: 'left' });
-
-    expect(by).toHaveBeenCalledWith({
-      behavior: 'instant',
-      left: -300,
-      top: 0,
-    });
-  });
-
-  it('scrolls the nearest scrollable box under the point, not the page', () => {
-    render('<div id="pane"><p>tall</p></div>');
-    const pane = present(document.querySelector('#pane'));
-
-    Object.defineProperty(pane, 'scrollHeight', {
+    Object.defineProperty(document, 'caretPositionFromPoint', {
       configurable: true,
-      value: 900,
+      value: caretAt,
     });
 
-    Object.defineProperty(pane, 'clientHeight', {
-      configurable: true,
-      value: 100,
+    caretAt.mockReturnValueOnce({
+      offset: 2,
+      offsetNode: text,
     });
 
-    pane.scrollTop = 0;
-    const pElement = document.querySelector('p');
-    placeAt(new Map([['10,10', present(pElement)]]));
+    await click({ ref: refOf('b') });
 
-    const outcome = scroll({
-      direction: 'down',
-      point: [10, 10],
-    });
-    expect(outcome).toMatchObject({ scrollTop: 300 });
+    const selection = document.getSelection();
+    expect(selection?.anchorNode).toBe(text);
+    expect(selection?.anchorOffset).toBe(2);
+
+    caretAt.mockReturnValueOnce(null);
+    await click({ ref: refOf('b') });
+    expect(selection?.anchorOffset).toBe(2);
   });
 
-  it('falls back to the page when nothing under the point can scroll', () => {
-    render('<p>flat</p>');
-    const by = vi.fn();
-    window.scrollBy = by;
-    const pElement = document.querySelector('p');
-    placeAt(new Map([['10,10', present(pElement)]]));
-
-    scroll({
-      direction: 'down',
-      point: [10, 10],
-    });
-
-    expect(by).toHaveBeenCalled();
-  });
-
-  it('defaults to scrolling down when given no direction', () => {
-    const by = vi.fn();
-    window.scrollBy = by;
-
-    scroll({});
-
-    expect(by).toHaveBeenCalledWith({
-      behavior: 'instant',
-      left: 0,
-      top: 300,
-    });
-  });
-});
-
-describe('scrollTo', () => {
-  it('brings a ref into view and reports where it landed', async () => {
-    render('<button>Far away</button>');
+  it('fires dblclick once, on the second click', async () => {
+    render('<button>Open</button>');
     const button = present(document.querySelector('button'));
-    boxAt(button, 10, 20);
-    const into = vi.fn();
-    button.scrollIntoView = into;
+    const seen = record(button, ['click', 'dblclick']);
 
-    const scrollToResult = scrollTo(refOf('button'));
-
-    await expect(scrollToResult).resolves.toEqual({
-      scrolled: true,
-      x: 20,
-      y: 30,
+    await click({
+      clickCount: 3,
+      ref: refOf('button'),
     });
 
-    expect(into).toHaveBeenCalled();
-  });
-});
-
-describe('a field with no value setter on its prototype', () => {
-  it('is written to directly rather than being left unchanged', () => {
-    const original = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-    Reflect.deleteProperty(HTMLInputElement.prototype, 'value');
-
-    try {
-      render('<input>');
-      const input = present(document.querySelector('input'));
-
-      formInput({
-        ref: refOf('input'),
-        value: 'assigned',
-      });
-
-      expect(input.value).toBe('assigned');
-    }
-    finally {
-      Object.defineProperty(HTMLInputElement.prototype, 'value', present(original));
-    }
+    expect(seen).toEqual([
+      'click',
+      'click',
+      'dblclick',
+      'click',
+    ]);
   });
 });
 
 describe('the remaining corners', () => {
-  it('types into a textarea, whose value setter lives on its own prototype', () => {
-    render('<textarea></textarea>');
-    const area = present(document.querySelector('textarea'));
-    area.focus();
-
-    type({ text: 'a note' });
-    expect(area.value).toBe('a note');
-  });
-
-  it('falls back to the body when nothing at all has focus', () => {
-    render('<p>no fields here</p>');
-
-    Object.defineProperty(document, 'activeElement', {
-      configurable: true,
-      value: null,
-    });
-
-    try {
-      expect(() => {
-        return type({ text: 'x' });
-      }).toThrow('is not a text field');
-    }
-    finally {
-      Reflect.deleteProperty(document, 'activeElement');
-    }
-  });
-
   it('defaults an unrecognised mouse button to the left one', async () => {
     render('<button>Save</button>');
     const buttonElement = document.querySelector('button');

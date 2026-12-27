@@ -117,7 +117,9 @@ const route = async (command: ParsedCommand, sessionId: string): Promise<JsonVal
 
     case 'computer': {
       if (command.args.action === 'screenshot' || command.args.action === 'zoom') {
-        return await screenshot(command.args, command.args.tabId, sessionId);
+        const parts = await screenshot(command.args, command.args.tabId, sessionId);
+        await captureFrame(sessionId, command.args.tabId, label(command.args));
+        return parts;
       }
 
       break;
@@ -182,9 +184,15 @@ const label = (args: WireArgs<'computer'>): string => {
   return args.text === undefined ? verb : `${verb}: ${args.text.slice(0, MAX_LABEL_CHARS)}`;
 };
 
-// Chrome accepts a bare host and fills in the scheme, so a model that types one is not punished.
+// Chrome accepts a bare host and fills in the scheme. A local server rarely speaks https.
 const withScheme = (url: string): string => {
-  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
+  // `localhost:3000` reads as a scheme too, so a colon followed by a port number is not one.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(url)) {
+    return url;
+  }
+
+  const isLocal = /^(?:localhost|127\.0\.0\.1)(?:[:/?#]|$)/i.test(url);
+  return `${isLocal ? 'http' : 'https'}://${url}`;
 };
 
 // Best effort: where the page cannot be reached the navigation still runs, and says so if it is held.
@@ -335,25 +343,12 @@ const mapPoint = async (tabId: number, point: number[] | undefined): Promise<num
 
 // Coordinates arrive in screenshot pixel space; they are translated once here, before the page sees them.
 const mapCoordinates = async (command: WireArgs<'computer'>, tabId: number): Promise<WireArgs<'computer'>> => {
-  if (command.coordinate === undefined && command.start_coordinate === undefined) {
-    return command;
-  }
-
-  const map = await recall(tabId);
-
-  if (map === undefined) {
-    return command;
-  }
-
-  const translate = (point: number[]): number[] => {
-    const [x = 0, y = 0] = point;
-    return toCss(x, y, map);
-  };
-
+  const coordinate = await mapPoint(tabId, command.coordinate);
+  const start = await mapPoint(tabId, command.start_coordinate);
   const wireArgs: WireArgs<'computer'> = {
     ...command,
-    ...command.coordinate === undefined ? {} : { coordinate: translate(command.coordinate) },
-    ...command.start_coordinate === undefined ? {} : { start_coordinate: translate(command.start_coordinate) },
+    ...coordinate === undefined ? {} : { coordinate },
+    ...start === undefined ? {} : { start_coordinate: start },
   };
   return wireArgs;
 };
@@ -365,7 +360,9 @@ const runInBackground = async (
 ): Promise<JsonValue> => {
   switch (command.tool) {
     case 'navigate': {
-      return await navigate(command.args, tabId, sessionId);
+      const navigated = await navigate(command.args, tabId, sessionId);
+      await captureFrame(sessionId, navigated.tabId, 'navigate');
+      return navigated;
     }
 
     case 'reload': {
@@ -425,7 +422,7 @@ const runInBackground = async (
     }
 
     case 'gif_creator': {
-      return await gifCreator(command.args);
+      return await gifCreator(sessionId, command.args);
     }
 
     case 'tabs_close_mcp': {

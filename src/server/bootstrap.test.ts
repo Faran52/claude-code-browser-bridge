@@ -20,6 +20,7 @@ import {
   createSubmit,
   type Http,
   isAddressInUse,
+  isBrowserAttached,
   parsePort,
   parseTimeout,
 } from './bootstrap';
@@ -161,6 +162,12 @@ describe('becomeLeaderOrFollower', () => {
 });
 
 describe('createSubmit', () => {
+  const onLead = vi.fn();
+
+  beforeEach(() => {
+    onLead.mockClear();
+  });
+
   it('submits straight to its own queue once it has bound the port', async () => {
     const queue = new CommandQueue();
     const http = createHttpServer({
@@ -171,7 +178,7 @@ describe('createSubmit', () => {
     const seen: string[] = [];
 
     queue
-      .attach((seq, command) => {
+      .attach((command) => {
         seen.push(command.tool);
       });
 
@@ -179,6 +186,7 @@ describe('createSubmit', () => {
       commandTimeoutMs: 1000,
       credential: new Credential(dir),
       http,
+      onLead,
       port: 0,
       queue,
       sessionId: 'leader-session',
@@ -203,7 +211,7 @@ describe('createSubmit', () => {
     const seen: Command[] = [];
 
     leaderQueue
-      .attach((seq, command) => {
+      .attach((command) => {
         seen.push(command);
       });
 
@@ -218,6 +226,7 @@ describe('createSubmit', () => {
       commandTimeoutMs: 1000,
       credential: new Credential(dir),
       http: followerHttp,
+      onLead,
       port,
       queue: followerQueue,
       sessionId: 'follower-session',
@@ -270,6 +279,7 @@ describe('createSubmit', () => {
       commandTimeoutMs: 500,
       credential: new Credential(dir),
       http: followerHttp,
+      onLead,
       port,
       queue: followerQueue,
       sessionId: 'follower-session',
@@ -280,7 +290,7 @@ describe('createSubmit', () => {
     const seen: string[] = [];
 
     followerQueue
-      .attach((seq, command) => {
+      .attach((command) => {
         seen.push(command.tool);
       });
 
@@ -291,6 +301,88 @@ describe('createSubmit', () => {
     });
 
     await followerHttp.close();
+  });
+
+  it('takes over once when parallel calls find the leader gone together', async () => {
+    const leader = createHttpServer({
+      credential: new Credential(dir),
+      port: 0,
+      queue: new CommandQueue(),
+    });
+    await leader.listen();
+    const port = listeningPort(leader);
+    const queue = new CommandQueue();
+    const http = createHttpServer({
+      credential: new Credential(dir),
+      port,
+      queue,
+    });
+    const { submit } = await createSubmit({
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http,
+      onLead,
+      port,
+      queue,
+      sessionId: 'follower-session',
+    });
+    expect(onLead).not.toHaveBeenCalled();
+    await leader.close();
+
+    const seen: string[] = [];
+
+    queue
+      .attach((command) => {
+        seen.push(command.tool);
+      });
+
+    void submit('read_page', {});
+    void submit('get_page_text', {});
+
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(2);
+    });
+
+    expect(onLead).toHaveBeenCalledOnce();
+    await http.close();
+  });
+
+  it('does not repeat a call the leader may have carried out before it died', async () => {
+    const stub = createServer((req) => {
+      req.socket.destroy();
+    });
+
+    await new Promise<void>((resolve) => {
+      stub.listen(0, '127.0.0.1', resolve);
+    });
+
+    const address = present(stub.address(), 'stub address');
+
+    if (typeof address === 'string') {
+      throw new Error('the stub is not listening on a port');
+    }
+
+    const queue = new CommandQueue();
+    const { port } = address;
+    const http = createHttpServer({
+      credential: new Credential(dir),
+      port,
+      queue,
+    });
+    const { submit } = await createSubmit({
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http,
+      onLead,
+      port,
+      queue,
+      sessionId: 'follower-session',
+    });
+
+    const submitted = submit('computer', {});
+    await expect(submitted).rejects.toThrow('may have happened');
+    expect(queue.depth).toBe(0);
+    stub.close();
   });
 
   it('fails without promoting when the leader answers /call with something malformed', async () => {
@@ -319,6 +411,7 @@ describe('createSubmit', () => {
       commandTimeoutMs: 500,
       credential: new Credential(dir),
       http: followerHttp,
+      onLead,
       port: stubPort.port,
       queue: followerQueue,
       sessionId: 'follower-session',
@@ -362,6 +455,7 @@ describe('createSubmit', () => {
       commandTimeoutMs: 500,
       credential: new Credential(dir),
       http: stuckHttp,
+      onLead,
       port,
       queue: followerQueue,
       sessionId: 'follower-session',
@@ -371,5 +465,34 @@ describe('createSubmit', () => {
 
     const submitted = submit('read_page', {});
     await expect(submitted).rejects.toThrow();
+  });
+});
+
+describe('isBrowserAttached', () => {
+  it('asks whoever holds the port, and takes silence for no', async () => {
+    const queue = new CommandQueue();
+    const credential = new Credential(dir);
+    const http = createHttpServer({
+      credential,
+      port: 0,
+      queue,
+    });
+    await http.listen();
+    const port = listeningPort(http);
+
+    const before = isBrowserAttached(port, credential);
+    await expect(before).resolves.toBe(false);
+
+    queue
+      .attach(() => {
+        return undefined;
+      });
+
+    const after = isBrowserAttached(port, credential);
+    await expect(after).resolves.toBe(true);
+
+    await http.close();
+    const gone = isBrowserAttached(port, credential);
+    await expect(gone).resolves.toBe(false);
   });
 });

@@ -1,9 +1,14 @@
 import { CommandFailure, type PermissionPromptResult } from '@lib/protocol';
 
-import { originOf, readOriginPolicy } from '../../origin-policy';
+import {
+  ALL_SITES,
+  hostPattern,
+  originOf,
+  readOriginPolicy,
+} from '../../origin-policy';
 import { isString, readManaged } from '../../storage';
 
-export type Decision = 'allow' | 'deny' | 'managed-deny' | 'prompt';
+export type Decision = 'allow' | 'managed-deny' | 'prompt' | 'unsupported';
 
 // Matches Chrome's own 30s wait on its permission popup before it counts the call as declined.
 const PROMPT_TIMEOUT_MS = 30_000;
@@ -25,6 +30,7 @@ const promptForAccess = async (origin: string): Promise<boolean> => {
     const settle = (allowed: boolean): void => {
       clearTimeout(timer);
       browser.runtime.onMessage.removeListener(listener);
+      browser.windows.onRemoved.removeListener(closed);
       resolve(allowed);
     };
 
@@ -36,6 +42,13 @@ const promptForAccess = async (origin: string): Promise<boolean> => {
       return undefined;
     };
 
+    // Closing the window is an answer too, and without this it would be waited out.
+    const closed = (removedId: number): void => {
+      if (removedId === windowId) {
+        settle(false);
+      }
+    };
+
     // A user who never answers otherwise leaves the popup sitting open forever: the background is what notices.
     const timer = setTimeout(() => {
       settle(false);
@@ -43,6 +56,7 @@ const promptForAccess = async (origin: string): Promise<boolean> => {
     }, PROMPT_TIMEOUT_MS);
 
     browser.runtime.onMessage.addListener(listener);
+    browser.windows.onRemoved.addListener(closed);
 
     void (async () => {
       try {
@@ -82,12 +96,6 @@ const closeOrphanedPrompt = async (windowId: number | undefined): Promise<void> 
     // Already closed by the user at the same moment the timeout fired.
   }
 };
-
-// Re-exported so the options page reaches the store without importing from the background.
-export {
-  originOf,
-  setOriginPolicy,
-} from '../../origin-policy';
 
 // Matched against hostname plus path: * is any run, case-insensitive, scheme and trailing slash ignored.
 export const matchesPattern = (pattern: string, url: string): boolean => {
@@ -136,12 +144,12 @@ const normalise = (url: string): string | null => {
   }
 };
 
-// The managed blocklist wins outright, then the user's own decision, then whatever Firefox already granted.
+// The managed blocklist wins outright, then the user's own decision.
 export const decide = async (url: string): Promise<Decision> => {
   const origin = originOf(url);
 
   if (origin === null) {
-    return 'deny';
+    return 'unsupported';
   }
 
   const blocked = await managedBlocklist();
@@ -153,66 +161,66 @@ export const decide = async (url: string): Promise<Decision> => {
     return 'managed-deny';
   }
 
-  const nextPolicy = await readOriginPolicy();
-  const policy = nextPolicy[origin];
+  const policy = await readOriginPolicy();
 
-  if (policy !== undefined) {
-    return policy;
+  if (policy[origin] === undefined && policy[ALL_SITES] === undefined) {
+    return 'prompt';
   }
 
-  const granted = await browser.permissions.contains({ origins: [`${origin}/*`] });
+  // A stored allow is intent, not access: Firefox lets a user take the permission back at any time.
+  const granted = await browser.permissions.contains({ origins: [hostPattern(origin)] });
   return granted ? 'allow' : 'prompt';
 };
 
-// Throws unless the URL is permitted *and* the host permission is actually held right now.
 export const assertAllowed = async (url: string): Promise<void> => {
-  const origin = originOf(url);
+  const decision = await decide(url);
 
-  if (origin === null) {
+  if (decision === 'unsupported') {
     throw new CommandFailure('PERMISSION_REQUIRED', `${url} is not a site this extension can drive.`);
   }
-
-  const decision = await decide(url);
 
   if (decision === 'managed-deny') {
     throw new CommandFailure('PERMISSION_REQUIRED', `${url} is blocked by administrator policy.`);
   }
 
-  if (decision === 'deny') {
-    throw new CommandFailure('PERMISSION_REQUIRED', `Access to ${origin} was denied.`);
-  }
-
   if (decision === 'prompt') {
     throw new CommandFailure(
       'PERMISSION_REQUIRED',
-      `${origin} has not been approved. Open the extension and grant access, then retry.`,
-    );
-  }
-
-  // Firefox 127+ lets a user revoke at any time, so a stored allow is intent, not access. Ask the browser every call.
-  const granted = await browser.permissions.contains({ origins: [`${origin}/*`] });
-
-  if (!granted) {
-    throw new CommandFailure(
-      'PERMISSION_REQUIRED',
-      `Host permission for ${origin} is not currently granted. Re-grant it from the extension.`,
+      `${url} has not been approved. The user can allow it from the extension, then retry.`,
     );
   }
 };
 
 // Separate from `assertAllowed` so that a passive listing never pops a window just to report a tab's title.
 export const assertAllowedInteractive = async (url: string): Promise<void> => {
-  const origin = originOf(url);
+  const decision = await decide(url);
 
-  if (origin !== null) {
-    const decision = await decide(url);
-
-    if (decision === 'prompt') {
-      await promptForAccess(origin);
-    }
+  if (decision === 'prompt') {
+    const { origin } = new URL(url);
+    await promptForAccess(origin);
   }
 
   await assertAllowed(url);
+};
+
+// Firefox takes pictures only for an extension that may read every site. Which sites may be used is still asked.
+export const assertCanCapture = async (): Promise<void> => {
+  const wanted = { origins: [ALL_SITES] };
+  const isHeld = await browser.permissions.contains(wanted);
+
+  if (isHeld) {
+    return;
+  }
+
+  const isGranted = await promptForAccess(ALL_SITES);
+
+  if (!isGranted) {
+    throw new CommandFailure(
+      'PERMISSION_REQUIRED',
+      'Firefox only allows screenshots once the user turns them on, and they have not. '
+      + 'read_page and get_page_text work without them.',
+    );
+  }
 };
 
 const isPatternList = (value: unknown): value is string[] => {

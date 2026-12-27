@@ -15,7 +15,6 @@ import { CommandQueue } from './queue';
 
 interface Collected {
   command: Command;
-  seq: number;
 }
 
 beforeEach(() => {
@@ -26,18 +25,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-let lastEmit: (seq: number, command: Command) => void = () => {
+let lastEmit: (command: Command) => void = () => {
   return undefined;
 };
 
 const collect = (queue: CommandQueue): Collected[] => {
   const seen: Collected[] = [];
 
-  lastEmit = (seq, command) => {
-    seen.push({
-      command,
-      seq,
-    });
+  lastEmit = (command) => {
+    seen.push({ command });
   };
 
   queue.attach(lastEmit);
@@ -53,7 +49,6 @@ describe('CommandQueue', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.command.tool).toBe('browser_snapshot');
     expect(seen[0]?.command.sessionId).toBe('session-1');
-    expect(seen[0]?.seq).toBe(1);
 
     queue.settle(ok(present(seen[0]).command.id, { snapshot: '- document' }));
     await expect(pending).resolves.toMatchObject({ ok: true });
@@ -84,57 +79,52 @@ describe('CommandQueue', () => {
     });
   });
 
-  it('replays only commands the client has not already seen', () => {
-    const queue = new CommandQueue();
-    const first = collect(queue);
-    void queue.submit('session-1', 'browser_tabs', {});
-    void queue.submit('session-1', 'browser_snapshot', {});
-    expect(first).toHaveLength(2);
-
-    queue.detach(lastEmit);
-    const replayed: number[] = [];
-
-    queue
-      .attach((seq) => {
-        replayed.push(seq);
-      }, 1);
-
-    expect(replayed).toEqual([2]);
-  });
-
   it('ignores a detach from a stream that is no longer the one emitting', () => {
     const queue = new CommandQueue();
     collect(queue);
     const stale = lastEmit;
-    const live: number[] = [];
+    const live: string[] = [];
 
     queue
-      .attach((seq) => {
-        live.push(seq);
+      .attach(({ tool }) => {
+        live.push(tool);
       });
 
     queue.detach(stale);
     void queue.submit('session-1', 'browser_tabs', {});
 
     expect(queue.connected).toBe(true);
-    expect(live).toEqual([1]);
+    expect(live).toEqual(['browser_tabs']);
   });
 
-  it('replays everything outstanding when the client has seen nothing', () => {
+  it('goes back to the first browser when a second one leaves', () => {
+    const queue = new CommandQueue();
+    const first = collect(queue);
+    const second = collect(queue);
+    void queue.submit('session-1', 'browser_tabs', {});
+    expect(first).toHaveLength(0);
+    expect(second).toHaveLength(1);
+
+    queue.detach(lastEmit);
+    void queue.submit('session-1', 'browser_snapshot', {});
+    expect(first).toHaveLength(1);
+  });
+
+  it('sends everything outstanding again when a browser attaches', () => {
     const queue = new CommandQueue();
     collect(queue);
     void queue.submit('session-1', 'browser_tabs', {});
     void queue.submit('session-1', 'browser_snapshot', {});
 
     queue.detach(lastEmit);
-    const replayed: number[] = [];
+    const replayed: string[] = [];
 
     queue
-      .attach((seq) => {
-        replayed.push(seq);
+      .attach(({ tool }) => {
+        replayed.push(tool);
       });
 
-    expect(replayed).toEqual([1, 2]);
+    expect(replayed).toEqual(['browser_tabs', 'browser_snapshot']);
   });
 
   it('does not replay a command that already settled', async () => {
@@ -145,11 +135,11 @@ describe('CommandQueue', () => {
     await pending;
 
     queue.detach(lastEmit);
-    const replayed: number[] = [];
+    const replayed: string[] = [];
 
     queue
-      .attach((seq) => {
-        replayed.push(seq);
+      .attach(({ tool }) => {
+        replayed.push(tool);
       });
 
     expect(replayed).toEqual([]);

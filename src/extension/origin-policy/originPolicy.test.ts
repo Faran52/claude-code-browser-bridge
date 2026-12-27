@@ -13,11 +13,13 @@ import {
 } from '@mocks/index';
 
 import {
+  ALL_SITES,
+  allowOrigin,
   clearAllOriginPolicy,
   clearOriginPolicy,
+  hostPattern,
   originOf,
   readOriginPolicy,
-  setOriginPolicy,
 } from './originPolicy';
 
 let browserFake: Controls;
@@ -64,31 +66,32 @@ describe('readOriginPolicy', () => {
   });
 });
 
-describe('setOriginPolicy', () => {
-  it('records a decision without disturbing the others', async () => {
-    await setOriginPolicy('https://a.test', 'allow');
-    await setOriginPolicy('https://b.test', 'deny');
+describe('allowOrigin', () => {
+  it('records a site without disturbing the others', async () => {
+    await allowOrigin('https://a.test');
+    await allowOrigin('https://b.test');
 
     const policy = readOriginPolicy();
 
     await expect(policy).resolves.toEqual({
       'https://a.test': 'allow',
-      'https://b.test': 'deny',
+      'https://b.test': 'allow',
     });
   });
+});
 
-  it('overwrites an earlier decision for the same origin', async () => {
-    await setOriginPolicy('https://a.test', 'allow');
-    await setOriginPolicy('https://a.test', 'deny');
-
-    const policy = readOriginPolicy();
-    await expect(policy).resolves.toEqual({ 'https://a.test': 'deny' });
+describe('hostPattern', () => {
+  it('leaves out the port, which a host permission cannot name', () => {
+    const local = hostPattern('http://localhost:3000');
+    expect(local).toBe('http://localhost/*');
+    const every = hostPattern(ALL_SITES);
+    expect(every).toBe(ALL_SITES);
   });
 });
 
 describe('clearOriginPolicy', () => {
   it('forgets the decision and hands the host permission back', async () => {
-    await setOriginPolicy('https://a.test', 'allow');
+    await allowOrigin('https://a.test');
     browserFake.granted.add('https://a.test/*');
 
     await clearOriginPolicy('https://a.test');
@@ -100,13 +103,27 @@ describe('clearOriginPolicy', () => {
   });
 
   it('leaves every other origin alone', async () => {
-    await setOriginPolicy('https://a.test', 'allow');
-    await setOriginPolicy('https://b.test', 'deny');
+    await allowOrigin('https://a.test');
+    await allowOrigin('https://b.test');
 
     await clearOriginPolicy('https://a.test');
 
     const policy = readOriginPolicy();
-    await expect(policy).resolves.toEqual({ 'https://b.test': 'deny' });
+    await expect(policy).resolves.toEqual({ 'https://b.test': 'allow' });
+  });
+
+  it('keeps the host permission while another port of the same host still needs it', async () => {
+    await allowOrigin('http://localhost:3000');
+    await allowOrigin('http://localhost:8080');
+    browserFake.granted.add('http://localhost/*');
+
+    await clearOriginPolicy('http://localhost:3000');
+    const isKept = browserFake.granted.has('http://localhost/*');
+    expect(isKept).toBe(true);
+
+    await clearOriginPolicy('http://localhost:8080');
+    const isStillKept = browserFake.granted.has('http://localhost/*');
+    expect(isStillKept).toBe(false);
   });
 
   it('is safe for an origin that was never recorded', async () => {
@@ -119,8 +136,8 @@ describe('clearOriginPolicy', () => {
 
 describe('clearAllOriginPolicy', () => {
   it('forgets every decision and hands back every host permission', async () => {
-    await setOriginPolicy('https://a.test', 'allow');
-    await setOriginPolicy('https://b.test', 'deny');
+    await allowOrigin('https://a.test');
+    await allowOrigin('https://b.test');
     browserFake.granted.add('https://a.test/*');
     browserFake.granted.add('https://b.test/*');
 

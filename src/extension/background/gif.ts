@@ -14,14 +14,19 @@ import {
 
 import { readSession, writeSession } from '../storage';
 
-import { readMetrics } from './screenshot';
-import { sendToContent } from './tabs';
+import { toBase64 } from './base64';
+import {
+  photograph,
+  readMetrics,
+  withOverlayHidden,
+} from './screenshot';
+import { assertAllowed } from './tabs';
 
 interface Frame extends JsonObject {
   click?: number[];
   dataUrl: string;
   label: string;
-  // Device pixels per CSS pixel: the frame is captured in device pixels, the click arrives in CSS.
+  // Frame pixels per CSS pixel: the frame is captured small, the click arrives in CSS.
   scale: number;
   // Where a drag began, in CSS pixels like `click`, which holds where it ended.
   start?: number[];
@@ -58,7 +63,6 @@ interface Overlay {
 }
 
 export interface ExportOptions {
-  quality?: number | undefined;
   showActionLabels?: boolean | undefined;
   showClickIndicators?: boolean | undefined;
   showDragPaths?: boolean | undefined;
@@ -70,9 +74,12 @@ interface GifCreatorArgs {
   options?: ExportOptions | undefined;
 }
 
-const KEY = 'gifSession';
+// One recording per Claude session, so two of them never mix their frames.
+const keyOf = (sessionId: string): string => {
+  return `gif:${sessionId}`;
+};
 
-// Session storage is a megabyte-scale budget, and a frame is a JPEG of a whole viewport.
+// Session storage holds ten megabytes in all, so frames are captured no larger than the GIF shows them.
 const MAX_FRAMES = 40;
 const FRAME_DELAY_MS = 700;
 
@@ -115,8 +122,8 @@ const isSession = (value: JsonValue): value is Session => {
   return Array.isArray(frames) && frames.every(isFrame);
 };
 
-const read = async (): Promise<Session> => {
-  const session = await readSession(KEY, isSession);
+const read = async (sessionId: string): Promise<Session> => {
+  const session = await readSession(keyOf(sessionId), isSession);
   const result: Session = session ?? {
     frames: [],
     recording: false,
@@ -124,50 +131,15 @@ const read = async (): Promise<Session> => {
   return result;
 };
 
-const write = async (session: Session): Promise<void> => {
-  await writeSession(KEY, session);
+const write = async (sessionId: string, session: Session): Promise<void> => {
+  await writeSession(keyOf(sessionId), session);
 };
 
-const withIndicatorHidden = async <T>(sessionId: string, tabId: number, work: () => Promise<T>): Promise<T> => {
+// A page that cannot report its size is still worth a frame, at one pixel per CSS pixel.
+const frameScale = async (sessionId: string, tabId: number): Promise<number> => {
   try {
-    await sendToContent(sessionId, tabId, {
-      args: {
-        tabId,
-        visible: false,
-      },
-      kind: 'command',
-      tool: 'indicator',
-    });
-  }
-  catch {
-    // A page with no content script still photographs fine.
-  }
-
-  try {
-    return await work();
-  }
-  finally {
-    try {
-      await sendToContent(sessionId, tabId, {
-        args: {
-          tabId,
-          visible: true,
-        },
-        kind: 'command',
-        tool: 'indicator',
-      });
-    }
-    catch {
-      // Same again: nothing here is worth failing the recording over.
-    }
-  }
-};
-
-// A page that cannot report its ratio is still worth photographing, at one device pixel per CSS pixel.
-const ratioOf = async (sessionId: string, tabId: number): Promise<number> => {
-  try {
-    const metrics = await readMetrics(sessionId, tabId);
-    return metrics.devicePixelRatio;
+    const { viewportHeight, viewportWidth } = await readMetrics(sessionId, tabId);
+    return Math.min(1, MAX_GIF_PX / Math.max(viewportHeight, viewportWidth));
   }
   catch {
     return 1;
@@ -183,48 +155,34 @@ export const captureFrame = async (
   start?: number[],
 ): Promise<void> => {
   try {
-    const session = await read();
+    const session = await read(sessionId);
 
     if (!session.recording || session.frames.length >= MAX_FRAMES) {
       return;
     }
 
-    const tab = await browser.tabs.get(tabId);
+    // First, because reaching a page nobody approved would otherwise open the question for the sake of a frame.
+    const { url = '' } = await browser.tabs.get(tabId);
+    await assertAllowed(url);
 
-    if (tab.windowId === undefined) {
-      return;
-    }
-
-    const { windowId } = tab;
-    const dataUrl = await withIndicatorHidden(sessionId, tabId, async () => {
-      // The user can focus another tab during the overlay round trip, and captureVisibleTab photographs it.
-      const found = await browser.tabs.get(tabId);
-
-      if (!found.active) {
-        return null;
-      }
-
-      return await browser.tabs.captureVisibleTab(windowId, {
+    const scale = await frameScale(sessionId, tabId);
+    const dataUrl = await withOverlayHidden(sessionId, tabId, () => {
+      return photograph(tabId, {
         format: 'jpeg',
         quality: 70,
+        scale,
       });
     });
-
-    if (dataUrl === null) {
-      return;
-    }
-
-    const ratio = await ratioOf(sessionId, tabId);
 
     session.frames.push({
       dataUrl,
       label,
-      scale: ratio,
+      scale,
       ...click === undefined ? {} : { click },
       ...start === undefined ? {} : { start },
     });
 
-    await write(session);
+    await write(sessionId, session);
   }
   catch {
     // Recording is best effort by design.
@@ -267,7 +225,7 @@ const drawDragPath = (
   context.stroke();
 };
 
-// A frame is device pixels and a click is CSS pixels, so every overlay length goes through `scale`.
+// A click is in CSS pixels and a frame is not, so every overlay length goes through `scale`.
 const decorate = (
   context: OffscreenCanvasRenderingContext2D,
   frame: Frame,
@@ -332,7 +290,7 @@ const encode = async (frames: [Frame, ...Frame[]], options: ExportOptions): Prom
     context.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
 
-    // Two steps out of css pixels: the frame was captured in device pixels, then shrunk to fit the gif.
+    // Two steps out of css pixels: the capture's own scale, then whatever still has to shrink to fit the gif.
     const canvasSize = {
       height,
       scale: frame.scale * shrink,
@@ -355,22 +313,12 @@ const encode = async (frames: [Frame, ...Frame[]], options: ExportOptions): Prom
   return toBase64(bytes);
 };
 
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return btoa(binary);
-};
-
-export const gifCreator = async (args: GifCreatorArgs): Promise<GifResult> => {
-  const session = await read();
+export const gifCreator = async (sessionId: string, args: GifCreatorArgs): Promise<GifResult> => {
+  const session = await read(sessionId);
 
   switch (args.action) {
     case 'start_recording': {
-      await write({
+      await write(sessionId, {
         frames: [],
         recording: true,
       });
@@ -380,7 +328,7 @@ export const gifCreator = async (args: GifCreatorArgs): Promise<GifResult> => {
     }
 
     case 'stop_recording': {
-      await write({
+      await write(sessionId, {
         ...session,
         recording: false,
       });
@@ -393,7 +341,7 @@ export const gifCreator = async (args: GifCreatorArgs): Promise<GifResult> => {
     }
 
     case 'clear': {
-      await write({
+      await write(sessionId, {
         frames: [],
         recording: false,
       });

@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Claude Code Browser Bridge",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "Lets Claude Code read and drive pages in this browser.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "claude-code-browser-bridge@faran52.github.io",
+      "id": "claude-firefox@faran52.github.io",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [
@@ -22,7 +22,8 @@
     "tabs",
     "storage",
     "alarms",
-    "nativeMessaging"
+    "nativeMessaging",
+    "scripting"
   ],
   "optional_host_permissions": [
     "<all_urls>"
@@ -35,18 +36,6 @@
       "background.js"
     ]
   },
-  "content_scripts": [
-    {
-      "js": [
-        "content.js"
-      ],
-      "matches": [
-        "<all_urls>"
-      ],
-      "run_at": "document_idle",
-      "all_frames": true
-    }
-  ],
   "web_accessible_resources": [
     {
       "resources": [

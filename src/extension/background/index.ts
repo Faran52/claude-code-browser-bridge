@@ -6,6 +6,7 @@ import {
   type JsonValue,
 } from '@lib/protocol';
 
+import { registerContentScript } from './contentScript';
 import {
   disconnect,
   ensureConnected,
@@ -43,6 +44,7 @@ browser.runtime.onMessage.addListener((message: JsonValue) => {
 
 const start = async (): Promise<void> => {
   await browser.alarms.create(KEEPALIVE, { periodInMinutes: KEEPALIVE_PERIOD_MINUTES });
+  await registerContentScript();
   await ensureConnected();
 };
 

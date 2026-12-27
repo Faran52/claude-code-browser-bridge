@@ -34,6 +34,9 @@ interface HttpServer {
 
 const HEARTBEAT_MS = 15_000;
 
+// Long enough for answers already written to reach a client on the same machine.
+const FLUSH_MS = 50;
+
 const STATUS = {
   ok: 200,
   badRequest: 400,
@@ -81,8 +84,10 @@ export const createHttpServer = ({
             resolve();
           });
 
-        // The SSE stream never ends on its own, and close() waits for open connections.
-        server.closeAllConnections();
+        // The SSE stream never ends on its own. One turn later, so the drained answers leave first.
+        setTimeout(() => {
+          server.closeAllConnections();
+        }, FLUSH_MS).unref();
       });
     },
 
@@ -203,11 +208,9 @@ const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQue
   // Tell EventSource to come back fast; the event page is suspended often and by design.
   res.write('retry: 1000\n\n');
 
-  const lastEventId = Number.parseInt(String(req.headers['last-event-id'] ?? ''), 10);
-
   // Held by identity so only this stream can detach. See CommandQueue.detach.
-  const emit = (seq: number, command: Command): void => {
-    res.write(`id: ${String(seq)}\ndata: ${JSON.stringify(command)}\n\n`);
+  const emit = (command: Command): void => {
+    res.write(`data: ${JSON.stringify(command)}\n\n`);
   };
 
   // Keeps the client from calling the stream dead. It does not keep the event page alive.
@@ -222,7 +225,7 @@ const openStream = (req: IncomingMessage, res: ServerResponse, queue: CommandQue
       queue.detach(emit);
     });
 
-  queue.attach(emit, Number.isFinite(lastEventId) ? lastEventId : 0);
+  queue.attach(emit);
 };
 
 const send = (res: ServerResponse, status: number, body: JsonValue): void => {

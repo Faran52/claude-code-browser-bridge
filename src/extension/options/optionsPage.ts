@@ -10,12 +10,14 @@ import {
 } from '@lib/protocol';
 
 import {
+  ALL_SITES,
+  allowOrigin,
   clearAllOriginPolicy,
   clearOriginPolicy,
+  hostPattern,
   originOf,
   type OriginPolicy,
   readOriginPolicy,
-  setOriginPolicy,
 } from '../origin-policy';
 import {
   isNumber,
@@ -29,9 +31,6 @@ interface Settings {
 }
 
 type ConnectionState = 'off' | 'on' | 'wait';
-
-// The one broader grant `decide()` also recognises, so approving it once is enough to stop every future prompt.
-const ALL_SITES = '<all_urls>';
 
 const LOOK_AGAIN_MS = 2000;
 
@@ -50,7 +49,17 @@ const installPromptView = (origin: string): void => {
   $('#masthead', HTMLElement).hidden = true;
   const section = $('#prompt', HTMLElement);
   section.hidden = false;
+
+  // Asked for screenshots, not for a site: the permission is wider, and which sites may be used is still asked.
+  const isCapture = origin === ALL_SITES;
+  $('#promptSite', HTMLElement).hidden = isCapture;
+  $('#promptCapture', HTMLElement).hidden = !isCapture;
+  $('#promptAllowAll', HTMLElement).hidden = isCapture;
   $('#promptOrigin', HTMLElement).textContent = origin;
+
+  if (isCapture) {
+    $('#promptAllow', HTMLElement).textContent = 'Allow screenshots';
+  }
 
   // Awaited before closing: the window disappearing mid-send is exactly the kind of drop no unit test can catch.
   const respond = async (allowed: boolean): Promise<void> => {
@@ -67,15 +76,13 @@ const installPromptView = (origin: string): void => {
     .addEventListener('click', () => {
       void (async () => {
         // An async body runs synchronously to its first await, so the request is still inside the gesture.
-        const granted = await browser.permissions.request({ origins: [`${origin}/*`] });
+        const granted = await browser.permissions.request({ origins: [hostPattern(origin)] });
 
-        if (!granted) {
-          await respond(false);
-          return;
+        if (granted && !isCapture) {
+          await allowOrigin(origin);
         }
 
-        await setOriginPolicy(origin, 'allow');
-        await respond(true);
+        await respond(granted);
       })();
     });
 
@@ -99,6 +106,11 @@ const installPromptView = (origin: string): void => {
       void (async () => {
         // An async body runs synchronously to its first await, so the request is still inside the gesture.
         const granted = await browser.permissions.request({ origins: [ALL_SITES] });
+
+        if (granted) {
+          await allowOrigin(ALL_SITES);
+        }
+
         await respond(granted);
       })();
     });
@@ -207,8 +219,8 @@ export const installOptionsPage = async (): Promise<void> => {
     const policy = await readOriginPolicy();
     await renderSetup(true);
     await renderConnection(port, token);
-    // First, because both lists below read differently once every site is granted.
-    await renderAllSites();
+    // First, because both lists below read differently once every site is allowed.
+    renderAllSites(policy);
     await renderCurrentSite(policy);
     renderApproved(policy);
   };
@@ -315,8 +327,8 @@ export const installOptionsPage = async (): Promise<void> => {
     await render();
   };
 
-  const renderAllSites = async (): Promise<void> => {
-    shownAllSites = await browser.permissions.contains({ origins: [ALL_SITES] });
+  const renderAllSites = (policy: OriginPolicy): void => {
+    shownAllSites = policy[ALL_SITES] !== undefined;
     const button = $('#allowAllSites', HTMLButtonElement);
     button.textContent = shownAllSites ? 'Revoke all sites' : 'Allow all sites';
   };
@@ -340,14 +352,14 @@ export const installOptionsPage = async (): Promise<void> => {
 
     void (async () => {
       // An async body runs synchronously to its first await, so the request is still inside the gesture.
-      const granted = await browser.permissions.request({ origins: [`${origin}/*`] });
+      const granted = await browser.permissions.request({ origins: [hostPattern(origin)] });
 
       if (!granted) {
         say(`${origin} was not granted.`);
         return;
       }
 
-      await setOriginPolicy(origin, 'allow');
+      await allowOrigin(origin);
       await render();
     })();
   };
@@ -358,7 +370,6 @@ export const installOptionsPage = async (): Promise<void> => {
     .addEventListener('click', () => {
       if (shownAllSites) {
         void (async () => {
-          await browser.permissions.remove({ origins: [ALL_SITES] });
           await clearAllOriginPolicy();
           await render();
         })();
@@ -375,6 +386,7 @@ export const installOptionsPage = async (): Promise<void> => {
           return;
         }
 
+        await allowOrigin(ALL_SITES);
         await render();
       })();
     });
@@ -406,7 +418,7 @@ export const installOptionsPage = async (): Promise<void> => {
     .addEventListener('click', () => {
       void (async () => {
         await browser.storage.local.remove('token');
-        await browser.permissions.remove({ origins: [ALL_SITES] });
+        await clearAllOriginPolicy();
         say('Reset. This browser connects again by itself.');
         await render();
       })();

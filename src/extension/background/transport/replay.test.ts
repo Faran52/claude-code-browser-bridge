@@ -4,6 +4,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import { fail, ok } from '@lib/protocol';
@@ -41,8 +42,7 @@ const afterPageDeath = createLedger;
 describe('the replay invariant', () => {
   it('answers a finished command from the record instead of running it again', async () => {
     const first = createLedger();
-    const claim = first.claim('c1');
-    expect(claim).toBe(true);
+    await first.begin('c1');
     await first.record(ok('c1', { clicked: true }));
 
     const revived = afterPageDeath();
@@ -56,17 +56,17 @@ describe('the replay invariant', () => {
     });
   });
 
-  it('re-runs a command that was interrupted mid-dispatch', async () => {
+  it('says a command cut short may have happened, instead of running it again', async () => {
     const first = createLedger();
-    const claim = first.claim('c2');
-    expect(claim).toBe(true);
+    await first.begin('c2');
 
     const revived = afterPageDeath();
+    const recalled = revived.recall('c2');
 
-    const recalled = await revived.recall('c2');
-    expect(recalled).toBeNull();
-    const c2ClaimResult = revived.claim('c2');
-    expect(c2ClaimResult).toBe(true);
+    await expect(recalled).resolves.toMatchObject({
+      error: { code: 'SCRIPT_ERROR' },
+      ok: false,
+    });
   });
 
   it('recalls nothing for an id it has never seen', async () => {
@@ -102,31 +102,6 @@ describe('the replay invariant', () => {
       await expect(recalled).resolves.toBeNull();
     }
   });
-
-  it('recalls nothing for an id claimed but not recorded, even within one page life', async () => {
-    const ledger = createLedger();
-    ledger.claim('c3');
-    await ledger.record(ok('other', null));
-
-    const recalled = ledger.recall('c3');
-    await expect(recalled).resolves.toBeNull();
-  });
-});
-
-describe('claim', () => {
-  it('lets exactly one of two concurrent handlers run the command', () => {
-    const ledger = createLedger();
-
-    const winners = [ledger.claim('c4'), ledger.claim('c4')];
-
-    expect(winners).toEqual([true, false]);
-  });
-
-  it('does not block a different id', () => {
-    const ledger = createLedger();
-
-    expect([ledger.claim('a'), ledger.claim('b')]).toEqual([true, true]);
-  });
 });
 
 describe('record', () => {
@@ -145,22 +120,22 @@ describe('record', () => {
     });
   });
 
-  it('evicts the oldest once 200 results are held', async () => {
+  it('evicts the oldest once 50 results are held', async () => {
     const ledger = createLedger();
 
-    for (let i = 0; i < 201; i += 1) {
+    for (let i = 0; i < 51; i += 1) {
       await ledger.record(ok(`id${String(i)}`, i));
     }
 
     const handled = stored();
-    expect(handled?.order).toHaveLength(200);
+    expect(handled?.order).toHaveLength(50);
     expect(handled?.order[0]).toBe('id1');
     const keys = Object.keys(handled?.results ?? {});
-    expect(keys).toHaveLength(200);
+    expect(keys).toHaveLength(50);
     const recalled = ledger.recall('id0');
     await expect(recalled).resolves.toBeNull();
-    const id200RecallResult = ledger.recall('id200');
-    await expect(id200RecallResult).resolves.toMatchObject({ data: 200 });
+    const newest = ledger.recall('id50');
+    await expect(newest).resolves.toMatchObject({ data: 50 });
   });
 
   it('overwrites rather than duplicating when the same id is recorded twice', async () => {
@@ -168,8 +143,29 @@ describe('record', () => {
     await ledger.record(ok('same', 'first'));
     await ledger.record(ok('same', 'second'));
 
-    expect(stored()?.order).toEqual(['same', 'same']);
+    expect(stored()?.order).toEqual(['same']);
     const recalled = ledger.recall('same');
     await expect(recalled).resolves.toMatchObject({ data: 'second' });
+  });
+
+  it('keeps a note in place of an answer too large to hold on to', async () => {
+    const ledger = createLedger();
+    const picture = 'x'.repeat(100_001);
+    await ledger.record(ok('big', picture));
+
+    const recalled = ledger.recall('big');
+
+    await expect(recalled).resolves.toMatchObject({
+      error: { code: 'SCRIPT_ERROR' },
+      ok: false,
+    });
+  });
+
+  it('carries on when storage is full, because the answer in hand still counts', async () => {
+    const ledger = createLedger();
+    vi.spyOn(browser.storage.session, 'set').mockRejectedValueOnce(new Error('quota exceeded'));
+
+    const recorded = ledger.record(ok('a', 1));
+    await expect(recorded).resolves.toBeUndefined();
   });
 });

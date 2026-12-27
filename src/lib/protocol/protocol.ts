@@ -30,6 +30,8 @@ export interface CommandError extends JsonObject {
 // One command, as delivered in the `data:` field of an SSE event whose `id:` is its sequence.
 export interface Command {
   args: JsonValue;
+  // When the caller stops waiting, in epoch milliseconds. Acting after that would surprise everyone.
+  expiresAt: number;
   id: string;
   // Which server process asked, leader or follower, so the extension groups tabs by session, not by connection.
   sessionId: string;
@@ -99,7 +101,8 @@ export const isCommand = (value: unknown): value is Command => {
 
   return typeof Reflect.get(value, 'id') === 'string'
     && typeof Reflect.get(value, 'tool') === 'string'
-    && typeof Reflect.get(value, 'sessionId') === 'string';
+    && typeof Reflect.get(value, 'sessionId') === 'string'
+    && typeof Reflect.get(value, 'expiresAt') === 'number';
 };
 
 // ok:false with no error object would make every reader take `.code` off undefined.
@@ -147,13 +150,13 @@ export const isCallBody = (value: unknown): value is CallBody => {
 // The native messaging host, named identically in the manifest the server writes and the extension's lookup.
 export const HOST_NAME = 'claude_code_browser_bridge';
 
-// Loopback only. A second server instance is expected to fail on EADDRINUSE and exit.
+// Loopback only. A second server finds the port taken and hands its calls to the first.
 export const DEFAULT_PORT = 8765;
 export const MAX_PORT = 65_535;
 export const DEFAULT_HOST = '127.0.0.1';
 
-// Doubles as the queue's eviction bound: Claude Code awaits each call, so a late one is worthless.
-export const COMMAND_TIMEOUT_MS = 30_000;
+// Longer than the longest honest wait: two questions to the user at 30 seconds each, then a page load.
+export const COMMAND_TIMEOUT_MS = 90_000;
 
 // Anything can be thrown, and every boundary that catches one has to say something about it.
 export const messageOf = (error: unknown): string => {

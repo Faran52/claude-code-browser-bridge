@@ -6,7 +6,7 @@ a token the native messaging host hands it.
 
 ## Getting set up
 
-Node 26.8.1 and pnpm 12.1 or newer; `corepack enable` picks up the pinned version.
+Node 26.8.1 and pnpm 12.1 or newer (the published package itself runs on Node 24); `corepack enable` picks up the pinned version.
 
 ```bash
 pnpm install
@@ -24,7 +24,8 @@ pnpm build          # writes dist/ (the extension) and dist-server/ (the MCP ser
 pnpm start          # web-ext run, scratch profile
 ```
 
-`dist/` is what becomes the `.xpi`; `dist-server/` is what Claude Code spawns.
+`dist/` is what becomes the `.xpi`; `dist-server/` is what Claude Code spawns. Publish the server with
+`pnpm publish`: npm refuses to run in this repository, because `devEngines` pins pnpm.
 
 ## Standards
 

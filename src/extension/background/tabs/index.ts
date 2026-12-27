@@ -11,6 +11,7 @@ export {
 export {
   assertAllowed,
   assertAllowedInteractive,
+  assertCanCapture,
   decide,
 } from './permissions';
 export type {

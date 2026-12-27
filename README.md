@@ -18,9 +18,10 @@ Firefox differs from Chrome in two ways that decide the architecture, both measu
 So this uses **SSE down, POST up** — which is MCP's own HTTP+SSE transport — and a **20-second
 alarm** as the keepalive.
 
-`EventSource` reconnects and replays `Last-Event-ID` on its own, so resume is the spec's job, not
-ours. The server queues commands and the extension drains on reconnect: a suspended event page
-delays a command, it never drops one.
+`EventSource` reconnects on its own. The server keeps every command until it is answered and sends
+what is waiting again on reconnect, and the extension remembers what it has already run: a suspended
+event page delays a command, it does not drop or repeat one. A command unanswered after 90 seconds
+fails, and the extension will not run it late. `BROWSER_BRIDGE_TIMEOUT_MS` changes that limit.
 
 ## Architecture
 
@@ -60,6 +61,30 @@ The token never passes through a UI. The extension asks a native messaging host 
 spawns that host only for the extension ID named in the host manifest's `allowed_extensions`.
 
 ## Install
+
+Needs Node 24 or newer, Firefox 140 or newer, and Claude Code.
+
+1. Add [Claude Code Browser Bridge](https://addons.mozilla.org/firefox/addon/claude-code-browser-bridge/)
+   to Firefox.
+2. Register the server, once:
+
+   ```sh
+   claude mcp add -s user claude-code-browser-bridge -- npx -y claude-code-browser-bridge
+   ```
+
+3. Start a new Claude Code session. The browser connects by itself.
+
+Step 2 fails to start in a project whose `package.json` pins another package manager through
+`devEngines`, because npm refuses to run there. Install it once instead, with
+`npm install -g claude-code-browser-bridge` from any other folder, and register
+`claude-code-browser-bridge` as the command.
+
+On Windows, also run `npx -y claude-code-browser-bridge --setup` and the `reg add` line it prints.
+
+Version 1.1.0 renamed the server, the native host and the environment variables, which now start with
+`BROWSER_BRIDGE_`. Coming from an earlier version, remove the old MCP entry and follow step 2 again.
+
+### From source
 
 ```sh
 pnpm install
@@ -119,6 +144,10 @@ no answer counts as declined. An origin you have already allowed or denied is ne
 and a call against one still awaiting a first decision returns `PERMISSION_REQUIRED` if the popup
 times out or nothing is there to answer it.
 
+**Screenshots and recordings ask once more.** Firefox lets an add-on photograph a tab only with its
+permission for all sites, so the first screenshot opens a popup of its own. Allowing it does not
+approve any site: each one is still asked about before Claude can use it or picture it.
+
 **Allow all sites**, under Advanced in the options page or as a third option on any per-site
 prompt, requests Firefox's own `<all_urls>` permission in one click instead of one per origin — the
 same permission every per-site grant already draws from, just asked for in full at once. Revoked
@@ -131,7 +160,7 @@ a bundled schema file, so the shape is:
 
 ```json
 { "policies": { "3rdparty": { "Extensions": {
-  "claude-code-browser-bridge@faran52.github.io": { "blockedUrlPatterns": ["bank.example.com", "*.internal.corp"] }
+  "claude-firefox@faran52.github.io": { "blockedUrlPatterns": ["bank.example.com", "*.internal.corp"] }
 } } } }
 ```
 
@@ -201,8 +230,9 @@ suspension and wakeup, synthetic input on real sites, and screenshot coordinates
 - **`read_console_messages` starts at `document_idle`.** Nothing logged before the content script
   runs is recoverable — there is no buffered replay for console the way `PerformanceObserver`
   provides one for requests. Early *requests* do show up, without their method or status.
-- **Failover has a brief window.** A follower only notices the leader is gone, and promotes itself,
-  on its next tool call — a session that is idle at that exact moment waits out one timeout first.
+- **Failover happens on the next call.** A follower notices the leader is gone, and takes over the
+  port, when it next calls a tool. If the leader dies while carrying out a call, that call fails and
+  says the action may have happened, rather than being run a second time.
   `BROWSER_BRIDGE_PORT=0` opts a session out of this entirely: an ephemeral port is never the same
   twice, so nothing else can find it to become a follower of it.
 - **`navigate` with `force` is best effort.** It stops the page raising its "Leave site?" dialog, so
@@ -211,8 +241,6 @@ suspension and wakeup, synthetic input on real sites, and screenshot coordinates
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.
-- **The name invokes two trademarks.** AMO rejects add-ons implying affiliation, so a listing may
-  need a different display name. Local install and self-hosting are unaffected.
 - **No browser e2e yet.** Firefox-specific behavior still requires the manual checks above.
 
 ## Licence

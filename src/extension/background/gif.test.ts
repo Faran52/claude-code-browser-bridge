@@ -145,7 +145,7 @@ const isSession = (value: unknown): value is StoredSession => {
 };
 
 const session = (): StoredSession | undefined => {
-  const stored = browserFake.session.get('gifSession');
+  const stored = browserFake.session.get('gif:session-1');
   return isSession(stored) ? stored : undefined;
 };
 
@@ -170,7 +170,7 @@ afterEach(() => {
 
 describe('recording control', () => {
   it('starts a recording with no frames', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     const nextSession = session();
 
@@ -181,19 +181,19 @@ describe('recording control', () => {
   });
 
   it('stops and reports how many frames it holds', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click');
 
-    const result = await gifCreator({ action: 'stop_recording' });
+    const result = await gifCreator(SESSION, { action: 'stop_recording' });
 
     expect(result).toMatchObject({ frames: 1 });
     expect(session()?.recording).toBe(false);
   });
 
   it('discards frames on clear', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click');
-    await gifCreator({ action: 'clear' });
+    await gifCreator(SESSION, { action: 'clear' });
 
     const nextSession = session();
 
@@ -204,22 +204,22 @@ describe('recording control', () => {
   });
 
   it('refuses to export with nothing recorded', async () => {
-    const gifReply = gifCreator({ action: 'export' });
+    const gifReply = gifCreator(SESSION, { action: 'export' });
     await expect(gifReply).rejects.toThrow(CommandFailure);
   });
 
   it('drops a stored recording whose frames are not objects', async () => {
-    browserFake.session.set('gifSession', {
+    browserFake.session.set('gif:session-1', {
       frames: [null],
       recording: true,
     });
 
-    const gifReply = gifCreator({ action: 'export' });
+    const gifReply = gifCreator(SESSION, { action: 'export' });
     await expect(gifReply).rejects.toThrow('Nothing recorded yet');
   });
 
   it('drops a recording stored before frames carried a scale, rather than drawing one at NaN', async () => {
-    browserFake.session.set('gifSession', {
+    browserFake.session.set('gif:session-1', {
       frames: [{
         dataUrl: 'x',
         label: 'old',
@@ -227,7 +227,7 @@ describe('recording control', () => {
       recording: true,
     });
 
-    const gifReply = gifCreator({ action: 'export' });
+    const gifReply = gifCreator(SESSION, { action: 'export' });
     await expect(gifReply).rejects.toThrow('Nothing recorded yet');
   });
 });
@@ -240,7 +240,7 @@ describe('captureFrame', () => {
   });
 
   it('records the label and the click point', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click', [10, 20]);
 
     expect(session()?.frames[0]).toMatchObject({
@@ -250,7 +250,7 @@ describe('captureFrame', () => {
   });
 
   it('hides the overlay while photographing, then puts it back', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click');
 
     const visibility = browserFake.sent
@@ -266,7 +266,7 @@ describe('captureFrame', () => {
   });
 
   it('stops collecting once it is full rather than growing without bound', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     for (let i = 0; i < 45; i += 1) {
       await captureFrame(SESSION, 1, `action ${String(i)}`);
@@ -276,7 +276,7 @@ describe('captureFrame', () => {
   });
 
   it('says nothing when the tab has gone, because a recording must never fail an action', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     const frame = captureFrame(SESSION, 404, 'left click');
     await expect(frame).resolves.toBeUndefined();
     expect(session()?.frames).toHaveLength(0);
@@ -284,7 +284,7 @@ describe('captureFrame', () => {
 
   it('says nothing when the tab has no window', async () => {
     browserFake.tabs = [fakeTab({ windowId: undefined })];
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     const frame = captureFrame(SESSION, 1, 'left click');
     await expect(frame).resolves.toBeUndefined();
@@ -306,7 +306,7 @@ describe('captureFrame', () => {
         return result;
       });
 
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
 
@@ -322,7 +322,7 @@ describe('captureFrame', () => {
       id: 2,
     })];
 
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
     expect(session()?.frames).toHaveLength(0);
@@ -337,7 +337,7 @@ describe('captureFrame', () => {
       ok: false,
     });
 
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     await captureFrame(SESSION, 1, 'left click');
     expect(session()?.frames).toHaveLength(1);
@@ -346,7 +346,7 @@ describe('captureFrame', () => {
 
 describe('export', () => {
   const record = async (frames: number, click?: number[]): Promise<void> => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
 
     for (let i = 0; i < frames; i += 1) {
       await captureFrame(SESSION, 1, `action ${String(i)}`, click);
@@ -355,7 +355,7 @@ describe('export', () => {
 
   it('encodes the frames into something that starts like a GIF', async () => {
     await record(2);
-    const result = await gifCreator({ action: 'export' });
+    const result = await gifCreator(SESSION, { action: 'export' });
     const encoded = 'base64' in result && typeof result.base64 === 'string' ? result.base64 : '';
     const bytes = Buffer.from(encoded, 'base64').toString('latin1');
 
@@ -366,7 +366,7 @@ describe('export', () => {
 
   it('draws a click indicator where the click was', async () => {
     await record(1, [5, 5]);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     expect(arcs).toEqual([[
       5,
@@ -375,44 +375,44 @@ describe('export', () => {
     ]]);
   });
 
-  it('scales the indicator to the frame, which is device pixels while the click is css pixels', async () => {
+  it('scales the indicator to the frame, which is captured no larger than the gif', async () => {
     browserFake.contentReplies.set('page_info', {
       data: {
         metrics: {
           devicePixelRatio: 2,
           scrollHeight: 20,
           scrollY: 0,
-          viewportHeight: 10,
-          viewportWidth: 10,
+          viewportHeight: 1000,
+          viewportWidth: 1600,
         },
       },
       ok: true,
     });
 
     await record(1, [5, 5]);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     expect(arcs).toEqual([[
-      10,
-      10,
-      44,
+      2.5,
+      2.5,
+      11,
     ]]);
   });
 
   it('draws a dragged path from where it began to where it ended', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click drag', [8, 2], [2, 2]);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     const shaft = lines.slice(0, 2);
     expect(shaft).toEqual([[2, 2], [8, 2]]);
   });
 
   it('leaves the dragged path out when told to', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click drag', [8, 2], [2, 2]);
 
-    await gifCreator({
+    await gifCreator(SESSION, {
       action: 'export',
       options: { showDragPaths: false },
     });
@@ -421,16 +421,16 @@ describe('export', () => {
   });
 
   it('draws no path for a drag that never said where it ended', async () => {
-    await gifCreator({ action: 'start_recording' });
+    await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click drag', undefined, [2, 2]);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     expect(lines).toEqual([]);
   });
 
   it('draws the label and the progress bar by default', async () => {
     await record(1);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     expect(painted).toContain('fillText');
     expect(painted).toContain('fillRect');
@@ -439,7 +439,7 @@ describe('export', () => {
   it('leaves out what it is told to leave out', async () => {
     await record(1, [5, 5]);
 
-    await gifCreator({
+    await gifCreator(SESSION, {
       action: 'export',
       options: {
         showActionLabels: false,
@@ -461,7 +461,7 @@ describe('export', () => {
     }));
 
     await record(1, [100, 50]);
-    await gifCreator({ action: 'export' });
+    await gifCreator(SESSION, { action: 'export' });
 
     expect(canvasSizes[0]).toEqual([800, 400]);
 
@@ -481,7 +481,7 @@ describe('export', () => {
       };
     });
 
-    const gifReply = gifCreator({ action: 'export' });
+    const gifReply = gifCreator(SESSION, { action: 'export' });
     await expect(gifReply).rejects.toThrow('Could not get a 2d context');
   });
 });

@@ -17,17 +17,25 @@ import {
   TOOL_SCHEMAS,
 } from '@lib/tools';
 
+import { version } from '../../package.json';
+
 import {
   createSubmit,
+  isBrowserAttached,
   parsePort,
   parseTimeout,
 } from './bootstrap';
-import { Credential, stateDir } from './credential';
+import { Credential } from './credential';
 import { runDemo } from './demo';
 import { createFacade, toContent } from './facade';
 import { createHttpServer } from './httpServer';
 import { CommandQueue } from './queue';
-import { ensureHostInstalled, setup } from './setup';
+import {
+  ensureHostInstalled,
+  setup,
+  SETUP_COMMAND,
+} from './setup';
+import { stateDir } from './stateDir';
 
 // Claude Code spawns this over stdio, so stdout is the transport and every diagnostic goes to stderr.
 
@@ -62,13 +70,32 @@ const http = createHttpServer({
 });
 const mcp = new McpServer({
   name: 'claude-code-browser-bridge',
-  version: '0.1.0',
+  version,
 });
+
+// The bound port, not the requested one: port 0 means "pick one", and the native host has to be told the answer.
+const boundPort = (): number => {
+  const address = http.server.address();
+  return typeof address === 'object' && address !== null ? address.port : port;
+};
+
+const publishPort = (): void => {
+  const directory = stateDir();
+
+  mkdirSync(directory, {
+    recursive: true,
+    mode: 0o700,
+  });
+
+  const bound = boundPort();
+  writeFileSync(join(directory, 'port'), String(bound), { mode: 0o600 });
+};
 
 const { role, submit } = await createSubmit({
   commandTimeoutMs,
   credential,
   http,
+  onLead: publishPort,
   port,
   queue,
   sessionId,
@@ -112,22 +139,12 @@ if (role === 'follower') {
   );
 }
 else {
-  // The bound port, not the requested one: port 0 means "pick one", and the native host has to be told the answer.
-  const address = http.server.address();
-  const boundPort = typeof address === 'object' && address !== null ? address.port : port;
-
-  mkdirSync(stateDir(), {
-    recursive: true,
-    mode: 0o700,
-  });
-
-  const directory = stateDir();
-  writeFileSync(join(directory, 'port'), String(boundPort), { mode: 0o600 });
+  const bound = boundPort();
 
   console.error(
-    `[claude-code-browser-bridge] listening on http://${DEFAULT_HOST}:${String(boundPort)}\n`
+    `[claude-code-browser-bridge] listening on http://${DEFAULT_HOST}:${String(bound)}\n`
     + '[claude-code-browser-bridge] the extension picks up the connection from the native host; if it does not,\n'
-    + '[claude-code-browser-bridge] run: node dist-server/index.js --setup',
+    + `[claude-code-browser-bridge] run: ${SETUP_COMMAND}`,
   );
 }
 
@@ -135,7 +152,8 @@ else {
 if (process.argv.includes('--demo')) {
   const exitCode = await runDemo({
     connected: () => {
-      return queue.connected;
+      const bound = boundPort();
+      return isBrowserAttached(bound, credential);
     },
     run: (tool, args) => {
       return facade.run(tool, args);
@@ -151,5 +169,9 @@ if (process.argv.includes('--demo')) {
   });
   process.exit(exitCode);
 }
+
+// A session that crashes sends no signal, and a server left behind would hold the port against the next one.
+process.stdin.on('end', shutdown);
+process.stdin.on('close', shutdown);
 
 await mcp.connect(new StdioServerTransport());

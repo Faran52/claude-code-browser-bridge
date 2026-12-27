@@ -126,6 +126,7 @@ describe('connect', () => {
       'message',
       JSON.stringify({
         args: {},
+        expiresAt: Date.now() + 60_000,
         id: 'm1',
         sessionId: 'session-1',
         tool: 'tabs_context_mcp',
@@ -157,6 +158,7 @@ describe('connect', () => {
     for (const id of items) {
       streams[0]?.emit('message', JSON.stringify({
         args: {},
+        expiresAt: Date.now() + 60_000,
         id,
         sessionId: 'session-1',
         tool: 'tabs_context_mcp',
@@ -227,6 +229,7 @@ describe('handle', () => {
     const { handle } = await load();
     const command = JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'r1',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
@@ -241,18 +244,18 @@ describe('handle', () => {
     expect(posted[1]?.body).toEqual(posted[0]?.body);
   });
 
-  it('drops a duplicate that arrives while the first is still in flight', async () => {
+  it('leaves alone a command nobody is waiting for any more', async () => {
     const { handle } = await load();
     const command = JSON.stringify({
       args: {},
+      expiresAt: Date.now() - 1,
       id: 'r2',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
     });
 
-    await Promise.all([handle(command, SETTINGS), handle(command, SETTINGS)]);
-
-    expect(posted).toHaveLength(1);
+    await handle(command, SETTINGS);
+    expect(posted).toHaveLength(0);
   });
 
   it('does not retry a result the server failed to accept', async () => {
@@ -261,6 +264,7 @@ describe('handle', () => {
 
     const command = JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'r3',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
@@ -275,6 +279,7 @@ describe('handle', () => {
 
     await handle(JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'r4',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
@@ -295,6 +300,7 @@ describe('handle', () => {
 
     await handle(JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'r5',
       sessionId: 'session-1',
       tool: 'not_a_tool',
@@ -448,6 +454,40 @@ describe('ensureConnected', () => {
     expect(streams).toHaveLength(1);
   });
 
+  it('asks the host for a new token once the server refuses the stored one', async () => {
+    browserFake.local.set('token', 'stale');
+
+    browserFake.nativeReply = {
+      ok: true,
+      port: 9200,
+      token: 'fresh',
+    };
+
+    const { ensureConnected } = await load();
+    await ensureConnected();
+    const [refused] = streams;
+    refused?.close();
+    refused?.emit('error');
+
+    await ensureConnected();
+
+    expect(streams[1]?.url).toContain('token=fresh');
+    const stored = browserFake.local.get('token');
+    expect(stored).toBe('fresh');
+  });
+
+  it('keeps the stored token while the server is only away', async () => {
+    browserFake.local.set('token', 'stored');
+    const { ensureConnected } = await load();
+    await ensureConnected();
+    streams[0]?.emit('error');
+
+    await ensureConnected();
+
+    expect(browser.runtime.connectNative).not.toHaveBeenCalled();
+    expect(streams).toHaveLength(1);
+  });
+
   it('releases the single-flight latch even when the attempt throws', async () => {
     browserFake.local.set('token', 'stored');
     const { ensureConnected } = await load();
@@ -479,6 +519,7 @@ describe('a command whose handling throws', () => {
 
     await handle(JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'boom',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',
@@ -486,6 +527,7 @@ describe('a command whose handling throws', () => {
 
     await handle(JSON.stringify({
       args: {},
+      expiresAt: Date.now() + 60_000,
       id: 'after',
       sessionId: 'session-1',
       tool: 'tabs_context_mcp',

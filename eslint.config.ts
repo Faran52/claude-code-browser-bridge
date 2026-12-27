@@ -32,6 +32,10 @@ const config = await linteljs({
   ],
   html: true,
   testing: 'vitest',
+}, {
+  // execCommand is the only insertion a rich text editor treats as typing, and it has no successor.
+  files: ['src/extension/content/typing.ts'],
+  rules: { '@typescript-eslint/no-deprecated': 'off' },
 });
 
 export default config;

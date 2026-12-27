@@ -111,7 +111,7 @@ describe('remember', () => {
     const text = JSON.stringify(result.ok ? result.data : result);
     const path = /Saved to (\S+\.jpg)/.exec(text)?.[1] ?? '';
 
-    expect(path).toMatch(/ss_1\.jpg$/);
+    expect(path).toMatch(/ss_1-[\da-f]{8}\.jpg$/);
     const nextText = readFileSync(path).toString();
     expect(nextText).toBe('a tiny picture');
   });

@@ -40,7 +40,7 @@ const opened = (data: JsonValue): Result[] => {
 const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<typeof runDemo>[0] => {
   const result: Parameters<typeof runDemo>[0] = {
     connected: () => {
-      return connected;
+      return Promise.resolve(connected);
     },
     run: (tool) => {
       calls.push(tool);

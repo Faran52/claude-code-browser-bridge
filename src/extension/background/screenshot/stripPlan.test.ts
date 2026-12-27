@@ -6,11 +6,9 @@ import {
 
 import { present } from '@mocks/present';
 
-import {
-  MAX_STRIPS,
-  type PageMetrics,
-  planStrips,
-} from './stripPlan';
+import { MAX_STRIPS, planStrips } from './stripPlan';
+
+import type { PageMetrics } from '@lib/protocol';
 
 const page = (overrides: Partial<PageMetrics> = {}): PageMetrics => {
   const pageMetrics: PageMetrics = {
@@ -85,5 +83,16 @@ describe('planStrips', () => {
   it('never plans zero strips', () => {
     const pageResult = page({ scrollHeight: 0 });
     expect(planStrips(pageResult).offsets).toEqual([0]);
+  });
+
+  it('stops short of a canvas Firefox would leave blank', () => {
+    const plan = planStrips(page({
+      devicePixelRatio: 2,
+      scrollHeight: 100_000,
+      viewportHeight: 1500,
+    }));
+
+    expect(plan.canvasHeight).toBeLessThanOrEqual(32_767);
+    expect(plan.truncated).toBe(true);
   });
 });

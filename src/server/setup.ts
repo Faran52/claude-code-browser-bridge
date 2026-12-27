@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   writeFileSync,
 } from 'node:fs';
@@ -9,9 +10,19 @@ import { fileURLToPath } from 'node:url';
 
 import { HOST_NAME, messageOf } from '@lib/protocol';
 
+import { stateDir } from './stateDir';
+
+interface Launch {
+  args: string[];
+  command: string;
+}
+
 const OWNER_EXECUTABLE = 0o700;
 
-export const EXTENSION_ID = 'claude-code-browser-bridge@faran52.github.io';
+export const SETUP_COMMAND = 'npx -y claude-code-browser-bridge --setup';
+
+// Predates the rename. Mozilla ties the listing to it, so a new one would strand everybody who installed the add-on.
+export const EXTENSION_ID = 'claude-firefox@faran52.github.io';
 
 // Windows has no directory Firefox scans; it reads the manifest path out of a registry key instead.
 export const manifestDir = (os: string = platform()): string => {
@@ -34,9 +45,23 @@ export const manifestDir = (os: string = platform()): string => {
   }
 };
 
+// Copied out of the package, because the npx cache it may sit in can be cleared at any time.
+const keepBroker = (): string => {
+  const dir = stateDir();
+  const kept = join(dir, 'broker.mjs');
+
+  mkdirSync(dir, {
+    recursive: true,
+    mode: 0o700,
+  });
+
+  copyFileSync(new URL('broker.js', import.meta.url), kept);
+  return kept;
+};
+
 // Rewritten every call: the launcher bakes in an absolute interpreter path, which an nvm switch invalidates.
 export const installHost = (os: string = platform()): string => {
-  const broker = fileURLToPath(new URL('broker.js', import.meta.url));
+  const broker = keepBroker();
   const dir = manifestDir(os);
 
   mkdirSync(dir, {
@@ -67,27 +92,50 @@ export const ensureHostInstalled = (): void => {
   catch (error) {
     console.error(
       `[claude-code-browser-bridge] Could not install the native messaging host: ${messageOf(error)}\n`
-      + '  Run `npx -y claude-code-browser-bridge --setup` to see the full diagnosis.',
+      + `  Run \`${SETUP_COMMAND}\` to see the full diagnosis.`,
     );
   }
+};
+
+// An installed package is named, so that npx keeps it current. A checkout has only its path.
+const launchedBy = (): Launch => {
+  const entry = fileURLToPath(new URL('index.js', import.meta.url));
+  const isInstalled = entry.includes('node_modules');
+  const launch: Launch = isInstalled
+    ? {
+        args: ['-y', 'claude-code-browser-bridge'],
+        command: 'npx',
+      }
+    : {
+        args: [entry],
+        command: process.execPath,
+      };
+  return launch;
+};
+
+const quoted = (word: string): string => {
+  return word.includes(' ') ? `"${word}"` : word;
 };
 
 // Prints the registration rather than running it, which would execute a PATH-resolved binary for the user.
 export const setup = (): number => {
   const os = platform();
   const windows = os === 'win32';
-  const entry = fileURLToPath(new URL('index.js', import.meta.url));
+  const { args, command } = launchedBy();
+  const typed = [command, ...args]
+    .map(quoted)
+    .join(' ');
 
   console.error(
     '[claude-code-browser-bridge] Register with Claude Code by running:\n\n'
-    + `  claude mcp add claude-code-browser-bridge -- ${process.execPath} ${entry}\n\n`
+    + `  claude mcp add claude-code-browser-bridge -- ${typed}\n\n`
     + 'or add this to your MCP config by hand:\n\n'
     + `${JSON.stringify(
       {
         mcpServers: {
           'claude-code-browser-bridge': {
-            args: [entry],
-            command: process.execPath,
+            args,
+            command,
           },
         },
       },
@@ -118,14 +166,8 @@ export const setup = (): number => {
 // Firefox gives native hosts a minimal environment, so both launchers bake in the interpreter path.
 
 const writeShLauncher = (broker: string): string => {
-  const dir = join(homedir(), '.claude-code-browser-bridge');
-
-  mkdirSync(dir, {
-    recursive: true,
-    mode: 0o700,
-  });
-
-  const path = join(dir, 'broker.sh');
+  const directory = stateDir();
+  const path = join(directory, 'broker.sh');
   writeFileSync(path, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(broker)}\n`);
   chmodSync(path, OWNER_EXECUTABLE);
   return path;

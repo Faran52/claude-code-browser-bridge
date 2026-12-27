@@ -7,6 +7,8 @@ import {
   PERMISSION_PROMPT_RESULT,
 } from '@lib/protocol';
 
+import { ALL_SITES, hostPattern } from '../src/extension/origin-policy';
+
 import { present } from './present';
 
 import type { ContentRequest } from '@lib/tools';
@@ -28,6 +30,8 @@ export interface Controls {
   fireTabUpdated: (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
   // How many `tabs.onUpdated` listeners are attached: a wait that settled must leave none.
   tabUpdatedListeners: () => number;
+  // Drives `windows.onRemoved`, as closing a window by its own button does.
+  closeWindow: (windowId: number) => void;
   granted: Set<string>;
   grantOnRequest: boolean;
   // Drives `extension.getViews({ type: 'popup' })`, which is how the options page tells popup from tab.
@@ -39,6 +43,7 @@ export interface Controls {
   // Replies keyed by tool name. Unset answers `{ ok: true, data: null }`; a function is called with the request.
   contentReplies: Map<string, ContentReply>;
   contentThrows: boolean;
+  contentScripts: browser.scripting.RegisteredContentScript[];
   // `port.disconnect()` throwing models a host that already went away.
   nativeDisconnectThrows: boolean;
   nativeReply: JsonValue;
@@ -175,6 +180,7 @@ export const installBrowserFake = (): Controls => {
     alarms: new Map(),
     captureResult: 'data:image/png;base64,AAAA',
     contentReplies: new Map(),
+    contentScripts: [],
     contentThrows: false,
     fireAlarm: () => {
       return undefined;
@@ -197,6 +203,9 @@ export const installBrowserFake = (): Controls => {
     nativeThenDisconnects: false,
     nativeThrows: false,
     promptDecision: 'decline',
+    closeWindow: () => {
+      return undefined;
+    },
     tabUpdatedListeners: () => {
       return 0;
     },
@@ -231,6 +240,14 @@ export const installBrowserFake = (): Controls => {
     return updatedListeners.size;
   };
 
+  const windowClosedListeners = new Set<(windowId: number) => void>();
+
+  controls.closeWindow = (windowId: number): void => {
+    for (const listener of windowClosedListeners) {
+      listener(windowId);
+    }
+  };
+
   const runtimeMessageListeners = new Set<(message: JsonValue) => void>();
 
   const dispatchRuntimeMessage = (message: JsonValue): void => {
@@ -253,7 +270,10 @@ export const installBrowserFake = (): Controls => {
     const allowed = controls.promptDecision === 'allow';
 
     if (allowed) {
-      controls.granted.add(`${origin}/*`);
+      controls.granted.add(hostPattern(origin));
+    }
+
+    if (allowed && origin !== ALL_SITES) {
       controls.local.set('originPolicy', { [origin]: 'allow' });
     }
 
@@ -297,11 +317,20 @@ export const installBrowserFake = (): Controls => {
       }),
     },
 
+    scripting: {
+      getRegisteredContentScripts: asyncFake(() => {
+        return controls.contentScripts;
+      }),
+      registerContentScripts: vi.fn(async (scripts: browser.scripting.RegisteredContentScript[]) => {
+        controls.contentScripts.push(...scripts);
+        await Promise.resolve();
+      }),
+    },
     permissions: {
       contains: asyncFake(({ origins }: OriginList) => {
         return origins
           .every((origin) => {
-            return controls.granted.has(origin);
+            return controls.granted.has(origin) || controls.granted.has(ALL_SITES);
           });
       }),
       remove: asyncFake(({ origins }: OriginList) => {
@@ -523,6 +552,14 @@ export const installBrowserFake = (): Controls => {
 
     windows: {
       WINDOW_ID_CURRENT: -2,
+      onRemoved: {
+        addListener: (fn: (windowId: number) => void) => {
+          windowClosedListeners.add(fn);
+        },
+        removeListener: (fn: (windowId: number) => void) => {
+          windowClosedListeners.delete(fn);
+        },
+      },
       create: asyncFake((props: WindowProps) => {
         const tab = fakeTab({
           id: 200,

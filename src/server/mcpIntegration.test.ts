@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   mkdtempSync,
   readFileSync,
@@ -18,7 +19,12 @@ import {
   it,
 } from 'vitest';
 
-import { type Command, isCommand } from '@lib/protocol';
+import {
+  type Command,
+  fieldOf,
+  isCommand,
+  type JsonValue,
+} from '@lib/protocol';
 import { TOOL_NAMES } from '@lib/tools';
 
 import { present } from '@mocks/present';
@@ -135,6 +141,36 @@ describe('mcp surface', () => {
     expect(result.isError).toBe(true);
     const json = JSON.stringify(result.content);
     expect(json).toContain('EXTENSION_UNREACHABLE');
+  });
+});
+
+describe('the server process', () => {
+  it('ends with its session, even one that crashed without a signal', async () => {
+    const server = spawn(process.execPath, ['dist-server/index.js'], {
+      env: {
+        ...process.env,
+        BROWSER_BRIDGE_PORT: String(port),
+        HOME: home,
+      },
+      stdio: [
+        'pipe',
+        'ignore',
+        'pipe',
+      ],
+    });
+    await once(server.stderr, 'data');
+    server.stdin.end();
+
+    await once(server, 'exit');
+    expect(server.exitCode).toBe(0);
+  }, 20_000);
+
+  it('reports the version the add-on carries', () => {
+    const text = readFileSync('public/manifest.json', 'utf8');
+    const manifest = JSON.parse(text) as JsonValue;
+    const version = fieldOf(manifest, 'version');
+    const server = client.getServerVersion();
+    expect(server?.version).toBe(version);
   });
 });
 

@@ -7,6 +7,8 @@ import {
   vi,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import {
   type Controls,
   installBrowserFake,
@@ -14,10 +16,11 @@ import {
 } from '@mocks/index';
 
 import {
+  assertAllowed,
   assertAllowedInteractive,
+  assertCanCapture,
   decide,
   matchesPattern,
-  originOf,
 } from './permissions';
 
 let browserFake: Controls;
@@ -30,6 +33,19 @@ afterEach(() => {
   uninstallBrowserFake();
   vi.useRealTimers();
 });
+
+const rejection = async <T>(run: Promise<T>): Promise<CommandFailure> => {
+  try {
+    await run;
+  }
+  catch (error) {
+    if (error instanceof CommandFailure) {
+      return error;
+    }
+  }
+
+  throw new Error('expected a CommandFailure');
+};
 
 describe('matchesPattern', () => {
   it('treats a bare domain as the whole domain', () => {
@@ -79,26 +95,6 @@ describe('matchesPattern', () => {
     expect(isMatch).toBe(false);
     const nextIsMatch = matchesPattern('   ', 'https://example.com/');
     expect(nextIsMatch).toBe(false);
-  });
-});
-
-describe('originOf', () => {
-  it('keeps http and https only', () => {
-    const origin = originOf('https://example.com/a/b?c=1');
-    expect(origin).toBe('https://example.com');
-    const httpLocalhostXOrigin = originOf('http://localhost:3000/x');
-    expect(httpLocalhostXOrigin).toBe('http://localhost:3000');
-  });
-
-  it('refuses schemes an extension has no business driving', () => {
-    const aboutConfigOrigin = originOf('about:config');
-    expect(aboutConfigOrigin).toBeNull();
-    const fileEtcPasswdOrigin = originOf('file:///etc/passwd');
-    expect(fileEtcPasswdOrigin).toBeNull();
-    const javascriptAlertOrigin = originOf('javascript:alert(1)');
-    expect(javascriptAlertOrigin).toBeNull();
-    const nonsenseOrigin = originOf('nonsense');
-    expect(nonsenseOrigin).toBeNull();
   });
 });
 
@@ -200,28 +196,159 @@ describe('assertAllowedInteractive', () => {
     vi.useRealTimers();
   });
 
-  it('never prompts for an origin already decided, even a denied one', async () => {
-    browserFake.local.set('originPolicy', { 'https://example.com': 'deny' });
-
+  it('takes closing the window for a no, without waiting out the timeout', async () => {
+    vi.useFakeTimers();
+    browserFake.promptDecision = 'silent';
     const permission = assertAllowedInteractive(URL);
-    await expect(permission).rejects.toThrow(/was denied/);
-    expect(browser.windows.create).not.toHaveBeenCalled();
+
+    await Promise.all([
+      expect(permission).rejects.toThrow(/has not been approved/),
+      (async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        browserFake.closeWindow(99);
+        browserFake.closeWindow(20);
+      })(),
+    ]);
+
+    expect(browser.windows.remove).not.toHaveBeenCalled();
   });
 
-  it('never prompts for an origin already covered by a broader grant such as Allow all sites', async () => {
-    browserFake.granted.add('https://example.com/*');
-
-    const permission = assertAllowedInteractive(URL);
-    await expect(permission).resolves.toBeUndefined();
+  it('never prompts for an address it cannot drive', async () => {
+    const permission = assertAllowedInteractive('not a url');
+    await expect(permission).rejects.toThrow('not a site this extension can drive');
     expect(browser.windows.create).not.toHaveBeenCalled();
   });
 });
 
+describe('assertCanCapture', () => {
+  it('asks once for the permission screenshots need, and leaves every site to be asked for', async () => {
+    browserFake.promptDecision = 'allow';
+    await assertCanCapture();
+    await assertCanCapture();
+
+    expect(browser.windows.create).toHaveBeenCalledTimes(1);
+    const decision = decide('https://example.com/');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
+  it('says what still works when the user refuses', async () => {
+    browserFake.promptDecision = 'decline';
+
+    const permission = assertCanCapture();
+    await expect(permission).rejects.toThrow('read_page');
+  });
+});
+
 describe('decide', () => {
-  it('treats an origin already granted through a broader permission as allow with no stored policy', async () => {
+  it('prompts for an origin nobody has ruled on', async () => {
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
+  it('takes a stored allow only while Firefox still grants the site', async () => {
+    browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
+
+    const revoked = decide('https://example.com/a');
+    await expect(revoked).resolves.toBe('prompt');
+
+    browserFake.granted.add('https://example.com/*');
+    const held = decide('https://example.com/a');
+    await expect(held).resolves.toBe('allow');
+  });
+
+  it('does not take a permission Firefox holds for the user\'s own yes', async () => {
+    browserFake.granted.add('<all_urls>');
+
+    const decision = decide('https://example.com/a');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
+  it('allows any site once the user allowed all of them', async () => {
+    browserFake.granted.add('<all_urls>');
+    browserFake.local.set('originPolicy', { '<all_urls>': 'allow' });
+
+    const decision = decide('https://example.com/a');
+    await expect(decision).resolves.toBe('allow');
+  });
+
+  it('tells two ports of one host apart', async () => {
+    browserFake.granted.add('http://localhost/*');
+    browserFake.local.set('originPolicy', { 'http://localhost:3000': 'allow' });
+
+    const approved = decide('http://localhost:3000/');
+    await expect(approved).resolves.toBe('allow');
+    const sibling = decide('http://localhost:8080/');
+    await expect(sibling).resolves.toBe('prompt');
+  });
+
+  it('reads only the persisted policy, not a session-scoped one', async () => {
+    browserFake.session.set('sessionAllow', ['https://example.com']);
+
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
+  it('lets the managed blocklist override a user allow', async () => {
+    browserFake.local.set('originPolicy', { 'https://bank.test': 'allow' });
+    browserFake.managed.set('blockedUrlPatterns', ['bank.test']);
+
+    const decision = decide('https://bank.test/accounts');
+    await expect(decision).resolves.toBe('managed-deny');
+  });
+
+  it('applies wildcard blocklist patterns', async () => {
+    browserFake.managed.set('blockedUrlPatterns', ['*.internal.corp']);
+
+    const decision = decide('https://wiki.internal.corp/page');
+    await expect(decision).resolves.toBe('managed-deny');
+    const nextDecision = decide('https://example.com/page');
+    await expect(nextDecision).resolves.toBe('prompt');
+  });
+
+  it('denies a scheme an extension has no business driving', async () => {
+    const decision = decide('about:config');
+    await expect(decision).resolves.toBe('unsupported');
+    const fileEtcPasswdDecideResult = decide('file:///etc/passwd');
+    await expect(fileEtcPasswdDecideResult).resolves.toBe('unsupported');
+  });
+
+  it('treats absent managed storage as an empty blocklist', async () => {
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
+  it('treats a managed policy that sets no blocklist as an empty one', async () => {
+    browserFake.managed.set('somethingElse', true);
+
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('prompt');
+  });
+});
+
+describe('assertAllowed', () => {
+  it('passes when the origin is allowed and the host permission is held', async () => {
+    browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
     browserFake.granted.add('https://example.com/*');
 
-    const decision = decide('https://example.com/page');
-    await expect(decision).resolves.toBe('allow');
+    const assertAllowedResult = assertAllowed('https://example.com/x');
+    await expect(assertAllowedResult).resolves.toBeUndefined();
+  });
+
+  it('names administrator policy when the managed list blocks it', async () => {
+    browserFake.managed.set('blockedUrlPatterns', ['example.com']);
+
+    const error = await rejection(assertAllowed('https://example.com/x'));
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+    expect(error.message).toContain('administrator policy');
+  });
+
+  it('asks the user to approve an origin nobody has ruled on', async () => {
+    const error = await rejection(assertAllowed('https://example.com/x'));
+    expect(error.message).toContain('has not been approved');
+  });
+
+  it('rejects a non-http scheme', async () => {
+    const error = await rejection(assertAllowed('about:config'));
+    expect(error.code).toBe('PERMISSION_REQUIRED');
   });
 });

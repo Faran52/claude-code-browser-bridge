@@ -75,6 +75,36 @@ const isContentResponse = (value: unknown): value is ContentResponse => {
   return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'ok') === 'boolean';
 };
 
+// Past what the command itself says it will take, a silent page is showing a dialog or has hung.
+const ANSWER_MS = 10_000;
+const MS_PER_SECOND = 1000;
+
+const allowanceFor = ({ args }: ContentRequest): number => {
+  const inMs = Number(Reflect.get(args, 'timeoutMs') ?? 0);
+  const inSeconds = Number(Reflect.get(args, 'seconds') ?? Reflect.get(args, 'duration') ?? 0);
+  return ANSWER_MS + inMs + inSeconds * MS_PER_SECOND;
+};
+
+const within = async <T>(ms: number, work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new CommandFailure(
+        'TIMEOUT',
+        'The page did not answer. It may be showing a dialog that only the user can close in Firefox. '
+        + 'The action may still have happened, so look at the page before repeating it.',
+      ));
+    }, ms);
+  });
+
+  try {
+    return await Promise.race([work, expired]);
+  }
+  finally {
+    clearTimeout(timer);
+  }
+};
+
 // Forward a command to the page, after checking the tab is ours and its URL one the user approved.
 export const sendToContent = async (
   sessionId: string,
@@ -88,9 +118,14 @@ export const sendToContent = async (
 
   try {
     // Frame 0 explicitly: sendMessage broadcasts, and a sub-frame answers STALE_REF before the top frame finishes.
-    response = await browser.tabs.sendMessage(tab.id, request, { frameId: 0 }) as JsonValue;
+    const answer = browser.tabs.sendMessage(tab.id, request, { frameId: 0 });
+    response = await within(allowanceFor(request), answer) as JsonValue;
   }
-  catch {
+  catch (error) {
+    if (error instanceof CommandFailure) {
+      throw error;
+    }
+
     throw new CommandFailure(
       'SCRIPT_ERROR',
       `No content script in tab ${String(tab.id)}. Reload the page, or check the URL is not a `

@@ -1,4 +1,5 @@
 // Screenshots the model has seen, so upload_image and save_to_disk can find one. The event page would forget.
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -11,7 +12,7 @@ import {
   type UploadFile,
 } from '@lib/protocol';
 
-import { stateDir } from './credential';
+import { stateDir } from './stateDir';
 
 interface Stored {
   base64: string;
@@ -25,6 +26,7 @@ interface ImageKind {
 
 // Small on purpose: a model refers back to the last shot or two, never to the twentieth.
 const CAPACITY = 10;
+const OWNER_CHARS = 8;
 
 const partsOf = (data: JsonValue): Part[] => {
   return Array.isArray(data) ? data.filter(isPart) : [];
@@ -57,6 +59,9 @@ export const createImageStore = () => {
   const kept: Stored[] = [];
   let counter = 0;
 
+  // Every session counts from one into the same folder, so a file also carries whose it is.
+  const owner = randomUUID().slice(0, OWNER_CHARS);
+
   // Files a capture and names its id, and its path when asked, in the text beside the image.
   const remember = (result: Result, saveToDisk: boolean): Result => {
     if (!result.ok) {
@@ -86,7 +91,7 @@ export const createImageStore = () => {
     const notes = [`Screenshot id: ${id}`];
 
     if (saveToDisk) {
-      const path = join(outputDir(), `${id}.${extensionFor(image.mimeType)}`);
+      const path = join(outputDir(), `${id}-${owner}.${extensionFor(image.mimeType)}`);
       writeFileSync(path, Buffer.from(image.base64, 'base64'), { mode: 0o600 });
       notes.push(`Saved to ${path}`);
     }

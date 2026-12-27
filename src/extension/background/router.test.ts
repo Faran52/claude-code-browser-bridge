@@ -37,6 +37,7 @@ const SESSION = 'session-1';
 const run = (tool: string, args: JsonValue = {}): Promise<Result> => {
   return dispatch({
     args,
+    expiresAt: 0,
     id: 'c1',
     sessionId: SESSION,
     tool,
@@ -46,6 +47,7 @@ const run = (tool: string, args: JsonValue = {}): Promise<Result> => {
 const runBare = (tool: string): Promise<Result> => {
   return dispatch({
     args: null,
+    expiresAt: 0,
     id: 'c1',
     sessionId: SESSION,
     tool,
@@ -358,6 +360,20 @@ describe('navigate', () => {
     browserFake.fireTabUpdated(1, { status: 'complete' });
 
     await expect(pending).resolves.toMatchObject({ data: { url: 'https://example.com/page' } });
+  });
+
+  it('reaches a local server over http, port and all', async () => {
+    browserFake.granted.add('http://localhost/*');
+    browserFake.local.set('originPolicy', { 'http://localhost:3000': 'allow' });
+
+    const pending = run('navigate', {
+      tabId: 1,
+      url: 'localhost:3000/app',
+    });
+    await whenListening();
+    browserFake.fireTabUpdated(1, { status: 'complete' });
+
+    await expect(pending).resolves.toMatchObject({ data: { url: 'http://localhost:3000/app' } });
   });
 
   it('goes back through history', async () => {
@@ -777,7 +793,7 @@ describe('gif_creator', () => {
     });
 
     expect(result).toMatchObject({ ok: true });
-    const found = browserFake.session.get('gifSession');
+    const found = browserFake.session.get('gif:session-1');
     expect(found).toMatchObject({ recording: true });
   });
 
@@ -793,7 +809,7 @@ describe('gif_creator', () => {
       tabId: 1,
     });
 
-    const found = browserFake.session.get('gifSession');
+    const found = browserFake.session.get('gif:session-1');
     expect(found).toMatchObject({ frames: [{ label: 'left click' }] });
   });
 
@@ -804,7 +820,7 @@ describe('gif_creator', () => {
       tabId: 1,
     });
 
-    const found = browserFake.session.get('gifSession');
+    const found = browserFake.session.get('gif:session-1');
     expect(found).toBeUndefined();
   });
 });
@@ -834,7 +850,7 @@ describe('the last of the branches', () => {
       text: 'hello world',
     });
 
-    const found = browserFake.session.get('gifSession');
+    const found = browserFake.session.get('gif:session-1');
     expect(found).toMatchObject({ frames: [{ label: 'type: hello world' }] });
   });
 

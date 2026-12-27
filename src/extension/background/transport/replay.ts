@@ -1,4 +1,5 @@
 import {
+  fail,
   fieldOf,
   isResult,
   type JsonObject,
@@ -6,19 +7,23 @@ import {
   type Result,
 } from '@lib/protocol';
 
-import { isString, readSession } from '../../storage';
+import {
+  isString,
+  readSession,
+  writeSession,
+} from '../../storage';
 
 export interface Handled extends JsonObject {
   order: string[];
   results: Record<string, Result>;
 }
 
-// Keyed by result, not id, so a command the event page died during is answered rather than repeated.
+// The server resends what it got no answer to, and a click must not happen twice because an answer was lost.
 export interface Ledger {
-  // Returns the stored result, or null when the id is new or died mid-dispatch.
+  // Written before the work starts, so that a command cut short is known to have begun.
+  begin: (id: string) => Promise<void>;
+  // The answer to resend, or null when the id is new.
   recall: (id: string) => Promise<Result | null>;
-  // True if this call won the right to run it; false if another handler already claimed it.
-  claim: (id: string) => boolean;
   record: (result: Result) => Promise<void>;
 }
 
@@ -43,20 +48,59 @@ const isHandled = (value: JsonValue): value is Handled => {
 };
 
 const KEY = 'handled';
-const LIMIT = 200;
 
-// Claims are in memory too: replay arrives as one burst, and an async read-modify-write would run it twice.
+// Fifty answers of this size are half of what session storage holds.
+const LIMIT = 50;
+const MAX_CHARS = 100_000;
+
+const interrupted = (id: string): Result => {
+  return fail(
+    id,
+    'SCRIPT_ERROR',
+    'Firefox stopped the extension while this was running, so it may or may not have happened. '
+    + 'Look at the page before repeating it.',
+  );
+};
+
+const compact = (result: Result): Result => {
+  return JSON.stringify(result).length <= MAX_CHARS
+    ? result
+    : fail(result.id, 'SCRIPT_ERROR', 'This finished, but its answer was lost on the way. Ask for it again.');
+};
+
 export const createLedger = (): Ledger => {
-  const claimed = new Set<string>();
+  const store = async (result: Result): Promise<void> => {
+    try {
+      const handled = await readSession(KEY, isHandled);
+      const earlier = (handled?.order ?? [])
+        .filter((id) => {
+          return id !== result.id;
+        });
+      const order = [...earlier, result.id].slice(-LIMIT);
+      const all = {
+        ...handled?.results,
+        [result.id]: compact(result),
+      };
+      const results = Object.fromEntries(
+        Object.entries(all)
+          .filter(([id]) => {
+            return order.includes(id);
+          }),
+      );
+
+      await writeSession(KEY, {
+        order,
+        results,
+      });
+    }
+    catch {
+      // Storage being full must not cost the caller an answer that is already in hand.
+    }
+  };
 
   const ledger: Ledger = {
-    claim: (id: string): boolean => {
-      if (claimed.has(id)) {
-        return false;
-      }
-
-      claimed.add(id);
-      return true;
+    begin: async (id: string): Promise<void> => {
+      await store(interrupted(id));
     },
 
     recall: async (id: string): Promise<Result | null> => {
@@ -64,30 +108,7 @@ export const createLedger = (): Ledger => {
       return handled?.results[id] ?? null;
     },
 
-    record: async (result: Result): Promise<void> => {
-      const handled = await readSession(KEY, isHandled);
-      const order = [...handled?.order ?? [], result.id].slice(-LIMIT);
-      const keep = new Set(order);
-      const all = {
-        ...handled?.results,
-        [result.id]: result,
-      };
-
-      // Keep what survived eviction rather than deleting what did not: same outcome, no mutation.
-      const results = Object.fromEntries(
-        Object.entries(all)
-          .filter(([id]) => {
-            return keep.has(id);
-          }),
-      );
-
-      await browser.storage.session.set({
-        [KEY]: {
-          order,
-          results,
-        },
-      });
-    },
+    record: store,
   };
   return ledger;
 };

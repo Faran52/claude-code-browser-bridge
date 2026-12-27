@@ -1,5 +1,6 @@
 // Most tools pass through; batch, tabless navigate and computer{wait} expand or resolve here.
 import {
+  fail,
   fieldOf,
   isPart,
   type JsonObject,
@@ -61,18 +62,6 @@ const sleep = (ms: number): Promise<void> => {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-};
-
-const refuse = (id: string, message: string): Result => {
-  const result: Result = {
-    error: {
-      code: 'INVALID_ARGS',
-      message,
-    },
-    id,
-    ok: false,
-  };
-  return result;
 };
 
 // Everything a tool returned, flattened into MCP content blocks.
@@ -161,18 +150,15 @@ export const createFacade = (submit: Submit) => {
     const parsed = parseTool(tool, args);
 
     if (!parsed.ok) {
-      const items = [refuse(tool, parsed.issues)];
+      const items = [fail(tool, 'INVALID_ARGS', parsed.issues)];
       return items;
     }
 
     return await dispatch(parsed.call, images, submit, run);
   };
 
-  const result = {
-    run,
-    submit,
-  };
-  return result;
+  const facade = { run };
+  return facade;
 };
 
 const dispatch = async (call: ParsedTool, images: Images, submit: Submit, run: Run): Promise<Result[]> => {
@@ -241,13 +227,13 @@ const batch = async (args: ToolArgs<'browser_batch'>, run: Run): Promise<Result[
 
   for (const action of args.actions) {
     if (!isToolName(action.name) || action.name === 'browser_batch') {
-      collected.push(refuse('batch', `"${action.name}" cannot be used inside browser_batch.`));
+      collected.push(fail('batch', 'INVALID_ARGS', `"${action.name}" cannot be used inside browser_batch.`));
       return collected;
     }
 
     // The tool description promises this. Resolving a tab here would append a tab list mid-batch.
     if (action.name === 'navigate' && action.input.tabId === undefined) {
-      collected.push(refuse('batch', 'navigate requires an explicit tabId inside browser_batch.'));
+      collected.push(fail('batch', 'INVALID_ARGS', 'navigate requires an explicit tabId inside browser_batch.'));
       return collected;
     }
 
@@ -297,14 +283,7 @@ const navigate = async (args: ToolArgs<'navigate'>, submit: Submit): Promise<Res
   const tabId = firstTabId(context.data);
 
   if (tabId === undefined) {
-    const results: Result[] = [{
-      error: {
-        code: 'TAB_GONE',
-        message: 'No tab available to navigate.',
-      },
-      id: 'navigate',
-      ok: false,
-    }];
+    const results = [fail('navigate', 'TAB_GONE', 'No tab available to navigate.')];
     return results;
   }
 
@@ -321,7 +300,7 @@ const computer = async (args: ToolArgs<'computer'>, images: Images, submit: Subm
     const duration = args.duration ?? 0;
 
     if (duration <= 0 || duration > MAX_WAIT_SECONDS) {
-      const results: Result[] = [refuse('wait', 'Duration parameter is required and must be positive')];
+      const results: Result[] = [fail('wait', 'INVALID_ARGS', 'Duration parameter is required and must be positive')];
       return results;
     }
 
@@ -360,6 +339,6 @@ const upload = async (call: UploadCall, images: Images, submit: Submit): Promise
   }
   catch (error) {
     const errorMessage = messageOf(error);
-    return refuse(call.tool, errorMessage);
+    return fail(call.tool, 'INVALID_ARGS', errorMessage);
   }
 };

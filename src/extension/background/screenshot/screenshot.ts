@@ -1,14 +1,22 @@
 import {
   CommandFailure,
   fieldOf,
+  type PageMetrics,
   type Part,
 } from '@lib/protocol';
 
-import { type IdentifiedTab, sendToContent } from '../tabs';
+import { toBase64 } from '../base64';
+import {
+  assertCanCapture,
+  type IdentifiedTab,
+  sendToContent,
+} from '../tabs';
 
+import { photograph } from './photograph';
 import { fit } from './sizing';
-import { type PageMetrics, planStrips } from './stripPlan';
+import { planStrips } from './stripPlan';
 import { rememberViewport } from './viewportMap';
+import { withOverlayHidden } from './withOverlayHidden';
 
 export interface CaptureOptions {
   fullPage?: boolean | undefined;
@@ -45,6 +53,8 @@ export const capture = async (
     throw new CommandFailure('TAB_GONE', 'Tab has no window.');
   }
 
+  await assertCanCapture();
+
   // captureVisibleTab only captures the focused tab, and the last focused window need not be the one holding it.
   const [previous] = await browser.tabs.query({
     active: true,
@@ -57,18 +67,13 @@ export const capture = async (
 
   try {
     const metrics = await readMetrics(sessionId, tab.id);
-    await showIndicator(sessionId, tab.id, false);
+    const raw = await withOverlayHidden(sessionId, tab.id, () => {
+      return options.fullPage === true
+        ? stitch(sessionId, tab.id, metrics)
+        : shoot(tab.id, metrics.devicePixelRatio);
+    });
 
-    try {
-      const raw = options.fullPage === true
-        ? await stitch(sessionId, tab.id, tab.windowId, metrics)
-        : await shoot(tab.windowId, metrics.devicePixelRatio);
-
-      return await encode(tab.id, raw, metrics, options);
-    }
-    finally {
-      await showIndicator(sessionId, tab.id, true);
-    }
+    return await encode(tab.id, raw, metrics, options);
   }
   finally {
     if (previous?.id !== undefined && previous.id !== tab.id) {
@@ -78,30 +83,13 @@ export const capture = async (
 };
 
 // Stated, not defaulted: every offset and region below is measured against the ratio the page reported.
-const shoot = async (windowId: number, ratio: number): Promise<Raw> => {
-  const dataUrl = await browser.tabs.captureVisibleTab(windowId, {
+const shoot = async (tabId: number, ratio: number): Promise<Raw> => {
+  const dataUrl = await photograph(tabId, {
     format: 'png',
     scale: ratio,
   });
   const raw: Raw = { dataUrl };
   return raw;
-};
-
-// Best effort on both edges: a page that cannot answer is still a page worth photographing.
-const showIndicator = async (sessionId: string, tabId: number, visible: boolean): Promise<void> => {
-  try {
-    await sendToContent(sessionId, tabId, {
-      args: {
-        tabId,
-        visible,
-      },
-      kind: 'command',
-      tool: 'indicator',
-    });
-  }
-  catch {
-    // No content script, or a page that refused it. The capture proceeds either way.
-  }
 };
 
 const encode = async (
@@ -173,7 +161,7 @@ const encode = async (
     });
   }
 
-  const cropped = raw.truncated === true ? ', truncated: the page is taller than 20 screens' : '';
+  const cropped = raw.truncated === true ? ', truncated: the page is too tall for one picture' : '';
   const frame = isClickable && scale < 1
     ? `, shrunk: coordinates use the full ${String(fullWidth)}x${String(fullHeight)} frame`
     : '';
@@ -229,13 +217,12 @@ const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
 const stitch = async (
   sessionId: string,
   tabId: number,
-  windowId: number,
   metrics: PageMetrics,
 ): Promise<Raw> => {
   const plan = planStrips(metrics);
 
   if (plan.offsets.length <= 1) {
-    return await shoot(windowId, metrics.devicePixelRatio);
+    return await shoot(tabId, metrics.devicePixelRatio);
   }
 
   const canvas = new OffscreenCanvas(plan.canvasWidth, plan.canvasHeight);
@@ -249,7 +236,7 @@ const stitch = async (
     for (const offset of plan.offsets) {
       // Draw where the page reached: the browser clamps the last scroll, and the asked-for offset duplicates a band.
       const reached = await scrollTo(sessionId, tabId, offset);
-      const { dataUrl } = await shoot(windowId, metrics.devicePixelRatio);
+      const { dataUrl } = await shoot(tabId, metrics.devicePixelRatio);
       const response = await fetch(dataUrl);
       const blob = await response.blob();
       const bitmap = await createImageBitmap(blob);
@@ -333,13 +320,7 @@ export const readMetrics = async (sessionId: string, tabId: number): Promise<Pag
 const blobToBase64 = async (blob: Blob): Promise<string> => {
   const buffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  let binary = '';
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return btoa(binary);
+  return toBase64(bytes);
 };
 
 const blobToDataUrl = async (blob: Blob): Promise<string> => {

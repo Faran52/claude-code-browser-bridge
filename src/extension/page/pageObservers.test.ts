@@ -131,6 +131,15 @@ describe('console capture', () => {
     expect(nextEntries).toMatchObject([{ text: 'joined-args {"a":1} 42 null' }]);
   });
 
+  it('cuts a line too long to be worth carrying across', () => {
+    const long = 'x'.repeat(50_000);
+    globalThis.console.log(long);
+
+    const sent = JSON.stringify(entries());
+    expect(sent.length).toBeGreaterThan(9000);
+    expect(sent.length).toBeLessThan(11_000);
+  });
+
   it('names a circular value rather than describing it as an object', () => {
     const circular: Record<string, object> = {};
     circular.self = circular;
