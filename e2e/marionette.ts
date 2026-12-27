@@ -6,7 +6,6 @@ import {
   fieldOf,
   type JsonObject,
   type JsonValue,
-  messageOf,
 } from '@lib/protocol';
 
 export type RealmContext = 'chrome' | 'content';
@@ -105,6 +104,12 @@ export class Marionette {
   }
 
   async run(context: RealmContext, script: string, args: JsonValue[] = []): Promise<JsonValue> {
+    // The window last looked at may be a prompt that has closed since.
+    await this
+      .showing(() => {
+        return true;
+      });
+
     await this.send('Marionette:SetContext', { value: context });
 
     try {
@@ -130,6 +135,11 @@ export class Marionette {
 
       for (const handle of Array.isArray(handles) ? handles : []) {
         const url = await this.#addressOf(handle);
+
+        if (url === null) {
+          continue;
+        }
+
         seen.push(url);
 
         if (matches(url)) {
@@ -163,7 +173,7 @@ export class Marionette {
   }
 
   // A window can close between being listed and being looked at.
-  async #addressOf(handle: JsonValue): Promise<string> {
+  async #addressOf(handle: JsonValue): Promise<string | null> {
     try {
       await this.send('WebDriver:SwitchToWindow', {
         focus: false,
@@ -173,8 +183,8 @@ export class Marionette {
       const reply = await this.send('WebDriver:GetCurrentURL', {});
       return textField(reply, 'value');
     }
-    catch (error) {
-      return messageOf(error);
+    catch {
+      return null;
     }
   }
 

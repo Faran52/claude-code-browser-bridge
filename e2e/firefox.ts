@@ -49,6 +49,8 @@ export const startFirefox = async (home: string, port: number): Promise<Firefox>
     env: {
       ...process.env,
       HOME: home,
+      MOZ_HEADLESS_HEIGHT: '1800',
+      MOZ_HEADLESS_WIDTH: '2400',
       // Reading which sites were granted, and suspending the background page, are privileged.
       MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
     },

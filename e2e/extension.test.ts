@@ -10,6 +10,7 @@ import { join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   afterAll,
   beforeAll,
@@ -90,7 +91,13 @@ const call = async (name: string, args: JsonObject): Promise<string> => {
     arguments: args,
     name,
   });
-  return JSON.stringify(reply.content);
+  const { content } = CallToolResultSchema.parse(reply);
+
+  return content
+    .map((part) => {
+      return part.type === 'text' ? part.text : `<${part.type}>`;
+    })
+    .join('\n');
 };
 
 const onTab = async (name: string, args: JsonObject = {}): Promise<string> => {
@@ -251,7 +258,7 @@ describe('the add-on in Firefox', () => {
     await answer(ALL_SITES, '#promptAllow');
 
     const reply = await pending;
-    expect(reply).toContain('"type":"image"');
+    expect(reply).toContain('<image>');
   });
 
   it('lands a click aimed at a screenshot on a dense display', async () => {
