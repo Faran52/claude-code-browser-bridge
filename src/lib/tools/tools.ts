@@ -12,15 +12,15 @@ export type WireName = keyof typeof WIRE_SCHEMAS;
 export type WireArgs<N extends WireName> = z.infer<(typeof WIRE_SCHEMAS)[N]>;
 
 // Naming the background set as a type keeps the router's switch exhaustive, with no unreachable default.
-export type BackgroundTool
-  = | 'computer'
-    | 'gif_creator'
-    | 'navigate'
-    | 'reload'
-    | 'resize_window'
-    | 'tabs_close_mcp'
-    | 'tabs_context_mcp'
-    | 'tabs_create_mcp';
+export type BackgroundTool =
+  | 'computer'
+  | 'gif_creator'
+  | 'navigate'
+  | 'reload'
+  | 'resize_window'
+  | 'tabs_close_mcp'
+  | 'tabs_context_mcp'
+  | 'tabs_create_mcp';
 
 interface Tagged<N, A> {
   args: A;

@@ -46,7 +46,7 @@ const pickContainer = (doc: Document): Picked | null => {
       continue;
     }
 
-    let best: HTMLElement = head;
+    let best = head;
     let longest = 0;
 
     for (const candidate of matches) {

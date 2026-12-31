@@ -9,17 +9,17 @@ export interface JsonObject {
   [key: string]: JsonValue | undefined;
 }
 
-export type ErrorCode
-  = | 'AMBIGUOUS_TARGET'
-    | 'EXTENSION_UNREACHABLE'
-    | 'INVALID_ARGS'
-    | 'NOT_FOUND'
-    | 'NOT_IN_GROUP'
-    | 'PERMISSION_REQUIRED'
-    | 'SCRIPT_ERROR'
-    | 'STALE_REF'
-    | 'TAB_GONE'
-    | 'TIMEOUT';
+export type ErrorCode =
+  | 'AMBIGUOUS_TARGET'
+  | 'EXTENSION_UNREACHABLE'
+  | 'INVALID_ARGS'
+  | 'NOT_FOUND'
+  | 'NOT_IN_GROUP'
+  | 'PERMISSION_REQUIRED'
+  | 'SCRIPT_ERROR'
+  | 'STALE_REF'
+  | 'TAB_GONE'
+  | 'TIMEOUT';
 
 // A payload like every other: it is serialised into a Result and read back on the other side.
 export interface CommandError extends JsonObject {
@@ -57,9 +57,9 @@ interface TextPart extends JsonObject {
 }
 
 // An image must arrive as a Part or the model receives a megabyte of base64 as text.
-export type Part
-  = | ImagePart
-    | TextPart;
+export type Part =
+  | ImagePart
+  | TextPart;
 
 // Extends JsonObject because an interface without an index signature is not assignable to its payload.
 export interface UploadFile extends JsonObject {
@@ -80,9 +80,9 @@ interface FailureResult extends JsonObject {
   ok: false;
 }
 
-export type Result
-  = | SuccessResult
-    | FailureResult;
+export type Result =
+  | SuccessResult
+  | FailureResult;
 
 // The object arm, which is what every payload reader wants before it indexes.
 export const isJsonObject = (value: JsonValue): value is JsonObject => {

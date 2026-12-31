@@ -11,9 +11,9 @@ interface ContentFailure {
   ok: false;
 }
 
-export type ContentResponse
-  = | ContentSuccess
-    | ContentFailure;
+export type ContentResponse =
+  | ContentSuccess
+  | ContentFailure;
 
 // What the page measures for a screenshot, all in CSS pixels but the ratio.
 export interface PageMetrics extends JsonObject {
@@ -59,11 +59,11 @@ interface RequestStartEvent {
 }
 
 // What the page world reports. `request-end` carries a null entry for a request that failed.
-export type PageEvent
-  = | ConsoleEvent
-    | NetworkEvent
-    | ReadyEvent
-    | RequestStartEvent;
+export type PageEvent =
+  | ConsoleEvent
+  | NetworkEvent
+  | ReadyEvent
+  | RequestStartEvent;
 
 interface PageTag {
   type: typeof PAGE_BRIDGE;

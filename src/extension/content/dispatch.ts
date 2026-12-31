@@ -63,24 +63,24 @@ interface ScrolledPage extends JsonObject {
 }
 
 // Every shape `execute` can hand back. An action that only reports a sentence returns `Output`.
-export type CommandResult
-  = | ConsoleEntry[]
-    | NetworkEntry[]
-    | Concealed
-    | Discarding
-    | Dropped
-    | FormInputResult
-    | Held
-    | Output
-    | PageInfo
-    | PageText
-    | ScrollResult
-    | ScrolledTo
-    | Tree
-    | Uploaded
-    | Waited
-    | ScrolledPage
-    | FindResult;
+export type CommandResult =
+  | ConsoleEntry[]
+  | NetworkEntry[]
+  | Concealed
+  | Discarding
+  | Dropped
+  | FormInputResult
+  | Held
+  | Output
+  | PageInfo
+  | PageText
+  | ScrollResult
+  | ScrolledTo
+  | Tree
+  | Uploaded
+  | Waited
+  | ScrolledPage
+  | FindResult;
 
 export const pageInfo = (): PageInfo => {
   const result: PageInfo = {

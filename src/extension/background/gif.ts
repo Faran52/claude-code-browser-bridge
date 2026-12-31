@@ -51,10 +51,10 @@ interface GifNotice extends JsonObject {
   output: string;
 }
 
-export type GifResult
-  = | ExportedGif
-    | StoppedRecording
-    | GifNotice;
+export type GifResult =
+  | ExportedGif
+  | StoppedRecording
+  | GifNotice;
 
 interface Overlay {
   height: number;
