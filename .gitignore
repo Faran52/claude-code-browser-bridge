@@ -5,3 +5,7 @@ web-ext-artifacts/
 coverage/
 *.log
 *.tsbuildinfo
+
+# mutation audit
+reports/mutation
+.stryker-tmp

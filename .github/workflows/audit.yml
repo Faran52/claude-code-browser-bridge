@@ -1,0 +1,58 @@
+name: audit
+
+# Breaks the code on purpose and lists every break no test notices. Hours long, so it runs by hand only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm mutation --concurrency 3
+
+      - name: List the mutants not killed
+        if: '!cancelled()'
+        run: |
+          jq --raw-output '
+            .files | to_entries[] | .key as $file | .value.mutants[]
+            | select(.status | IN("Survived", "NoCoverage", "Timeout"))
+            | "\(.status) \($file):\(.location.start.line) \(.mutatorName) -> \(.replacement // "" | tojson)"
+          ' reports/mutation/mutation.json > unkilled.txt
+          count=$(wc -l < unkilled.txt)
+          {
+            echo "### $count not killed"
+            echo '```'
+            head --lines 2000 unkilled.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat unkilled.txt
+          test "$count" -eq 0
+
+      - uses: actions/upload-artifact@v7
+        if: '!cancelled()'
+        with:
+          name: audit
+          path: |
+            unkilled.txt
+            reports/mutation/mutation.json
+          retention-days: 30
