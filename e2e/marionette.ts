@@ -168,6 +168,27 @@ export class Marionette {
     await this.send('WebDriver:ElementClick', { id });
   }
 
+  // Every tab and prompt that is open, because a failure may be in any of them.
+  async photographs(): Promise<Buffer[]> {
+    const pictures: Buffer[] = [];
+    const handles = await this.send('WebDriver:GetWindowHandles', {});
+
+    for (const handle of Array.isArray(handles) ? handles : []) {
+      const url = await this.#addressOf(handle);
+
+      if (url === null) {
+        continue;
+      }
+
+      const reply = await this.send('WebDriver:TakeScreenshot', { full: false });
+      const encoded = textField(reply, 'value');
+      const picture = Buffer.from(encoded, 'base64');
+      pictures.push(picture);
+    }
+
+    return pictures;
+  }
+
   close(): void {
     this.#socket.destroy();
   }

@@ -27,6 +27,7 @@
             aria-label="Editor"
         ><b>bold</b> text</div>
         <button id="press" type="button">Press</button>
+        <button id="report" type="button">Load the report</button>
         <button
             id="target"
             type="button"
@@ -40,6 +41,12 @@
             document.querySelector('#amount').addEventListener('input', (event) => { note(`amount ${event.target.value}`); });
             document.querySelector('#press').addEventListener('click', () => { note('clicked'); });
             document.querySelector('#press').addEventListener('dblclick', () => { note('double'); });
+            document.querySelector('#report').addEventListener('click', async () => {
+                console.info('loading the report');
+                const response = await fetch('/missing?page=2&token=hunter2');
+                console.error('the report did not load');
+                note(`report ${response.status}`);
+            });
             document.querySelector('#target').addEventListener('click', () => { note('target hit'); });
             document.querySelector('#agree').addEventListener('click', (event) => { note(`agreed ${event.target.checked}`); });
         </script>

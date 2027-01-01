@@ -47,7 +47,7 @@
     "lint:css": "stylelint \"src/**/*.css\" --allow-empty-input",
     "test:coverage": "vitest run --coverage",
     "mutation": "stryker run",
-    "test:firefox": "pnpm build && vitest run --config vitest.firefox.config.ts",
+    "e2e": "pnpm build && vitest run --config vitest.firefox.config.ts",
     "prepack": "pnpm build",
     "prepare": "husky",
     "lint:types": "node scripts/checkBannedPatterns.ts src",

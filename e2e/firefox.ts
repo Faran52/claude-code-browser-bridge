@@ -5,6 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { Marionette } from './marionette';
+import { recordLog } from './results';
 
 export interface Firefox {
   close: () => Promise<void>;
@@ -39,6 +40,8 @@ export const startFirefox = async (home: string, port: number): Promise<Firefox>
   const profile = join(home, 'profile');
   writeFileSync(join(profile, 'user.js'), preferences(port));
 
+  const log = recordLog('firefox.log');
+
   const browser = spawn(process.env.FIREFOX_BINARY ?? 'firefox', [
     '--headless',
     '--marionette',
@@ -54,7 +57,11 @@ export const startFirefox = async (home: string, port: number): Promise<Firefox>
       // Reading which sites were granted, and suspending the background page, are privileged.
       MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
     },
-    stdio: 'ignore',
+    stdio: [
+      'ignore',
+      log,
+      log,
+    ],
   });
 
   const driver = await Marionette.attach(port);

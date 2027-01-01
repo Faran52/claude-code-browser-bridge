@@ -209,7 +209,7 @@ a page, and hides credentials in the network request URLs it lists. There is no 
 ```sh
 pnpm check   # lint + typecheck + build + test
 pnpm start   # load dist/ in a scratch Firefox profile
-pnpm test:firefox   # drive the add-on in a throwaway headless Firefox
+pnpm e2e     # drive the add-on in a throwaway headless Firefox
 ```
 
 Tests run the real server as a subprocess and speak real MCP over stdio against a real SSE stream —
@@ -242,8 +242,8 @@ check the permission prompt inside the toolbar click, and synthetic input on rea
 - **The keepalive interval is version-observed.** If a future Firefox clamps sub-minute alarms the
   way Chrome does, worst-case latency becomes the clamped period. Correctness is unaffected — the
   queue covers it.
-- **The browser test is headless.** `pnpm test:firefox` covers pairing, permissions, input, screenshots
-  and suspension on a local page. Real sites and the look of the prompts still need the manual checks above.
+- **The browser test is headless.** `pnpm e2e` covers pairing, permissions, finding, input, screenshots,
+  console and network reading, and suspension on a local page. Real sites and the look of the prompts still need the manual checks above.
 
 ## Licence
 MIT.

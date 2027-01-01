@@ -14,9 +14,11 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   afterAll,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import {
@@ -25,6 +27,7 @@ import {
   PIXEL_RATIO,
   startFirefox,
 } from './firefox';
+import { photographFailure, recordLog } from './results';
 
 import type { JsonObject } from '@lib/protocol';
 
@@ -57,8 +60,9 @@ const portOf = (server: Server): number => {
 };
 
 const serveSite = async (): Promise<Server> => {
-  const server = createServer((_request, response) => {
-    response.writeHead(200, { 'Content-Type': 'text/html' });
+  const server = createServer((request, response) => {
+    const status = request.url?.startsWith('/missing') === true ? 404 : 200;
+    response.writeHead(status, { 'Content-Type': 'text/html' });
     response.end(site);
   });
 
@@ -150,6 +154,7 @@ beforeAll(async () => {
       BROWSER_BRIDGE_PORT: String(bridgePort),
       HOME: home,
     },
+    stderr: recordLog('server.log'),
   }));
 
   firefox = await startFirefox(home, driverPort);
@@ -170,6 +175,12 @@ afterAll(async () => {
   });
 });
 
+beforeEach(({ onTestFailed, task }) => {
+  onTestFailed(async () => {
+    await photographFailure(firefox.driver, task.name);
+  });
+});
+
 describe('the add-on in Firefox', () => {
   it('is granted no site by being installed', async () => {
     const granted = await grantedSites();
@@ -181,6 +192,25 @@ describe('the add-on in Firefox', () => {
     const id = /tabIds?\D+(\d+)/.exec(reply)?.[1];
     expect(id, reply).toBeDefined();
     tabId = Number(id);
+  });
+
+  it('refuses a tab it was not given', async () => {
+    const script = `
+      const { extension } = WebExtensionPolicy.getByID(arguments[0]);
+      return Array.from(extension.tabManager.query(), (tab) => tab.id);
+    `;
+    const open = await firefox.driver.run('chrome', script, [ADDON_ID]);
+    const other = Array.isArray(open)
+      ? open
+          .find((id) => {
+            return id !== tabId;
+          })
+      : undefined;
+    const listed = JSON.stringify(open);
+    expect(other, listed).toBeTypeOf('number');
+
+    const reply = await call('get_page_text', { tabId: Number(other) });
+    expect(reply).toContain('NOT_IN_GROUP');
   });
 
   it('opens a local site once the user allows it, and is granted only that host', async () => {
@@ -251,6 +281,41 @@ describe('the add-on in Firefox', () => {
 
     const text = await onTab('get_page_text');
     expect(text).toContain('clicked; clicked; double');
+  });
+
+  it('finds a control from a description and clicks it', async () => {
+    const found = await onTab('find', { query: 'load report button' });
+    const ref = /- (ref_\d+): button "Load the report"/.exec(found)?.[1];
+    expect(ref, found).toBeDefined();
+
+    await onTab('computer', {
+      action: 'left_click',
+      ref: String(ref),
+    });
+
+    await vi
+      .waitFor(async () => {
+        const text = await onTab('get_page_text');
+        expect(text).toContain('report 404');
+      }, { timeout: 10_000 });
+  });
+
+  it('reads what the page logged, and can keep to errors', async () => {
+    const everything = await onTab('read_console_messages');
+    expect(everything).toContain('loading the report');
+    expect(everything).toContain('the report did not load');
+
+    const errors = await onTab('read_console_messages', { onlyErrors: true });
+    expect(errors).toContain('the report did not load');
+    expect(errors).not.toContain('loading the report');
+  });
+
+  it('lists a request the page made, without the credential in its address', async () => {
+    const requests = await onTab('read_network_requests', { urlPattern: '/missing' });
+    expect(requests).toContain('page=2');
+    expect(requests).toMatch(/status\W+404/);
+    expect(requests).toContain('token=REDACTED');
+    expect(requests).not.toContain('hunter2');
   });
 
   it('asks separately before the first screenshot', async () => {
