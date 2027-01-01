@@ -13,8 +13,8 @@
                 <img
                     src="../../../public/icon.svg"
                     alt=""
-                    width="28"
-                    height="28"
+                    width="36"
+                    height="36"
                 >
                 <div>
                     <h1>Claude Code Browser Bridge</h1>
@@ -28,7 +28,7 @@
 
             <section id="setup" hidden>
                 <h2>Two steps to connect</h2>
-                <ol class="steps">
+                <ol class="card steps">
                     <li id="stepInstall" class="step">
                         <h3>Add it to Claude Code <span
                                 id="installDone"
@@ -61,7 +61,13 @@
                 class="question"
                 hidden
             >
-                <div id="promptSite">
+                <img
+                    src="../../../public/icon.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                >
+                <div id="promptSite" class="asked">
                     <h2 class="title">Allow Claude Code to use this site?</h2>
                     <p id="promptOrigin" class="origin boxed"></p>
                     <p class="hint">
@@ -69,14 +75,18 @@
                         remove access at any time.
                     </p>
                 </div>
-                <div id="promptCapture" hidden>
+                <div
+                    id="promptCapture"
+                    class="asked"
+                    hidden
+                >
                     <h2 class="title">Allow Claude Code to take screenshots?</h2>
                     <p class="hint">
                         Firefox only lets an add-on take screenshots if it may read every site, so that is what
                         it will ask you next. Claude Code still asks you before it uses a new site.
                     </p>
                 </div>
-                <div class="row">
+                <div class="answers">
                     <button id="promptAllow" type="button">Allow this site</button>
                     <button
                         id="promptDecline"
@@ -93,70 +103,83 @@
 
             <section id="current" hidden>
                 <h2>This site</h2>
-                <div class="row site">
-                    <span id="currentOrigin" class="origin"></span>
+                <div class="card setting">
+                    <div>
+                        <p id="currentOrigin" class="origin"></p>
+                        <p id="currentHint" class="hint"></p>
+                    </div>
                     <button id="allowCurrent" type="button">Allow</button>
                 </div>
-                <p id="currentHint" class="hint"></p>
             </section>
 
             <section id="approved" hidden>
                 <h2 id="approvedTitle">Allowed sites</h2>
-                <ul id="origins" class="origins"></ul>
+                <ul id="origins" class="card origins"></ul>
             </section>
 
             <section id="advanced" hidden>
                 <h2>Advanced</h2>
-                <h3>Every site at once</h3>
-                <p class="hint">
-                    Stops the question for each new site, including ones you are signed in to. Resetting the
-                    connection turns this off.
-                </p>
-                <p>
-                    <button
-                        id="allowAllSites"
-                        type="button"
-                        class="secondary"
-                    >Allow all sites</button>
-                </p>
-                <h3>Connection</h3>
-                <p class="hint">
-                    The server chooses the port. To change it, set <code>BROWSER_BRIDGE_PORT</code> on the server and
-                    pair again. Current port: 
-                    <output id="port"></output>
-                </p>
-                <p
-                    class="hint"
-                    id="unpairHint"
-                    hidden
-                >
-                    Makes this browser pair again from scratch. Useful if the port changed or it is stuck.
-                </p>
-                <p id="unpairRow" hidden>
-                    <button
-                        id="unpair"
-                        type="button"
-                        class="secondary"
-                    >Reset connection</button>
-                </p>
+                <div class="card">
+                    <div class="setting">
+                        <div>
+                            <h3>Every site at once</h3>
+                            <p class="hint">
+                                Stops the question for each new site, including ones you are signed in to.
+                            </p>
+                        </div>
+                        <button
+                            id="allowAllSites"
+                            type="button"
+                            class="secondary"
+                        >Allow all sites</button>
+                    </div>
+                    <div class="setting">
+                        <div>
+                            <h3>Port</h3>
+                            <p class="hint">
+                                The server chooses it. To change it, set <code>BROWSER_BRIDGE_PORT</code> on the
+                                server and pair again.
+                            </p>
+                        </div>
+                        <output id="port"></output>
+                    </div>
+                    <div
+                        id="unpairRow"
+                        class="setting"
+                        hidden
+                    >
+                        <div>
+                            <h3>Connection</h3>
+                            <p class="hint">
+                                Pairs this browser again from scratch and forgets every allowed site. Useful if it
+                                is stuck.
+                            </p>
+                        </div>
+                        <button
+                            id="unpair"
+                            type="button"
+                            class="secondary danger"
+                        >Reset connection</button>
+                    </div>
+                </div>
             </section>
 
             <section
                 id="allSettingsRow"
-                class="bare"
+                class="footer"
                 hidden
             >
                 <button
                     id="allSettings"
                     type="button"
-                    class="secondary"
+                    class="quiet"
                     aria-label="All settings, opens in a tab"
                 >All settings <span aria-hidden="true">&#8599;</span></button>
             </section>
 
             <p
                 id="message"
-                class="hint"
+                class="toast"
                 role="status"
             ></p>
         </main>

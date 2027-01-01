@@ -33,6 +33,8 @@ interface Settings {
 type ConnectionState = 'off' | 'on' | 'wait';
 
 const LOOK_AGAIN_MS = 2000;
+const COPIED_MS = 2000;
+const SCHEME_END = '://';
 
 const $ = <T extends HTMLElement>(selector: string, kind: abstract new () => T): T => {
   const found = document.querySelector(selector);
@@ -42,6 +44,25 @@ const $ = <T extends HTMLElement>(selector: string, kind: abstract new () => T):
   }
 
   return found;
+};
+
+// The scheme is set apart so the page can quieten it, never dropped: http and https are different sites.
+const showOrigin = (target: HTMLElement, origin: string): void => {
+  const hostAt = origin.indexOf(SCHEME_END) + SCHEME_END.length;
+  const scheme = document.createElement('small');
+  scheme.textContent = origin.slice(0, hostAt);
+  const host = origin.slice(hostAt);
+  target.replaceChildren(scheme, host);
+};
+
+// Firefox has view transitions from 144 on; before that the change simply shows at once.
+const animated = async (change: () => Promise<void>): Promise<void> => {
+  if (!('startViewTransition' in document)) {
+    await change();
+    return;
+  }
+
+  await document.startViewTransition(change).updateCallbackDone;
 };
 
 // Reports back and closes itself either way, so the background's wait never outlives this window.
@@ -55,7 +76,7 @@ const installPromptView = (origin: string): void => {
   $('#promptSite', HTMLElement).hidden = isCapture;
   $('#promptCapture', HTMLElement).hidden = !isCapture;
   $('#promptAllowAll', HTMLElement).hidden = isCapture;
-  $('#promptOrigin', HTMLElement).textContent = origin;
+  showOrigin($('#promptOrigin', HTMLElement), origin);
 
   if (isCapture) {
     $('#promptAllow', HTMLElement).textContent = 'Allow screenshots';
@@ -132,7 +153,6 @@ export const installOptionsPage = async (): Promise<void> => {
   const approvedTitle = $('#approvedTitle', HTMLElement);
   const commandRow = $('#commandRow', HTMLElement);
   const unpairRow = $('#unpairRow', HTMLElement);
-  const unpairHint = $('#unpairHint', HTMLElement);
   const advancedSection = $('#advanced', HTMLElement);
   const allSettingsRow = $('#allSettingsRow', HTMLElement);
   const currentSection = $('#current', HTMLElement);
@@ -185,7 +205,6 @@ export const installOptionsPage = async (): Promise<void> => {
   const renderSetup = async (haveToken: boolean): Promise<void> => {
     setupSection.hidden = haveToken;
     unpairRow.hidden = !haveToken;
-    unpairHint.hidden = !haveToken;
 
     if (haveToken) {
       return;
@@ -207,20 +226,27 @@ export const installOptionsPage = async (): Promise<void> => {
     const { port, token } = await settings();
     portValue.textContent = String(port);
 
-    const haveToken = token !== undefined && token !== '';
-    approvedSection.hidden = !haveToken;
+    paired = token !== undefined && token !== '';
+    await renderSetup(paired);
+    // Before the connection, whose answer can be slow to come.
+    await renderSites();
 
-    if (!haveToken) {
-      await renderSetup(false);
+    if (token !== undefined && paired) {
+      await renderConnection(port, token);
+    }
+  };
+
+  const renderSites = async (): Promise<void> => {
+    const policy = await readOriginPolicy();
+    // First, because both lists below read differently once every site is allowed.
+    renderAllSites(policy);
+
+    if (!paired) {
       currentSection.hidden = true;
+      approvedSection.hidden = true;
       return;
     }
 
-    const policy = await readOriginPolicy();
-    await renderSetup(true);
-    await renderConnection(port, token);
-    // First, because both lists below read differently once every site is allowed.
-    renderAllSites(policy);
     await renderCurrentSite(policy);
     renderApproved(policy);
   };
@@ -250,7 +276,7 @@ export const installOptionsPage = async (): Promise<void> => {
 
     shownAllowed = policy[origin] === 'allow';
     currentSection.hidden = false;
-    currentOrigin.textContent = origin;
+    showOrigin(currentOrigin, origin);
 
     const button = $('#allowCurrent', HTMLButtonElement);
     button.textContent = shownAllowed ? 'Remove' : 'Allow';
@@ -304,10 +330,10 @@ export const installOptionsPage = async (): Promise<void> => {
       const row = document.createElement('li');
 
       const label = document.createElement('span');
-      label.textContent = origin;
+      showOrigin(label, origin);
 
       const remove = document.createElement('button');
-      remove.className = 'secondary';
+      remove.className = 'quiet danger';
       remove.textContent = 'Remove';
       // Every row's button reads "Remove"; only the label says which site it removes.
       remove.setAttribute('aria-label', `Remove ${origin}`);
@@ -317,14 +343,17 @@ export const installOptionsPage = async (): Promise<void> => {
           void forget(origin);
         });
 
+      // Names the row across the change, so the one removed fades and the rest slide up.
+      row.style.viewTransitionName = CSS.escape(`site-${origin}`);
       row.append(label, remove);
       originList.appendChild(row);
     }
   };
 
   const forget = async (origin: string): Promise<void> => {
+    say('');
     await clearOriginPolicy(origin);
-    await render();
+    await animated(renderSites);
   };
 
   const renderAllSites = (policy: OriginPolicy): void => {
@@ -334,6 +363,7 @@ export const installOptionsPage = async (): Promise<void> => {
   };
 
   // Resolved during render: permissions.request() dies outside the gesture's task, and any await ends it.
+  let paired = false;
   let shownOrigin: string | null = null;
   let shownAllowed = false;
   let shownAllSites = false;
@@ -359,8 +389,9 @@ export const installOptionsPage = async (): Promise<void> => {
         return;
       }
 
+      say('');
       await allowOrigin(origin);
-      await render();
+      await animated(renderSites);
     })();
   };
 
@@ -370,8 +401,9 @@ export const installOptionsPage = async (): Promise<void> => {
     .addEventListener('click', () => {
       if (shownAllSites) {
         void (async () => {
+          say('');
           await clearAllOriginPolicy();
-          await render();
+          await animated(renderSites);
         })();
 
         return;
@@ -386,8 +418,9 @@ export const installOptionsPage = async (): Promise<void> => {
           return;
         }
 
+        say('');
         await allowOrigin(ALL_SITES);
-        await render();
+        await animated(renderSites);
       })();
     });
 
@@ -400,13 +433,21 @@ export const installOptionsPage = async (): Promise<void> => {
       void browser.runtime.openOptionsPage();
     });
 
-  $('#copyCommand', HTMLElement)
+  const copyButton = $('#copyCommand', HTMLElement);
+
+  copyButton
     .addEventListener('click', () => {
       void (async () => {
         try {
           await navigator.clipboard.writeText($('#setupCommand', HTMLElement).textContent);
-          $('#copyCommand', HTMLElement).textContent = 'Copied';
+          copyButton.textContent = 'Copied';
+          copyButton.dataset.copied = 'true';
           say('Copied. Paste it into a terminal.');
+
+          setTimeout(() => {
+            copyButton.textContent = 'Copy command';
+            delete copyButton.dataset.copied;
+          }, COPIED_MS);
         }
         catch {
           say('Could not reach the clipboard. Select the command and copy it by hand.');

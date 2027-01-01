@@ -4,22 +4,33 @@
   --fg: #1a1a18;
   --muted: #62625d;
   --accent: #d97757;
-  --line: #dcdbd4;
-  --bg: #faf9f5;
+  --accent-hover: #e28a6d;
+  --line: #e6e4dc;
+  --bg: #f5f3ec;
   --card: #fff;
+  --fill: #ebe8dd;
+  --fill-hover: #e0dccf;
   --ok: #1a7f5a;
   --bad: #b3401f;
+  --bad-fill: #f9e6df;
+  --shadow: 0 1px 2px rgb(60 50 30 / 6%), 0 4px 14px rgb(60 50 30 / 5%);
+  --gap: 1.1rem;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --fg: #f0efea;
     --muted: #a6a69e;
-    --line: #3d3c38;
-    --bg: #1f1e1c;
+    --line: #383733;
+    --bg: #1c1b19;
     --card: #282724;
+    --fill: #37352f;
+    --fill-hover: #44423b;
     --ok: #4cc79b;
-    --bad: #e8836a;
+    --bad: #f0937b;
+    --bad-fill: #47291f;
+    --shadow: none;
   }
 }
 
@@ -28,7 +39,7 @@
 }
 
 body {
-  padding: 0.9rem;
+  padding: 1rem;
   margin: 0;
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--fg);
@@ -37,17 +48,31 @@ body {
 
 main {
   display: grid;
-  gap: 0.7rem;
+  gap: var(--gap);
   min-width: 20rem;
-  max-width: 34rem;
+  max-width: 38rem;
   margin: 0 auto;
+}
+
+/* A tab has room to breathe; a popup is never this wide. */
+@media (width >= 48rem) {
+  :root {
+    --gap: 1.6rem;
+  }
+
+  body {
+    padding-block: 3rem;
+  }
 }
 
 header {
   display: flex;
-  gap: 0.65rem;
+  gap: 0.8rem;
   align-items: center;
-  padding: 0.1rem 0.2rem;
+}
+
+header img {
+  flex: none;
 }
 
 h1,
@@ -58,12 +83,14 @@ p {
 }
 
 h1 {
-  font-size: 0.95rem;
-  font-weight: 600;
+  font-size: 1.02rem;
+  font-weight: 650;
   line-height: 1.35;
+  letter-spacing: -0.01em;
 }
 
 h2 {
+  padding-left: 0.25rem;
   margin-bottom: 0.45rem;
   font-size: 0.8rem;
   font-weight: 600;
@@ -71,96 +98,79 @@ h2 {
 }
 
 h3 {
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-
-h3:not(:first-of-type) {
-  padding-top: 0.8rem;
-  margin-top: 0.9rem;
-  border-top: 1px solid var(--line);
+  font-size: 0.93rem;
+  font-weight: 550;
 }
 
 section {
   min-width: 0;
-  padding: 0.8rem 0.9rem;
+}
+
+.card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
-}
-
-h2.title {
-  margin: 0;
-  font-size: 0.95rem;
-  color: var(--fg);
-}
-
-.question {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.bare {
-  padding: 0;
-  background: none;
-  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
 }
 
 .hint {
-  margin: 0.3rem 0 0.55rem;
-  font-size: 0.82rem;
+  margin-top: 0.15rem;
+  font-size: 0.83rem;
   color: var(--muted);
+  text-wrap: balance;
 }
 
-.hint:last-child {
-  margin-bottom: 0;
-}
-
-.hint:empty,
-.question .hint {
-  margin: 0;
-}
-
-.row {
+.setting {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 1rem;
   align-items: center;
+  justify-content: space-between;
+  padding: 0.8rem 0.9rem;
 }
 
-.row.site {
-  flex-wrap: nowrap;
-  justify-content: space-between;
+.setting > div {
+  min-width: 0;
+}
+
+.setting + .setting {
+  border-top: 1px solid var(--line);
 }
 
 /* Wrapped, never cut: the end of an address is the part that says whose site it is. */
-.origin {
+.origin,
+.origins span {
   min-width: 0;
-  font-weight: 500;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 
-.boxed {
-  padding: 0.5rem 0.65rem;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+.origin small,
+.origins small {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+output {
+  font-size: 0.93rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
 }
 
 button {
   flex: none;
-  padding: 0.4rem 0.8rem;
+  padding: 0.45rem 0.9rem;
   font: inherit;
-  font-weight: 500;
+  font-weight: 550;
   color: #1a1a18;
   cursor: pointer;
   background: var(--accent);
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
 }
 
 button:hover {
-  filter: brightness(1.07);
+  background: var(--accent-hover);
 }
 
 button:focus-visible {
@@ -170,29 +180,38 @@ button:focus-visible {
 
 button.secondary {
   color: var(--fg);
-  background: transparent;
-  border-color: var(--line);
+  background: var(--fill);
 }
 
 button.secondary:hover {
-  background: var(--bg);
-  border-color: var(--muted);
+  background: var(--fill-hover);
 }
 
 button.quiet {
-  padding-inline: 0.4rem;
-  margin-left: auto;
   color: var(--muted);
-  text-decoration: underline;
-  text-underline-offset: 3px;
   background: transparent;
+}
+
+button.quiet:hover {
+  color: var(--fg);
+  background: var(--fill);
+}
+
+button.danger:hover {
+  color: var(--bad);
+  background: var(--bad-fill);
+}
+
+button[data-copied="true"] {
+  color: var(--card);
+  background: var(--ok);
 }
 
 .status {
   display: flex;
-  gap: 0.4rem;
+  gap: 0.45rem;
   align-items: baseline;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   color: var(--muted);
 }
 
@@ -222,28 +241,18 @@ button.quiet {
   gap: 0.6rem;
   align-items: center;
   justify-content: space-between;
-  padding: 0.4rem 0;
-  font-size: 0.88rem;
+  min-height: 1.9rem;
+  padding: 0.4rem 0.4rem 0.4rem 0.9rem;
+  font-size: 0.93rem;
+}
+
+.origins li + li {
   border-top: 1px solid var(--line);
 }
 
-.origins li:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.origins li:last-child {
-  padding-bottom: 0;
-}
-
-.origins li span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .origins button {
-  padding: 0.2rem 0.6rem;
-  font-size: 0.82rem;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.83rem;
 }
 
 .origins .empty {
@@ -251,32 +260,32 @@ button.quiet {
 }
 
 code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 0.92em;
 }
 
 .command {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.6rem;
   justify-items: start;
 }
 
 .command code {
   box-sizing: border-box;
   width: 100%;
-  padding: 0.5rem 0.6rem;
-  font-size: 0.78rem;
-  line-height: 1.5;
+  padding: 0.6rem 0.7rem;
+  font-size: 0.8rem;
+  line-height: 1.55;
   overflow-wrap: anywhere;
   user-select: all;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: var(--fill);
+  border-radius: 8px;
 }
 
 .steps {
   display: grid;
-  gap: 0.9rem;
-  padding: 0;
+  gap: 1.1rem;
+  padding: 0.95rem 0.9rem;
   margin: 0;
   list-style: none;
   counter-reset: step;
@@ -284,7 +293,7 @@ code {
 
 .step {
   position: relative;
-  padding-left: 2.1rem;
+  padding-left: 2.2rem;
   counter-increment: step;
 }
 
@@ -292,43 +301,179 @@ code {
   position: absolute;
   top: 0;
   left: 0;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
   font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.4rem;
+  font-weight: 650;
+  line-height: 1.5rem;
   text-align: center;
   content: counter(step);
-  border: 1px solid var(--muted);
+  background: var(--fill);
   border-radius: 50%;
+}
+
+/* Joins the two steps, so they read as an order and not as a list. */
+.step:first-child::after {
+  position: absolute;
+  top: 1.8rem;
+  bottom: -0.8rem;
+  left: 0.7rem;
+  width: 2px;
+  content: "";
+  background: var(--line);
+  border-radius: 1px;
 }
 
 .step[data-done="true"]::before {
   color: var(--card);
   content: "\2713";
   background: var(--ok);
-  border-color: var(--ok);
-}
-
-.steps h3 {
-  padding: 0;
-  margin: 0;
-  border: 0;
 }
 
 .done {
   margin-left: 0.3rem;
-  font-size: 0.8rem;
+  font-size: 0.83rem;
   color: var(--ok);
 }
 
-/* Moves only while the page is really looking, and holds still for anyone who asked for that. */
+.question {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.asked {
+  display: grid;
+  gap: 0.55rem;
+}
+
+h2.title {
+  padding: 0;
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+
+.boxed {
+  padding: 0.55rem 0.75rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.answers .quiet {
+  grid-column: 1 / -1;
+}
+
+.footer {
+  display: grid;
+  justify-items: center;
+  margin-block: -0.4rem;
+}
+
+.toast {
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+/* Takes no room while empty, but stays rendered so a screen reader hears what it says next. */
+.toast:empty {
+  margin-top: calc(-1 * var(--gap));
+}
+
+/* All movement lives here, so the page holds still for anyone who asked for that. */
 @media (prefers-reduced-motion: no-preference) {
+  button {
+    transition:
+      color 140ms,
+      background-color 140ms,
+      scale 220ms var(--ease-out);
+  }
+
+  button:active {
+    scale: 0.96;
+  }
+
+  section,
+  .toast:not(:empty) {
+    animation: rise 320ms var(--ease-out) backwards;
+  }
+
+  .footer { animation-delay: 100ms; }
+
+  .question img {
+    animation: pop 420ms var(--ease-out) backwards;
+  }
+
+  .step[data-done="true"]::before {
+    animation: pop 420ms var(--ease-out);
+  }
+
+  /* Moves only while the page is really looking. */
   .status[data-state="wait"]::before {
-    animation: look 1.4s ease-in-out infinite;
+    animation: look 1.6s ease-out infinite;
+  }
+
+  .status[data-state="on"]::before {
+    animation: look 900ms ease-out;
+  }
+
+  ::view-transition-group(*) {
+    animation-duration: 260ms;
+    animation-timing-function: var(--ease-out);
+  }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 180ms;
+  }
+
+  #current { view-transition-name: current; }
+
+  #approved {
+    view-transition-name: approved;
+    animation-delay: 50ms;
+  }
+
+  #advanced {
+    view-transition-name: advanced;
+    animation-delay: 100ms;
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@keyframes pop {
+  0% {
+    opacity: 0;
+    scale: 0.6;
+  }
+
+  60% { scale: 1.08; }
+}
+
 @keyframes look {
-  50% { opacity: 0.25; }
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, currentcolor 45%, transparent); }
+  to { box-shadow: 0 0 0 0.45rem transparent; }
 }

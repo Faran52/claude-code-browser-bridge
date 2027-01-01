@@ -490,6 +490,123 @@ describe('installOptionsPage', () => {
     expect(element('#message', HTMLElement).textContent).toContain('connects again by itself');
   });
 
+  it('offers the command again after saying it was copied', async () => {
+    vi.useFakeTimers({ toFake: [
+      'setInterval',
+      'clearInterval',
+      'setTimeout',
+    ] });
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(() => {
+          return Promise.resolve();
+        }),
+      },
+    });
+
+    await installOptionsPage();
+    click('#copyCommand');
+    await vi.advanceTimersByTimeAsync(1999);
+
+    const button = element('#copyCommand', HTMLButtonElement);
+    expect(button.textContent).toBe('Copied');
+    expect(button.dataset.copied).toBe('true');
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(button.textContent).toBe('Copy command');
+    expect(button.dataset.copied).toBeUndefined();
+  });
+
+  it('sets the scheme of a site apart from its host', async () => {
+    setPaired({ 'http://plain.test:8080': 'allow' });
+    await installOptionsPage();
+
+    const scheme = element('#origins span small', HTMLElement);
+    expect(scheme.textContent).toBe('http://');
+    expect(scheme.nextSibling?.textContent).toBe('plain.test:8080');
+  });
+
+  it('says all sites are allowed even before pairing', async () => {
+    await installOptionsPage();
+    click('#allowAllSites');
+
+    await vi.waitFor(() => {
+      expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Revoke all sites');
+    });
+
+    expect(element('#approved', HTMLElement).hidden).toBe(true);
+    expect(element('#current', HTMLElement).hidden).toBe(true);
+  });
+
+  it('lists the sites without waiting for the connection', async () => {
+    setPaired({ 'https://a.test': 'allow' });
+
+    vi.stubGlobal('fetch', vi.fn(() => {
+      const { promise } = Promise.withResolvers<Response>();
+      return promise;
+    }));
+
+    void installOptionsPage();
+
+    await vi.waitFor(() => {
+      expect(element('#origins', HTMLElement).textContent).toContain('https://a.test');
+    });
+  });
+
+  it('changes the list inside a view transition where Firefox has them', async () => {
+    setPaired({ 'https://a.test': 'allow' });
+    const startViewTransition = vi.fn((change: () => Promise<void>) => {
+      const transition = { updateCallbackDone: change() };
+      return transition;
+    });
+
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: startViewTransition,
+    });
+
+    await installOptionsPage();
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(element('#origins li', HTMLElement).style.viewTransitionName).not.toBe('');
+
+    click('#origins button');
+
+    await vi.waitFor(() => {
+      expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
+    });
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    Reflect.deleteProperty(document, 'startViewTransition');
+  });
+
+  it('clears a refusal once the next change goes through', async () => {
+    setPaired({ 'https://a.test': 'allow' });
+    await installOptionsPage();
+    element('#message', HTMLElement).textContent = 'All sites was not granted.';
+    click('#origins button');
+
+    await vi.waitFor(() => {
+      expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
+    });
+
+    expect(element('#message', HTMLElement).textContent).toBe('');
+  });
+
+  it('leaves an unchanged status alone, so a screen reader hears it once', async () => {
+    setPaired();
+    stubHealth({ connected: false });
+    await installOptionsPage();
+
+    const written = element('#status', HTMLElement).firstChild;
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(element('#status', HTMLElement).firstChild).toBe(written);
+  });
+
   it('fails clearly when required markup is missing', async () => {
     element('#status', HTMLElement).remove();
 
