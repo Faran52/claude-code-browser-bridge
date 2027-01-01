@@ -15,7 +15,7 @@ pnpm exec vitest run --coverage            # 100 percent on all four metrics
 pnpm exec web-ext lint --source-dir dist   # add-on validation
 ```
 
-`pnpm check` has to pass before a change is ready.
+CI runs `pnpm check` on every push, and it has to pass before a change is ready.
 
 ## Building the artifacts
 

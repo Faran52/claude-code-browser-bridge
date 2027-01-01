@@ -27,7 +27,7 @@ disagreement rather than inventing a third behavior.
 - Keep everything local. No telemetry, accounts, backend or remote runtime code. `<all_urls>` stays
   in `optional_host_permissions`, requested per site or, via Allow all sites, all at once — always
   inside the click's own task, never silently at install.
-- Run `pnpm check` before committing implementation changes.
+- A commit runs the quick checks on the staged files. The full `pnpm check` runs in CI on every push, so do not run it before a commit.
 - Stage only files you changed, by explicit path.
 - Touched files are brought fully into compliance, pre-existing debt included. A file you edited is
   a file you own. Untouched files are accepted debt, not a template.
