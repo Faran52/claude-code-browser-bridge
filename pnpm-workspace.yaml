@@ -5,3 +5,12 @@ allowBuilds:
 minimumReleaseAge: 2880
 minimumReleaseAgeExclude:
   - '@linteljs/*'
+
+# The audit tool pins an older minimatch and typed-rest-client, both with known flaws.
+overrides:
+  '@stryker-mutator/core>minimatch': ^11.0.1
+  'typed-rest-client>qs': ^6.16.1
+  # So does web-ext, and the domutils that its cheerio needs has no compatible fix yet.
+  'multimatch>minimatch': ^11.0.8
+  css-what: ^8.1.0
+  parse5: ^8.1.1
