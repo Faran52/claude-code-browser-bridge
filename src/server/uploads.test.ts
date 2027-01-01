@@ -14,26 +14,25 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import { readFiles } from './uploads';
 
 let root: string;
 let outside: string;
-let cwd: string;
 
 beforeEach(() => {
   const tempRoot = tmpdir();
   root = mkdtempSync(join(tempRoot, 'uploads-root-'));
   const nextTempRoot = tmpdir();
   outside = mkdtempSync(join(nextTempRoot, 'uploads-outside-'));
-  cwd = process.cwd();
-  process.chdir(root);
+  vi.spyOn(process, 'cwd').mockReturnValue(root);
   delete process.env.BROWSER_BRIDGE_UPLOAD_ROOT;
 });
 
 afterEach(() => {
-  process.chdir(cwd);
+  vi.restoreAllMocks();
 
   rmSync(root, {
     force: true,

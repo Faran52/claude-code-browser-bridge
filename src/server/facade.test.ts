@@ -442,17 +442,15 @@ describe('browser_batch', () => {
 
 describe('uploads', () => {
   let root: string;
-  let cwd: string;
 
   beforeEach(() => {
     const tempRoot = tmpdir();
     root = mkdtempSync(join(tempRoot, 'facade-'));
-    cwd = process.cwd();
-    process.chdir(root);
+    vi.spyOn(process, 'cwd').mockReturnValue(root);
   });
 
   afterEach(() => {
-    process.chdir(cwd);
+    vi.restoreAllMocks();
 
     rmSync(root, {
       force: true,
