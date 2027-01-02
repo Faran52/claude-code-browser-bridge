@@ -40,9 +40,10 @@ interface Source {
 
 // Chrome's numbers. JPEG because a page is a photograph, and the quality ladder keeps it under the limit.
 const MAX_BASE64_CHARS = 1_398_100;
-const INITIAL_QUALITY = 0.75;
-const QUALITY_STEP = 0.05;
-const MIN_QUALITY = 0.1;
+const INITIAL_QUALITY = 75;
+const QUALITY_STEP = 5;
+const MIN_QUALITY = 10;
+const PERCENT = 100;
 
 export const capture = async (
   sessionId: string,
@@ -108,22 +109,15 @@ const encode = async (
   const [
     x0 = 0,
     y0 = 0,
-    x1 = bitmap.width / ratio,
-    y1 = bitmap.height / ratio,
+    x1 = Infinity,
+    y1 = Infinity,
   ] = region ?? [];
-  const wanted = region === undefined
-    ? {
-        height: bitmap.height,
-        width: bitmap.width,
-        x: 0,
-        y: 0,
-      }
-    : {
-        height: (y1 - y0) * ratio,
-        width: (x1 - x0) * ratio,
-        x: x0 * ratio,
-        y: y0 * ratio,
-      };
+  const wanted: Source = {
+    height: (y1 - y0) * ratio,
+    width: (x1 - x0) * ratio,
+    x: x0 * ratio,
+    y: y0 * ratio,
+  };
   const source = clamp(wanted, bitmap);
 
   if (source.width <= 0 || source.height <= 0) {
@@ -196,7 +190,7 @@ const clamp = (source: Source, bitmap: ImageBitmap): Source => {
 const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
   let quality = INITIAL_QUALITY;
   const blob = await canvas.convertToBlob({
-    quality,
+    quality: quality / PERCENT,
     type: 'image/jpeg',
   });
   let encoded = await blobToBase64(blob);
@@ -205,7 +199,7 @@ const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
     quality -= QUALITY_STEP;
 
     const nextBlob = await canvas.convertToBlob({
-      quality,
+      quality: quality / PERCENT,
       type: 'image/jpeg',
     });
     encoded = await blobToBase64(nextBlob);

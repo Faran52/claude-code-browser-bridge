@@ -39,6 +39,7 @@ interface CanvasSize {
 
 interface BlobOptions {
   quality?: number;
+  type?: string;
 }
 
 let browserFake: Controls;
@@ -50,6 +51,11 @@ let drawn: Drawn[];
 let canvasSize: CanvasSize;
 let qualities: (number | undefined)[];
 let blobBytes: number;
+let blobTypes: (string | undefined)[];
+let closed: number;
+let fetched: string[];
+
+const MAX_ENCODES = 50;
 
 const METRICS = {
   devicePixelRatio: 2,
@@ -69,6 +75,9 @@ const stubWorkerGraphics = (): void => {
 
   qualities = [];
   blobBytes = 10;
+  blobTypes = [];
+  closed = 0;
+  fetched = [];
 
   class FakeOffscreenCanvas {
     constructor(width: number, height: number) {
@@ -80,11 +89,21 @@ const stubWorkerGraphics = (): void => {
 
     convertToBlob = (options?: BlobOptions): Promise<Blob> => {
       qualities.push(options?.quality);
+      blobTypes.push(options?.type);
+
+      if (qualities.length > MAX_ENCODES) {
+        throw new Error('The encoder never settled on a quality.');
+      }
+
       const blob = new Blob([new Uint8Array(blobBytes)]);
       return Promise.resolve(blob);
     };
 
-    getContext = (): FakeContext2D | null => {
+    getContext = (kind: string): FakeContext2D | null => {
+      if (kind !== '2d') {
+        return null;
+      }
+
       const result: FakeContext2D | null = {
         drawImage: vi.fn((
           _bitmap: ImageBitmap,
@@ -109,13 +128,17 @@ const stubWorkerGraphics = (): void => {
 
   vi.stubGlobal('createImageBitmap', vi.fn(() => {
     return Promise.resolve({
-      close: vi.fn(),
+      close: () => {
+        closed += 1;
+      },
       height: METRICS.viewportHeight * METRICS.devicePixelRatio,
       width: METRICS.viewportWidth * METRICS.devicePixelRatio,
     });
   }));
 
-  vi.stubGlobal('fetch', vi.fn(() => {
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    fetched.push(url);
+
     return Promise.resolve({
       blob: () => {
         const blob = new Blob();
@@ -137,12 +160,12 @@ const tabOf = (props: Partial<browser.tabs.Tab> = {}): IdentifiedTab => {
   return identifiedTab;
 };
 
-const codeOf = async <T>(run: Promise<T>): Promise<string> => {
+const problemOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
   }
   catch (error) {
-    return error instanceof CommandFailure ? error.code : String(error);
+    return error instanceof CommandFailure ? `${error.code} ${error.message}` : String(error);
   }
 
   return 'nothing thrown';
@@ -183,6 +206,56 @@ describe('capture', () => {
         return part.kind;
       });
     expect(items).toEqual(['text', 'image']);
+    expect(fetched).toEqual(['data:image/png;base64,aGk=']);
+    expect(closed).toBe(1);
+  });
+
+  it('says only the size when the picture is whole', async () => {
+    const [text] = await capture(SESSION, tabOf());
+
+    expect(text).toEqual({
+      kind: 'text',
+      text: `Screenshot ${String(canvasSize.width)}x${String(canvasSize.height)}`,
+    });
+  });
+
+  it('asks the page itself for its measurements', async () => {
+    await capture(SESSION, tabOf());
+
+    expect(browserFake.sent[0]).toEqual({
+      message: {
+        args: { tabId: 1 },
+        kind: 'command',
+        tool: 'page_info',
+      },
+      tabId: 1,
+    });
+  });
+
+  it('leaves the tabs alone when the one it wants is already in front', async () => {
+    browserFake.tabs = [
+      fakeTab({
+        active: true,
+        id: 1,
+        url: 'https://example.com/page',
+        windowId: 10,
+      }),
+    ];
+
+    const update = vi.spyOn(browser.tabs, 'update');
+
+    await capture(SESSION, tabOf({ active: true }));
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('has nothing to go back to when the window showed no tab', async () => {
+    vi.spyOn(browser.tabs, 'query').mockResolvedValueOnce([]);
+    const update = vi.spyOn(browser.tabs, 'update');
+
+    await capture(SESSION, tabOf({ active: true }));
+
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('encodes as jpeg, which is what a photograph of a page should be', async () => {
@@ -236,19 +309,44 @@ describe('capture', () => {
 
     expect(shrunkMap).toEqual(fullMap);
 
-    const frame = `${String(full.width)}x${String(full.height)} frame`;
-    const text = JSON.stringify(parts[0]);
-    expect(text).toContain(frame);
+    const size = `${String(canvasSize.width)}x${String(canvasSize.height)}`;
+    const frame = `${String(full.width)}x${String(full.height)}`;
+
+    expect(parts[0]).toEqual({
+      kind: 'text',
+      text: `Screenshot ${size}, shrunk: coordinates use the full ${frame} frame`,
+    });
   });
 
   it('steps the quality down until the bytes fit', async () => {
     blobBytes = 2_000_000;
     await capture(SESSION, tabOf());
 
-    expect(qualities[0]).toBe(0.75);
-    expect(qualities.length).toBeGreaterThan(1);
-    const mouseInit = qualities.at(-1);
-    expect(mouseInit).toBeLessThanOrEqual(0.1);
+    expect(qualities).toEqual([
+      0.75,
+      0.7,
+      0.65,
+      0.6,
+      0.55,
+      0.5,
+      0.45,
+      0.4,
+      0.35,
+      0.3,
+      0.25,
+      0.2,
+      0.15,
+      0.1,
+    ]);
+
+    const types = new Set(blobTypes);
+    expect([...types]).toEqual(['image/jpeg']);
+  });
+
+  it('keeps the first quality for a picture that only just fits', async () => {
+    blobBytes = 1_048_575;
+    await capture(SESSION, tabOf());
+    expect(qualities).toEqual([0.75]);
   });
 
   it('hides the automation overlay across the capture and puts it back', async () => {
@@ -294,6 +392,18 @@ describe('capture', () => {
     browserFake.tabs = [
       fakeTab({
         active: true,
+        id: 4,
+        url: 'https://example.com/elsewhere',
+        windowId: 99,
+      }),
+      fakeTab({
+        active: false,
+        id: 3,
+        url: 'https://example.com/behind',
+        windowId: 10,
+      }),
+      fakeTab({
+        active: true,
         id: 2,
         url: 'https://example.com/other',
         windowId: 10,
@@ -316,8 +426,8 @@ describe('capture', () => {
 
   it('reports a tab with no window rather than guessing one', async () => {
     const tab = tabOf({ windowId: undefined });
-    const captureCode = codeOf(capture(SESSION, tab));
-    await expect(captureCode).resolves.toBe('TAB_GONE');
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('TAB_GONE Tab has no window.');
   });
 
   it('reports a page that measures no viewport', async () => {
@@ -332,8 +442,8 @@ describe('capture', () => {
     });
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
   });
 
   it('reports a page that reports no metrics at all', async () => {
@@ -343,8 +453,65 @@ describe('capture', () => {
     });
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
+  });
+
+  it('reports a page that leaves out any one measurement', async () => {
+    const fields = [
+      'devicePixelRatio',
+      'scrollHeight',
+      'scrollY',
+      'viewportHeight',
+      'viewportWidth',
+    ];
+
+    for (const field of fields) {
+      browserFake.contentReplies.set('page_info', {
+        data: {
+          metrics: {
+            ...METRICS,
+            [field]: null,
+          },
+        },
+        ok: true,
+      });
+
+      const tab = tabOf();
+      const problem = problemOf(capture(SESSION, tab));
+      await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
+    }
+  });
+
+  it('reports measurements that are not measurements', async () => {
+    const answers = [null, 'tall'];
+
+    for (const metrics of answers) {
+      browserFake.contentReplies.set('page_info', {
+        data: { metrics },
+        ok: true,
+      });
+
+      const tab = tabOf();
+      const problem = problemOf(capture(SESSION, tab));
+      await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
+    }
+  });
+
+  it('reports a page with no height to show', async () => {
+    browserFake.contentReplies.set('page_info', {
+      data: {
+        metrics: {
+          ...METRICS,
+          viewportHeight: 0,
+        },
+      },
+      ok: true,
+    });
+
+    const tab = tabOf();
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
   });
 
   it('reports a page that answers with something other than an object', async () => {
@@ -354,8 +521,8 @@ describe('capture', () => {
     });
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
   });
 
   it('reports a canvas it cannot draw on', async () => {
@@ -372,8 +539,9 @@ describe('capture', () => {
     vi.stubGlobal('OffscreenCanvas', NoContext);
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    const problem = problemOf(capture(SESSION, tab));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Could not get a 2d context to encode the screenshot.');
+    expect(closed).toBe(1);
   });
 });
 
@@ -413,6 +581,50 @@ describe('a region', () => {
     });
   });
 
+  it('cuts off only the part of a region that hangs over the far edge', async () => {
+    await capture(SESSION, tabOf(), { region: [
+      700,
+      900,
+      900,
+      1100,
+    ] });
+
+    expect(drawn[0]).toMatchObject({
+      height: 200,
+      width: 200,
+      x: 1400,
+      y: 1800,
+    });
+  });
+
+  it('runs to the far edge from a region that names only its corner', async () => {
+    await capture(SESSION, tabOf(), { region: [100, 50] });
+
+    expect(drawn[0]).toMatchObject({
+      height: 1900,
+      width: 1400,
+      x: 200,
+      y: 100,
+    });
+  });
+
+  it('says nothing about a clickable frame for a shrunk crop, which has none', async () => {
+    const [text] = await capture(SESSION, tabOf(), {
+      region: [
+        0,
+        0,
+        100,
+        100,
+      ],
+      scale: 0.5,
+    });
+
+    expect(text).toEqual({
+      kind: 'text',
+      text: 'Screenshot 100x100',
+    });
+  });
+
   it('does not record a mapping, since a crop is not what a click is measured against', async () => {
     await capture(SESSION, tabOf(), { region: [
       0,
@@ -427,13 +639,22 @@ describe('a region', () => {
 
   it('refuses a region with no area', async () => {
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab, { region: [
+    const problem = problemOf(capture(SESSION, tab, { region: [
       10,
       10,
       10,
       40,
     ] }));
-    await expect(captureCode).resolves.toBe('INVALID_ARGS');
+    await expect(problem).resolves.toBe('INVALID_ARGS Region has no area.');
+
+    const flat = problemOf(capture(SESSION, tab, { region: [
+      10,
+      10,
+      40,
+      10,
+    ] }));
+    await expect(flat).resolves.toBe('INVALID_ARGS Region has no area.');
+    expect(closed).toBe(2);
   });
 });
 
@@ -456,6 +677,60 @@ describe('a full page', () => {
       .filter((entry) => {
         return entry.message.tool === 'scroll_page';
       }).length).toBeGreaterThan(1);
+  });
+
+  it('draws each strip where the page landed, in device pixels, and lets go of it', async () => {
+    browserFake.contentReplies
+      .set('scroll_page', (request) => {
+        const asked = 'y' in request.args ? request.args.y : 0;
+        const furthest = 1900;
+
+        const result: ContentResponse = {
+          data: { scrollY: Math.min(asked, furthest) },
+          ok: true,
+        };
+        return result;
+      });
+
+    await capture(SESSION, tabOf(), { fullPage: true });
+
+    const tops = drawn
+      .map((strip) => {
+        return strip.y;
+      });
+
+    expect(tops).toEqual([
+      0,
+      2000,
+      3800,
+      0,
+    ]);
+
+    expect(closed).toBe(4);
+    expect(blobTypes).toEqual(['image/png', 'image/jpeg']);
+    const stitched = fetched.at(-1);
+    expect(stitched).toBe('data:image/png;base64,AAAAAAAAAAAAAA==');
+  });
+
+  it('asks the page to scroll to each strip', async () => {
+    await capture(SESSION, tabOf(), { fullPage: true });
+
+    const scrolls = browserFake.sent
+      .filter((entry) => {
+        return entry.message.tool === 'scroll_page';
+      });
+
+    expect(scrolls[1]).toEqual({
+      message: {
+        args: {
+          tabId: 1,
+          y: 1000,
+        },
+        kind: 'command',
+        tool: 'scroll_page',
+      },
+      tabId: 1,
+    });
   });
 
   it('puts the page back where it found it', async () => {
@@ -542,6 +817,18 @@ describe('a full page', () => {
 
     await expect(nextCapture)
       .resolves.toMatchObject([{ kind: 'text' }, { kind: 'image' }]);
+
+    const tops = drawn
+      .map((strip) => {
+        return strip.y;
+      });
+
+    expect(tops).toEqual([
+      0,
+      2000,
+      4000,
+      0,
+    ]);
   });
 });
 
@@ -564,8 +851,8 @@ describe('a canvas the stitcher cannot draw on', () => {
     });
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab, { fullPage: true }));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    const problem = problemOf(capture(SESSION, tab, { fullPage: true }));
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Could not get a 2d context to stitch the screenshot.');
   });
 });
 
@@ -582,13 +869,13 @@ describe('a page that reports no pixel ratio', () => {
     });
 
     const tab = tabOf();
-    const captureCode = codeOf(capture(SESSION, tab, { region: [
+    const problem = problemOf(capture(SESSION, tab, { region: [
       0,
       0,
       100,
       100,
     ] }));
-    await expect(captureCode).resolves.toBe('SCRIPT_ERROR');
+    await expect(problem).resolves.toBe('SCRIPT_ERROR Page reported no usable viewport to capture.');
   });
 });
 
@@ -640,7 +927,10 @@ describe('a page cropped by the strip limit', () => {
 
     const [text] = await capture(SESSION, tabOf(), { fullPage: true });
 
-    const json = JSON.stringify(text);
-    expect(json).toContain('truncated');
+    expect(text).toEqual({
+      kind: 'text',
+      text: `Screenshot ${String(canvasSize.width)}x${String(canvasSize.height)}`
+        + ', truncated: the page is too tall for one picture',
+    });
   });
 });
