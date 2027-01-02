@@ -61,7 +61,6 @@ export const type = (args: TypeArgs): Typed => {
   }
 
   const field = editable(element);
-  field.focus();
 
   // Kept here, because a number or date field empties itself while its value is half typed.
   let { value } = field;
@@ -99,15 +98,7 @@ export const type = (args: TypeArgs): Typed => {
 const parseKey = (spec: string): ParsedKey => {
   const split = spec.lastIndexOf('+');
 
-  if (split === -1) {
-    const result: ParsedKey = {
-      key: spec,
-      modifiers: {},
-    };
-    return result;
-  }
-
-  const held = spec.slice(0, split);
+  const held = spec.slice(0, split + 1);
   const outcome: ParsedKey = {
     key: spec.slice(split + 1),
     modifiers: modifierFlags(held),
@@ -118,7 +109,7 @@ const parseKey = (spec: string): ParsedKey => {
 export const pressKey = (args: PressKeyArgs): Pressed => {
   const element = focused();
   const keys = args.key
-    .split(/\s+/)
+    .split(/\s/)
     .filter((entry) => {
       return entry !== '';
     });

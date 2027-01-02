@@ -4,6 +4,8 @@ import {
   it,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import { present } from '@mocks/present';
 
 import { pressKey, type } from './typing';
@@ -70,9 +72,89 @@ describe('type', () => {
 
     insert.mockReturnValue(false);
 
+    const refusal = new CommandFailure('SCRIPT_ERROR', 'The editor did not accept the text.');
+
     expect(() => {
       return type({ text: 'more' });
-    }).toThrow('did not accept the text');
+    }).toThrow(refusal);
+  });
+
+  it('puts the caret after what an editor already holds when it has none', () => {
+    render('<p id="aside">aside</p><div id="editor" contenteditable="true" tabindex="0"><b>one</b><i>two</i></div>');
+    const editor = present(document.querySelector<HTMLElement>('#editor'));
+    Object.defineProperty(editor, 'isContentEditable', { value: true });
+    editor.focus();
+    const selection = present(document.getSelection());
+    const aside = present(document.querySelector('#aside'));
+    selection.selectAllChildren(aside);
+
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => {
+        return true;
+      },
+    });
+
+    type({ text: 'x' });
+    expect(selection.isCollapsed).toBe(true);
+    expect(selection.anchorNode).toBe(editor);
+    expect(selection.anchorOffset).toBe(2);
+  });
+
+  it('sends a page listening above the field the events a real key press would', () => {
+    render('<form><input></form>');
+    const form = present(document.querySelector('form'));
+    const input = present(document.querySelector('input'));
+    input.focus();
+    const seen: string[] = [];
+
+    const onKey = (event: KeyboardEvent): void => {
+      seen.push(`${event.type} ${event.key}`);
+    };
+
+    form.addEventListener('keydown', onKey);
+    form.addEventListener('keyup', onKey);
+
+    form
+      .addEventListener('input', (event) => {
+        if (event instanceof InputEvent) {
+          seen.push(`input ${event.inputType} ${event.data ?? 'nothing'}`);
+        }
+      });
+
+    form
+      .addEventListener('change', () => {
+        seen.push('change');
+      });
+
+    const typed = type({ text: 'ab' });
+    expect(typed).toEqual({ typed: 2 });
+
+    expect(seen).toEqual([
+      'keydown a',
+      'input insertText a',
+      'keyup a',
+      'keydown b',
+      'input insertText b',
+      'keyup b',
+      'change',
+    ]);
+  });
+
+  it('lets the page cancel the key press of a typed character', () => {
+    render('<input>');
+    const input = present(document.querySelector('input'));
+    input.focus();
+    let prevented = false;
+
+    input
+      .addEventListener('keydown', (event) => {
+        event.preventDefault();
+        prevented = event.defaultPrevented;
+      });
+
+    type({ text: 'a' });
+    expect(prevented).toBe(true);
   });
 
   it('keeps the caret an editor already has', () => {
@@ -243,6 +325,48 @@ describe('pressKey', () => {
 
     expect(event?.key).toBe('a');
     expect(event?.metaKey).toBe(true);
+  });
+
+  it('sends a modifier pressed by itself as a plain key', () => {
+    render('<input>');
+    const input = present(document.querySelector('input'));
+    input.focus();
+    let event: KeyboardEvent | undefined;
+
+    input
+      .addEventListener('keydown', (received) => {
+        event = received;
+      });
+
+    pressKey({ key: 'Shift' });
+
+    expect(event?.key).toBe('Shift');
+    expect(event?.shiftKey).toBe(false);
+  });
+
+  it('presses and releases each key where the page can hear it, ignoring stray spaces', () => {
+    render('<form><input></form>');
+    const form = present(document.querySelector('form'));
+    const input = present(document.querySelector('input'));
+    input.focus();
+    const seen: string[] = [];
+
+    const onKey = (event: KeyboardEvent): void => {
+      event.preventDefault();
+      seen.push(`${event.type} ${event.key} ${String(event.defaultPrevented)}`);
+    };
+
+    form.addEventListener('keydown', onKey);
+    form.addEventListener('keyup', onKey);
+
+    pressKey({ key: ' Tab  Enter ' });
+
+    expect(seen).toEqual([
+      'keydown Tab true',
+      'keyup Tab true',
+      'keydown Enter true',
+      'keyup Enter true',
+    ]);
   });
 
   it('repeats the sequence', () => {
