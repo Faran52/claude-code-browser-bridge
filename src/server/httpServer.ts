@@ -145,7 +145,7 @@ const bearerFrom = (req: IncomingMessage, url: URL): string | null => {
 
 // Node always sets url on a server request; the type says otherwise because it is shared with the client.
 export const parseTarget = (rawUrl: string | undefined): URL => {
-  return new URL(rawUrl ?? '/', 'http://localhost');
+  return new URL(rawUrl ?? '', 'http://localhost');
 };
 
 const handleAuthed = async (
@@ -255,11 +255,15 @@ const readJson = async (req: IncomingMessage): Promise<JsonValue> => {
     chunks.push(buf);
   }
 
+  let parsed: JsonValue = null;
+
   try {
     const text = Buffer.concat(chunks).toString('utf8');
-    return JSON.parse(text) as JsonValue;
+    parsed = JSON.parse(text) as JsonValue;
   }
   catch {
-    return null;
+    // Not JSON, so it reads as null, which every route refuses.
   }
+
+  return parsed;
 };

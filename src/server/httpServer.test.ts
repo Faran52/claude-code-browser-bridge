@@ -30,14 +30,9 @@ import { Credential } from './credential';
 import { createHttpServer, parseTarget } from './httpServer';
 import { CommandQueue } from './queue';
 
-interface ReceivedCommand {
-  id: string;
-  tool: string;
-}
-
 interface EventStream {
   close: () => Promise<void>;
-  nextCommand: () => Promise<ReceivedCommand>;
+  nextCommand: () => Promise<Command>;
   readUntil: (needle: string) => Promise<string>;
 }
 
@@ -96,12 +91,28 @@ describe('auth', () => {
     for (const path of items) {
       const response = await fetch(`${base}${path}`);
       expect(response.status).toBe(401);
+
+      const body = response.json();
+      await expect(body).resolves.toEqual({ error: 'unauthorized' });
     }
   });
 
   it('refuses a token that is not the real one', async () => {
     const response = await fetch(`${base}/health`, { headers: { Authorization: 'Bearer wrong' } });
     expect(response.status).toBe(401);
+  });
+
+  it('takes a token only as the whole of what follows the scheme', async () => {
+    const half = token.length / 2;
+    const split = `${token.slice(0, half)}Bearer ${token.slice(half)}`;
+    const response = await fetch(`${base}/health`, { headers: { Authorization: split } });
+    expect(response.status).toBe(401);
+  });
+
+  it('has an empty token checked when a request brings none', async () => {
+    const verify = vi.spyOn(credential, 'verify');
+    await fetch(`${base}/health`);
+    expect(verify).toHaveBeenCalledExactlyOnceWith('');
   });
 
   it('rejects a request claiming a non-extension origin', async () => {
@@ -112,6 +123,9 @@ describe('auth', () => {
       },
     });
     expect(response.status).toBe(403);
+
+    const body = response.json();
+    await expect(body).resolves.toEqual({ error: 'forbidden origin' });
   });
 
   it('lets an extension origin through', async () => {
@@ -141,6 +155,8 @@ describe('auth', () => {
 describe('routes', () => {
   it('reports health', async () => {
     const response = await fetch(`${base}/health`, { headers: auth() });
+    const contentType = response.headers.get('content-type');
+    expect(contentType).toBe('application/json');
 
     const body = response.json();
 
@@ -153,6 +169,28 @@ describe('routes', () => {
   it('404s an unknown path', async () => {
     const response = await fetch(`${base}/nope`, { headers: auth() });
     expect(response.status).toBe(404);
+
+    const body = response.json();
+    await expect(body).resolves.toEqual({ error: 'not found' });
+  });
+
+  it('404s a known path asked for the wrong way', async () => {
+    const wrongMethods = {
+      '/call': 'GET',
+      '/events': 'POST',
+      '/health': 'POST',
+      '/result': 'GET',
+    };
+
+    for (const [path, method] of Object.entries(wrongMethods)) {
+      const response = await fetch(`${base}${path}?token=${token}`, {
+        headers: auth(),
+        method,
+        signal: AbortSignal.timeout(2000),
+      });
+
+      expect(response.status, path).toBe(404);
+    }
   });
 
   it('rejects a malformed result body', async () => {
@@ -165,6 +203,9 @@ describe('routes', () => {
       method: 'POST',
     });
     expect(response.status).toBe(400);
+
+    const body = response.json();
+    await expect(body).resolves.toEqual({ error: 'malformed result' });
   });
 
   it('reports that an unknown result id was not accepted', async () => {
@@ -187,28 +228,15 @@ describe('routes', () => {
 
 describe('command round trip', () => {
   it('carries a command down the stream and a result back up', async () => {
-    const stream = await fetch(`${base}/events?token=${token}`);
-    const reader = present(stream.body).getReader();
-    const decoder = new TextDecoder();
+    const stream = await openEvents();
 
     const pending = queue.submit('session-1', 'browser_tabs', {}, 5000);
 
-    let buffer = '';
-    let command: ReceivedCommand
-      | undefined;
-
-    while (command === undefined) {
-      const { value } = await reader.read();
-      buffer += decoder.decode(value, { stream: true });
-      const match = /^data: (.+)$/m.exec(buffer);
-
-      if (match?.[1] !== undefined) {
-        command = commandFrom(match[1]);
-      }
-    }
+    const command = await stream.nextCommand();
 
     expect(command.tool).toBe('browser_tabs');
-    expect(buffer).toContain('retry:');
+    const opening = stream.readUntil('retry:');
+    await expect(opening).resolves.toMatch(/^retry: 1000\n\n/);
 
     await fetch(`${base}/result`, {
       body: JSON.stringify({
@@ -228,13 +256,11 @@ describe('command round trip', () => {
       ok: true,
     });
 
-    await reader.cancel();
+    await stream.close();
   });
 
   it('carries a follower call down the same stream and answers it directly', async () => {
-    const stream = await fetch(`${base}/events?token=${token}`);
-    const reader = present(stream.body).getReader();
-    const decoder = new TextDecoder();
+    const stream = await openEvents();
 
     const called = fetch(`${base}/call`, {
       body: JSON.stringify({
@@ -249,18 +275,7 @@ describe('command round trip', () => {
       method: 'POST',
     });
 
-    let buffer = '';
-    let command: Command | undefined;
-
-    while (command === undefined) {
-      const { value } = await reader.read();
-      buffer += decoder.decode(value, { stream: true });
-      const match = /^data: (.+)$/m.exec(buffer);
-
-      if (match?.[1] !== undefined) {
-        command = commandFrom(match[1]);
-      }
-    }
+    const command = await stream.nextCommand();
 
     expect(command.sessionId).toBe('follower-1');
 
@@ -287,7 +302,7 @@ describe('command round trip', () => {
       ok: true,
     });
 
-    await reader.cancel();
+    await stream.close();
   });
 
   it('rejects a malformed call body', async () => {
@@ -300,6 +315,9 @@ describe('command round trip', () => {
       method: 'POST',
     });
     expect(response.status).toBe(400);
+
+    const body = response.json();
+    await expect(body).resolves.toEqual({ error: 'malformed call' });
   });
 });
 
@@ -575,6 +593,61 @@ describe('result validation', () => {
   });
 });
 
+describe('the largest body', () => {
+  it('is accepted at the cap itself', async () => {
+    const empty = JSON.stringify({
+      data: '',
+      id: 'full',
+      ok: true,
+    });
+    const filler = 'x'.repeat(33_554_432 - empty.length);
+    const full = empty.replace('"data":""', `"data":"${filler}"`);
+
+    const posted = await postResult(full);
+    expect(full).toHaveLength(33_554_432);
+    expect(posted.status).toBe(200);
+  });
+});
+
+describe('starting and stopping', () => {
+  it('reports a port that is already taken', async () => {
+    const second = createHttpServer({
+      credential,
+      port: listeningPort(),
+      queue,
+    });
+
+    const listening = second.listen();
+    await expect(listening).rejects.toThrow('EADDRINUSE');
+  });
+
+  it('does not swallow an error that comes once it is listening', () => {
+    const late = new Error('the socket broke');
+
+    expect(() => {
+      return http.server.emit('error', late);
+    }).toThrow('the socket broke');
+  });
+
+  it('answers what is still waiting, ends the open stream and lets go of the port', async () => {
+    const stream = await openEvents();
+    const pending = queue.submit('session-1', 'browser_tabs', {}, 60_000);
+    await stream.nextCommand();
+
+    await http.close();
+
+    await expect(pending).resolves.toMatchObject({
+      error: { code: 'EXTENSION_UNREACHABLE' },
+      ok: false,
+    });
+
+    const more = stream.readUntil('never sent');
+    await expect(more).rejects.toThrow();
+    const after = health();
+    await expect(after).rejects.toThrow('fetch failed');
+  });
+});
+
 describe('resilience', () => {
   it('survives a POST the client abandons mid-body', async () => {
     await raw(
@@ -631,11 +704,28 @@ describe('resilience', () => {
     await expect(nextHealth).resolves.toMatchObject({ depth: 0 });
   });
 
-  it('survives a request line that is not a URL it can parse', async () => {
-    await raw('GET //%%zz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+  it('refuses a request line that is not a URL it can parse, and survives it', async () => {
+    const reply = await raw('GET //%%zz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+    expect(reply).toMatch(/^HTTP\/1\.1 400 /);
+    expect(reply).toContain('{"error":"bad request"}');
 
     const nextHealth = health();
     await expect(nextHealth).resolves.toMatchObject({ depth: 0 });
+  });
+});
+
+describe('the stream', () => {
+  it('is an event stream that nothing between may cache or reshape', async () => {
+    const response = await fetch(`${base}/events?token=${token}`);
+    const headers = Object.fromEntries(response.headers);
+
+    expect(headers).toMatchObject({
+      'cache-control': 'no-cache, no-transform',
+      'connection': 'keep-alive',
+      'content-type': 'text/event-stream',
+    });
+
+    await response.body?.cancel();
   });
 });
 
@@ -651,6 +741,8 @@ describe('the keepalive frame', () => {
       const until = stream.readUntil(': ping');
       await expect(until).resolves.toContain(': ping');
       await stream.close();
+      const timersLeft = vi.getTimerCount();
+      expect(timersLeft).toBe(0);
     }
     finally {
       vi.useRealTimers();
