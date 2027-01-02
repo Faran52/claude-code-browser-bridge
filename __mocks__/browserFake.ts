@@ -30,6 +30,8 @@ export interface Controls {
   fireTabUpdated: (tabId: number, change: browser.tabs._OnUpdatedChangeInfo) => void;
   // How many `tabs.onUpdated` listeners are attached: a wait that settled must leave none.
   tabUpdatedListeners: () => number;
+  // The same for a prompt's listeners: messages from its window, and the window closing.
+  promptListeners: () => number;
   // Drives `windows.onRemoved`, as closing a window by its own button does.
   closeWindow: (windowId: number) => void;
   granted: Set<string>;
@@ -209,6 +211,9 @@ export const installBrowserFake = (): Controls => {
     tabUpdatedListeners: () => {
       return 0;
     },
+    promptListeners: () => {
+      return 0;
+    },
     sent: [],
     session: new Map(),
     tabs: [fakeTab()],
@@ -249,6 +254,10 @@ export const installBrowserFake = (): Controls => {
   };
 
   const runtimeMessageListeners = new Set<(message: JsonValue) => void>();
+
+  controls.promptListeners = (): number => {
+    return runtimeMessageListeners.size + windowClosedListeners.size;
+  };
 
   const dispatchRuntimeMessage = (message: JsonValue): void => {
     const items = [...runtimeMessageListeners];

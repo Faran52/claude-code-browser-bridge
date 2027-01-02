@@ -95,6 +95,29 @@ describe('matchesPattern', () => {
     expect(isMatch).toBe(false);
     const nextIsMatch = matchesPattern('   ', 'https://example.com/');
     expect(nextIsMatch).toBe(false);
+    const isHostlessMatch = matchesPattern('   ', 'file:///etc/passwd');
+    expect(isHostlessMatch).toBe(false);
+  });
+
+  it('ignores space around a pattern and the plain http scheme', () => {
+    const isMatch = matchesPattern('  http://example.com  ', 'https://example.com/page');
+    expect(isMatch).toBe(true);
+  });
+
+  it('strips a scheme or www only from the front', () => {
+    const isSubdomainMatch = matchesPattern('docs.www.example.com', 'https://docs.www.example.com/');
+    expect(isSubdomainMatch).toBe(true);
+    const isParentMatch = matchesPattern('docs.example.com', 'https://docs.www.example.com/');
+    expect(isParentMatch).toBe(false);
+    const isLinkMatch = matchesPattern('example.com/go/https://other.com', 'https://example.com/go/https://other.com');
+    expect(isLinkMatch).toBe(true);
+  });
+
+  it('matches a page whether or not its address ends in a slash', () => {
+    const isMatch = matchesPattern('example.com/page', 'https://example.com/page/');
+    expect(isMatch).toBe(true);
+    const isRootMatch = matchesPattern('example.com/', 'https://example.com/');
+    expect(isRootMatch).toBe(true);
   });
 });
 
@@ -234,8 +257,93 @@ describe('assertCanCapture', () => {
   it('says what still works when the user refuses', async () => {
     browserFake.promptDecision = 'decline';
 
-    const permission = assertCanCapture();
-    await expect(permission).rejects.toThrow('read_page');
+    const error = await rejection(assertCanCapture());
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+
+    expect(error.message).toBe(
+      'Firefox only allows screenshots once the user turns them on, and they have not. '
+      + 'read_page and get_page_text work without them.',
+    );
+  });
+
+  it('asks in a popup window', async () => {
+    browserFake.promptDecision = 'allow';
+    await assertCanCapture();
+
+    const [props] = vi.mocked(browser.windows.create).mock.lastCall ?? [];
+    expect(props?.type).toBe('popup');
+  });
+
+  it('refuses when the user closes the window', async () => {
+    browserFake.promptDecision = 'silent';
+    const capture = rejection(assertCanCapture());
+
+    await vi.waitFor(() => {
+      expect(browser.windows.create).toHaveBeenCalled();
+    });
+
+    browserFake.closeWindow(20);
+    const error = await capture;
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+  });
+
+  it('refuses when the window cannot open', async () => {
+    vi.mocked(browser.windows.create).mockRejectedValueOnce(new Error('no window'));
+    const error = await rejection(assertCanCapture());
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+  });
+
+  it('refuses when nobody answers in time', async () => {
+    vi.useFakeTimers();
+    browserFake.promptDecision = 'silent';
+    const capture = rejection(assertCanCapture());
+    await vi.advanceTimersByTimeAsync(30_000);
+    const error = await capture;
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+  });
+
+  it('does not take a yes for one site as a yes to screenshots', async () => {
+    vi.useFakeTimers();
+    browserFake.promptDecision = 'silent';
+    const capture = rejection(assertCanCapture());
+    await vi.advanceTimersByTimeAsync(0);
+
+    browserFake.promptDecision = 'allow';
+    await assertAllowedInteractive('https://elsewhere.test/');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const error = await capture;
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+  });
+
+  it('keeps waiting for the answer while other windows close', async () => {
+    browserFake.promptDecision = 'silent';
+    const capture = assertCanCapture();
+
+    await vi.waitFor(() => {
+      expect(browser.windows.create).toHaveBeenCalled();
+    });
+
+    browserFake.closeWindow(99);
+
+    await browser.runtime.sendMessage({
+      allowed: true,
+      origin: '<all_urls>',
+      type: 'permission-prompt-result',
+    });
+
+    await expect(capture).resolves.toBeUndefined();
+  });
+
+  it('stops listening and closes nothing once it has the answer', async () => {
+    vi.useFakeTimers();
+    browserFake.promptDecision = 'allow';
+    await assertCanCapture();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(browser.windows.remove).not.toHaveBeenCalled();
+    const attached = browserFake.promptListeners();
+    expect(attached).toBe(0);
   });
 });
 
@@ -317,6 +425,16 @@ describe('decide', () => {
     await expect(decision).resolves.toBe('prompt');
   });
 
+  it('still answers when the managed blocklist is not a list of patterns', async () => {
+    browserFake.managed.set('blockedUrlPatterns', [5]);
+    const numbers = decide('https://example.com/x');
+    await expect(numbers).resolves.toBe('prompt');
+
+    browserFake.managed.set('blockedUrlPatterns', ['bank.test', 5]);
+    const mixed = decide('https://example.com/x');
+    await expect(mixed).resolves.toBe('prompt');
+  });
+
   it('treats a managed policy that sets no blocklist as an empty one', async () => {
     browserFake.managed.set('somethingElse', true);
 
@@ -353,6 +471,7 @@ describe('assertAllowed', () => {
 
   it('asks the user to approve an origin nobody has ruled on', async () => {
     const error = await rejection(assertAllowed('https://example.com/x'));
+    expect(error.code).toBe('PERMISSION_REQUIRED');
     expect(error.message).toContain('has not been approved');
   });
 
