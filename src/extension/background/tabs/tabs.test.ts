@@ -213,6 +213,85 @@ describe('sendToContent', () => {
         + 'restricted one such as about: or addons.mozilla.org.');
   });
 
+  it('waits for a page whose content script starts just after it has loaded', async () => {
+    inGroup(1);
+    allow('https://example.com');
+    browserFake.contentThrows = true;
+
+    const answer = sendToContent(SESSION, 1, readPage);
+
+    await vi.waitUntil(() => {
+      return vi.mocked(browser.tabs.sendMessage).mock.calls.length === 1;
+    });
+
+    browserFake.contentThrows = false;
+
+    await expect(answer).resolves.toBeNull();
+    expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays with the tab it started on when another comes to the front while it waits', async () => {
+    inGroup(1, 2);
+    allow('https://example.com');
+    browserFake.tabs = [fakeTab({ id: 1, active: true }), fakeTab({ id: 2, active: false })];
+    browserFake.contentThrows = true;
+
+    const answer = sendToContent(SESSION, undefined, readPage);
+
+    await vi.waitUntil(() => {
+      return vi.mocked(browser.tabs.sendMessage).mock.calls.length === 1;
+    });
+
+    browserFake.tabs = [fakeTab({ id: 1, active: false }), fakeTab({ id: 2, active: true })];
+    browserFake.contentThrows = false;
+    await answer;
+
+    expect(browser.tabs.sendMessage).toHaveBeenLastCalledWith(1, readPage, { frameId: 0 });
+  });
+
+  it('gives up on a page that is still not listening after a second', async () => {
+    vi.useFakeTimers();
+    inGroup(1);
+    allow('https://example.com');
+    browserFake.contentThrows = true;
+
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(failure).resolves.toContain('SCRIPT_ERROR No content script in tab 1.');
+    expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(21);
+    vi.useRealTimers();
+  });
+
+  it('sends nothing to a site nobody approved that the tab moved to while it waited', async () => {
+    inGroup(1);
+    allow('https://example.com');
+    browserFake.managed.set('blockedUrlPatterns', ['elsewhere.test']);
+    browserFake.contentThrows = true;
+
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
+
+    await vi.waitUntil(() => {
+      return vi.mocked(browser.tabs.sendMessage).mock.calls.length === 1;
+    });
+
+    browserFake.tabs = [fakeTab({ url: 'https://elsewhere.test/' })];
+
+    await expect(failure).resolves.toContain('PERMISSION_REQUIRED');
+    expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('never repeats a message the page may have received', async () => {
+    inGroup(1);
+    allow('https://example.com');
+    vi.spyOn(browser.tabs, 'sendMessage').mockRejectedValue(new Error('The message port closed before a response'));
+
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
+
+    await expect(failure).resolves.toContain('SCRIPT_ERROR No content script in tab 1.');
+    expect(browser.tabs.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     undefined,
     null,

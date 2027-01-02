@@ -572,7 +572,7 @@ export const installBrowserFake = (): Controls => {
         });
 
         if (controls.contentThrows) {
-          throw new Error('Could not establish connection');
+          throw new Error('Could not establish connection. Receiving end does not exist.');
         }
 
         const { tool } = message;

@@ -2,6 +2,7 @@ import {
   CommandFailure,
   type ContentResponse,
   type JsonValue,
+  messageOf,
 } from '@lib/protocol';
 
 import { assertInGroup } from './group';
@@ -77,6 +78,9 @@ const isContentResponse = (value: unknown): value is ContentResponse => {
 
 // Past what the command itself says it will take, a silent page is showing a dialog or has hung.
 const ANSWER_MS = 10_000;
+const LISTENING_MS = 1000;
+const LISTEN_AGAIN_MS = 50;
+const NOT_LISTENING = 'Receiving end does not exist';
 const MS_PER_SECOND = 1000;
 
 const allowanceFor = ({ args }: ContentRequest): number => {
@@ -111,6 +115,16 @@ export const sendToContent = async (
   tabId: number | undefined,
   request: ContentRequest,
 ): Promise<JsonValue> => {
+  return await sendBy(Date.now() + LISTENING_MS, sessionId, tabId, request);
+};
+
+// Firefox starts the content script once a page is idle, which can come just after its load is reported.
+const sendBy = async (
+  deadline: number,
+  sessionId: string,
+  tabId: number | undefined,
+  request: ContentRequest,
+): Promise<JsonValue> => {
   const tab = await resolveAllowedTab(sessionId, tabId);
 
   // `sendMessage` answers `any`, and the guard below is what narrows it.
@@ -124,6 +138,16 @@ export const sendToContent = async (
   catch (error) {
     if (error instanceof CommandFailure) {
       throw error;
+    }
+
+    // Only this refusal proves that the page never got the message, so nothing runs twice.
+    if (messageOf(error).includes(NOT_LISTENING) && Date.now() < deadline) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, LISTEN_AGAIN_MS);
+      });
+
+      // From the top, because the tab may have moved to a site nobody approved.
+      return sendBy(deadline, sessionId, tab.id, request);
     }
 
     throw new CommandFailure(
