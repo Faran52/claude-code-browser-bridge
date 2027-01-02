@@ -96,7 +96,10 @@ export const type = (args: TypeArgs): Typed => {
 
 // Chrome spells a shortcut "cmd+a" and a sequence "Backspace Delete", so those strings mean the same here.
 const parseKey = (spec: string): ParsedKey => {
-  const split = spec.lastIndexOf('+');
+  // The last character is always part of the key, so that a plus can be pressed too.
+  const split = spec
+    .slice(0, -1)
+    .lastIndexOf('+');
 
   const held = spec.slice(0, split + 1);
   const outcome: ParsedKey = {

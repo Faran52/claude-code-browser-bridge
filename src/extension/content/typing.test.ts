@@ -327,6 +327,22 @@ describe('pressKey', () => {
     expect(event?.metaKey).toBe(true);
   });
 
+  it('sends the plus key, by itself and inside a shortcut', () => {
+    render('<input>');
+    const input = present(document.querySelector('input'));
+    input.focus();
+    const seen: string[] = [];
+
+    input
+      .addEventListener('keydown', ({ ctrlKey, key }) => {
+        seen.push(`${key} ${String(ctrlKey)}`);
+      });
+
+    pressKey({ key: '+ ctrl++' });
+
+    expect(seen).toEqual(['+ false', '+ true']);
+  });
+
   it('sends a modifier pressed by itself as a plain key', () => {
     render('<input>');
     const input = present(document.querySelector('input'));
