@@ -92,26 +92,30 @@ export const waitFor = async (args: WaitArgs): Promise<Waited> => {
     throw new CommandFailure('INVALID_ARGS', 'Give wait_for at least one condition.');
   }
 
-  while (Date.now() < deadline) {
-    if (conditions
-      .every((condition) => {
-        return condition.met();
-      })) {
+  const poll = async (): Promise<Waited> => {
+    const unmet = conditions
+      .filter((condition) => {
+        return !condition.met();
+      })
+      .map((c) => {
+        return c.name;
+      });
+
+    if (unmet.length === 0) {
       const waited: Waited = { waited: true };
       return waited;
+    }
+
+    if (Date.now() >= deadline) {
+      throw new CommandFailure('TIMEOUT', `Timed out after ${String(timeoutMs)}ms waiting for ${unmet.join(' and ')}.`);
     }
 
     await new Promise((resolve) => {
       setTimeout(resolve, POLL_MS);
     });
-  }
 
-  const unmet = conditions
-    .filter((condition) => {
-      return !condition.met();
-    })
-    .map((c) => {
-      return c.name;
-    });
-  throw new CommandFailure('TIMEOUT', `Timed out after ${String(timeoutMs)}ms waiting for ${unmet.join(' and ')}.`);
+    return poll();
+  };
+
+  return poll();
 };

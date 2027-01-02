@@ -4,6 +4,7 @@ import {
   describe,
   expect,
   it,
+  type Mock,
   vi,
 } from 'vitest';
 
@@ -88,8 +89,22 @@ const asFailure = (outcome: Settled): CommandFailure => {
   throw new Error(`expected a CommandFailure, got ${JSON.stringify(outcome)}`);
 };
 
+const watch = (pending: Promise<Settled>): Mock<(outcome: Settled) => void> => {
+  const settled = vi.fn<(outcome: Settled) => void>();
+
+  const report = async (): Promise<void> => {
+    const outcome = await pending;
+    settled(outcome);
+  };
+
+  void report();
+  return settled;
+};
+
 const failureOf = async (pending: Promise<Settled>, ms = 10_000): Promise<CommandFailure> => {
+  const settled = watch(pending);
   await vi.advanceTimersByTimeAsync(ms);
+  expect(settled).toHaveBeenCalledOnce();
   const value = await pending;
   return asFailure(value);
 };
@@ -191,14 +206,15 @@ describe('networkIdle', () => {
     expect(failure.message).toContain('network idle');
   });
 
-  it('waits out the 500ms quiet window after the last request', async () => {
+  it('waits out the 500ms quiet window after the last request, and no longer', async () => {
     network.quietAt = Date.now();
-
     const pending = settle({ networkIdle: true });
-    await vi.advanceTimersByTimeAsync(200);
-    await vi.advanceTimersByTimeAsync(500);
+    const settled = watch(pending);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
 
-    await expect(pending).resolves.toEqual({ waited: true });
+    expect(settled).toHaveBeenCalledWith({ waited: true });
   });
 
   it('is not requested when networkIdle is false', async () => {
@@ -248,5 +264,17 @@ describe('composition', () => {
     }), 300);
 
     expect(failure.message).toContain('after 300ms');
+  });
+
+  it('succeeds when the condition is met during the last pause before the deadline', async () => {
+    const pending = settle({
+      text: 'Payment received',
+      timeoutMs: 300,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    document.body.innerHTML = '<p>Payment received</p>';
+    await vi.advanceTimersByTimeAsync(50);
+
+    await expect(pending).resolves.toEqual({ waited: true });
   });
 });
