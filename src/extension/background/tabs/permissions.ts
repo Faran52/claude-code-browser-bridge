@@ -1,4 +1,8 @@
-import { CommandFailure, type PermissionPromptResult } from '@lib/protocol';
+import {
+  CommandFailure,
+  type JsonValue,
+  type PermissionPromptResult,
+} from '@lib/protocol';
 
 import {
   ALL_SITES,
@@ -224,14 +228,15 @@ export const assertCanCapture = async (): Promise<void> => {
   }
 };
 
-const isPatternList = (value: unknown): value is string[] => {
-  return Array.isArray(value) && value.every(isString);
+const isList = (value: JsonValue): value is JsonValue[] => {
+  return Array.isArray(value);
 };
 
 const managedBlocklist = async (): Promise<string[]> => {
   try {
-    const managed = await readManaged('blockedUrlPatterns', isPatternList);
-    return managed ?? [];
+    const managed = await readManaged('blockedUrlPatterns', isList);
+    const entries = managed ?? [];
+    return entries.filter(isString);
   }
   catch {
     // No managed storage configured is the normal case, and it throws rather than returning {}.

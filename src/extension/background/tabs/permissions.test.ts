@@ -425,6 +425,17 @@ describe('decide', () => {
     await expect(decision).resolves.toBe('prompt');
   });
 
+  it('keeps blocking what the managed list names when another entry in it is not text', async () => {
+    browserFake.managed.set('blockedUrlPatterns', [
+      5,
+      'bank.test',
+      null,
+    ]);
+
+    const decision = decide('https://bank.test/accounts');
+    await expect(decision).resolves.toBe('managed-deny');
+  });
+
   it('still answers when the managed blocklist is not a list of patterns', async () => {
     browserFake.managed.set('blockedUrlPatterns', [5]);
     const numbers = decide('https://example.com/x');
