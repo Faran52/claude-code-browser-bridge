@@ -477,6 +477,22 @@ describe('navigate', () => {
     });
   });
 
+  it('withholds where history landed when the tab shows no address', async () => {
+    browserFake.tabs = [fakeTab({ url: undefined })];
+    const result = await load('navigate', {
+      tabId: 1,
+      url: 'back',
+    });
+
+    expect(result).toMatchObject({
+      data: {
+        tabId: 1,
+        withheld: true,
+      },
+      ok: true,
+    });
+  });
+
   it('reports the url history landed on once that origin is approved', async () => {
     allow('https://example.com');
     const pending = run('navigate', {
@@ -680,6 +696,20 @@ describe('a page that holds on to its tab', () => {
     const sentTools = toolsSent();
     expect(sentTools).not.toContain('discard_changes');
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('is left alone when the tab shows no address', async () => {
+    browserFake.tabs = [fakeTab({ url: undefined })];
+
+    const result = await land({
+      force: true,
+      tabId: 1,
+      url: 'https://example.com/next',
+    });
+
+    expect(result.ok).toBe(true);
+    const sentTools = toolsSent();
+    expect(sentTools).not.toContain('discard_changes');
   });
 
   it('is still navigated away from when it cannot be reached', async () => {
@@ -946,6 +976,28 @@ describe('the tab group', () => {
 
     const json = JSON.stringify(result);
     expect(json).not.toContain('example.com');
+  });
+
+  it('withholds the title of a tab that shows no address', async () => {
+    browserFake.tabs = [fakeTab({
+      title: 'Payroll 2026',
+      url: undefined,
+    })];
+
+    const result = await run('tabs_context_mcp');
+
+    expect(result).toMatchObject({
+      data: {
+        tabs: [{
+          id: 1,
+          withheld: true,
+        }],
+      },
+      ok: true,
+    });
+
+    const json = JSON.stringify(result);
+    expect(json).not.toContain('Payroll');
   });
 
   it('opens a tab and adds it to the group', async () => {

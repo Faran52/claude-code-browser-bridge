@@ -194,7 +194,7 @@ const withScheme = (url: string): string => {
 // Best effort: where the page cannot be reached the navigation still runs, and says so if it is held.
 const discardUnsaved = async (sessionId: string, tab: IdentifiedTab): Promise<void> => {
   // Checked here because `sendToContent` would otherwise ask the user to approve a page being left.
-  const isReachable = tab.url !== undefined && await allowed(tab.url);
+  const isReachable = await allowed(tab.url);
 
   if (!isReachable) {
     return;
@@ -256,7 +256,7 @@ const navigate = async (
     // The destination is only known after the step, and history can land on an origin nobody approved.
     const found = await browser.tabs.get(tab.id);
     const reached = found.url;
-    const visible = reached !== undefined && await allowed(reached);
+    const visible = await allowed(reached);
     const navigated: Navigated = {
       tabId: tab.id,
       ...visible ? { url: reached } : { withheld: true },
@@ -438,7 +438,7 @@ const describe = async (tabIds: number[]): Promise<TabSummary[]> => {
   return await Promise.all(tabIds
     .map(async (id): Promise<TabSummary> => {
       const tab = await browser.tabs.get(id);
-      const visible = tab.url !== undefined && await allowed(tab.url);
+      const visible = await allowed(tab.url);
       const identity = {
         active: tab.active,
         id,
@@ -458,14 +458,18 @@ const describe = async (tabIds: number[]): Promise<TabSummary[]> => {
     }));
 };
 
-const allowed = async (url: string): Promise<boolean> => {
+const allowed = async (url: string | undefined): Promise<boolean> => {
+  let isAllowed = false;
+
   try {
     await assertAllowed(url);
-    return true;
+    isAllowed = true;
   }
   catch {
-    return false;
+    // Refused, so it stays not allowed.
   }
+
+  return isAllowed;
 };
 
 const LOAD_TIMEOUT_MS = 20_000;
