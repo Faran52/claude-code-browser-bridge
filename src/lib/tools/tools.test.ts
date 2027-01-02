@@ -2,16 +2,33 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
+import { z } from 'zod';
 
 import { TOOL_DESCRIPTIONS, TOOL_NAMES } from './toolDescriptions';
 import {
   isToolName,
   isWireName,
+  parseCommand,
   parseTool,
   TOOL_SCHEMAS,
   WIRE_SCHEMAS,
 } from './tools';
+
+const compiled = vi.hoisted((): string[] => {
+  const sources: string[] = [];
+
+  const recording = new Proxy(Function, {
+    construct: (target, args: string[]) => {
+      sources.push(args.join());
+      return Reflect.construct(target, args);
+    },
+  });
+
+  vi.stubGlobal('Function', recording);
+  return sources;
+});
 
 describe('the catalogue', () => {
   it('describes every tool it lists, and no other', () => {
@@ -226,11 +243,54 @@ describe('parseTool', () => {
 
   it('reports what was wrong rather than passing it on', () => {
     const parsed = parseTool('resize_window', {
-      height: 10,
-      tabId: 1,
+      height: 800,
       width: 800,
+      tabId: 'one',
     });
 
-    expect(parsed.ok).toBe(false);
+    expect(parsed).toEqual({
+      issues: 'Invalid input: expected number, received string',
+      ok: false,
+    });
+  });
+
+  it('never compiles source text, which an add-on may not do', () => {
+    parseTool('tabs_context_mcp', {});
+    expect(compiled).toEqual([]);
+  });
+});
+
+describe('parseCommand', () => {
+  it('names everything that was wrong with a command', () => {
+    const parsed = parseCommand('scroll_page', {});
+
+    expect(parsed).toEqual({
+      issues: 'Invalid input: expected number, received undefined; Invalid input: expected number, received undefined',
+      ok: false,
+    });
+  });
+
+  it('refuses a command it does not know, by name', () => {
+    const parsed = parseCommand('nope', {});
+
+    expect(parsed).toEqual({
+      issues: 'Unknown tool "nope".',
+      ok: false,
+    });
+  });
+});
+
+describe('what the model reads about the arguments', () => {
+  it('says where a tab id comes from', () => {
+    const { description } = TOOL_SCHEMAS.read_page.shape.tabId;
+    expect(description).toBe('The tab to use: one of the IDs from tabs_context_mcp.');
+  });
+
+  it('says what one call of a batch is made of', () => {
+    const schema = z.toJSONSchema(TOOL_SCHEMAS.browser_batch, { io: 'input' });
+    const text = JSON.stringify(schema);
+
+    expect(text).toContain('"description":"That tool\'s input: the same shape you\'d pass directly."');
+    expect(text).toContain('"description":"Tool name. browser_batch cannot be nested."');
   });
 });
