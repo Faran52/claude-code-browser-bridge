@@ -24,8 +24,9 @@ pnpm build          # writes dist/ (the extension) and dist-server/ (the MCP ser
 pnpm start          # web-ext run, scratch profile
 ```
 
-`dist/` is what becomes the `.xpi`; `dist-server/` is what Claude Code spawns. Publish the server with
-`pnpm publish`: npm refuses to run in this repository, because `devEngines` pins pnpm.
+`dist/` is what becomes the `.xpi`; `dist-server/` is what Claude Code spawns. CI publishes the
+server to npm, with no token: set the version in `package.json` and `public/manifest.json`, describe it in
+`CHANGELOG.md`, then push `main` to a branch named after it, such as `v1.2.0`.
 
 ## Standards
 

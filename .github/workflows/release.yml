@@ -1,0 +1,137 @@
+name: release
+
+# Pushing the `v*` branch is the release; the tag is written only once the package is on npm.
+on:
+  push:
+    branches:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: npm
+    permissions:
+      # The tag this writes at the end, and the GitHub release on it.
+      contents: write
+      # Waiting for `ci` reads another workflow's runs, which is its own scope.
+      actions: read
+      # Required for both provenance and npm's trusted publishing.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify the package is at the version the branch names
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$PKG" ]; then
+            echo "Branch $GITHUB_REF_NAME names $VERSION, but package.json is at $PKG" >&2
+            exit 1
+          fi
+
+      - name: Write the release notes from the changelog
+        run: |
+          awk -v heading="## ${GITHUB_REF_NAME#v}" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "CHANGELOG.md says nothing under '## ${GITHUB_REF_NAME#v}'." >&2
+            exit 1
+          fi
+
+      # A rerun on the tagged commit goes on: the run that tagged it may have failed at the GitHub release.
+      - name: Refuse a version that went out from another commit
+        id: tag
+        run: |
+          # The `^{}` line comes last and names the commit an annotated tag points at.
+          REFS="$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")"
+          TAGGED="$(awk 'END { print $1 }' <<< "$REFS")"
+          if [ -z "$TAGGED" ]; then
+            exit 0
+          fi
+          if [ "$TAGGED" != "$GITHUB_SHA" ]; then
+            echo "$GITHUB_REF_NAME is already published from $TAGGED. Set the next version." >&2
+            exit 1
+          fi
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+
+      # `ci` starts from the same push, so its result is waited for, not read once.
+      - name: Wait for ci to pass on this commit
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const deadline = Date.now() + 40 * 60 * 1000;
+
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                ...context.repo,
+                workflow_id: 'ci.yml',
+                branch: context.ref.replace('refs/heads/', ''),
+                head_sha: context.sha,
+              });
+              const run = data.workflow_runs[0];
+
+              if (run?.conclusion === 'success') {
+                return;
+              }
+
+              if (run?.conclusion) {
+                throw new Error(`Not releasing: ci ${run.conclusion}, ${run.html_url}`);
+              }
+
+              core.info(`ci is ${run?.status ?? 'not started'}`);
+              await new Promise((resolve) => setTimeout(resolve, 20_000));
+            }
+
+            throw new Error('ci did not finish within 40 minutes.');
+
+      # Third-party actions are pinned to a commit: a tag can be moved.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.10.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Written here, so the install above runs without an .npmrc that names a token.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.10.0
+          registry-url: https://registry.npmjs.org
+
+      # No token: the package names this workflow and the `npm` environment as its trusted publisher on npmjs.com.
+      # A version already on npm is skipped, so a rerun can still tag it.
+      - run: |
+          if pnpm view "claude-code-browser-bridge@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
+            echo "Already on npm."
+          else
+            pnpm publish --no-git-checks --provenance --access public
+          fi
+
+      - name: Tag the released commit
+        if: steps.tag.outputs.exists != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$GITHUB_REF_NAME" -m "$GITHUB_REF_NAME"
+          git push origin "refs/tags/$GITHUB_REF_NAME"
+
+      # `refs/heads/` spelled out: the tag shares the name, and a bare delete then deletes neither.
+      - name: Publish the GitHub release and delete the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          git push origin --delete "refs/heads/$GITHUB_REF_NAME"
