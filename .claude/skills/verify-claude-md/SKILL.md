@@ -13,7 +13,7 @@ catches rule drift. Report by default; edit only after the user approves.
 - Review unstaged and staged diffs, not the whole repository.
 - Touched files are brought fully into compliance, pre-existing debt included. A file you edited is
   a file you own.
-- This does not replace `pnpm check`; it runs alongside it. The rules are in
+- This does not replace `pnpm check`, which runs in CI on every push. The rules are in
 [type-standards.md](../../rules/type-standards.md) and [testing.md](../../rules/testing.md).
 
 ## Workflow
@@ -22,7 +22,7 @@ catches rule drift. Report by default; edit only after the user approves.
 2. Inspect hunks, following consumers when a change can silently break them.
 3. Report findings, bugs first, grouped by file, with `file:line`, rule, problem, concrete fix.
 4. Wait for approval. Offer all, selected, or none.
-5. After approved edits, rerun `pnpm check` and the coverage gate.
+5. After approved edits, run lint, types and the touched tests. CI runs the full check.
 
 ## Report format
 

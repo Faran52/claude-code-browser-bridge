@@ -28,6 +28,9 @@ disagreement rather than inventing a third behavior.
   in `optional_host_permissions`, requested per site or, via Allow all sites, all at once — always
   inside the click's own task, never silently at install.
 - A commit runs the quick checks on the staged files. The full `pnpm check` runs in CI on every push, so do not run it before a commit.
+- e2e runs in CI on every push. The mutation audit runs only in CI, by hand: `gh workflow run audit`. A miss is a
+  missing test or code to improve, never an exception.
+- Pushing a `v*` branch publishes to npm, so push one only when the user asks for a release.
 - Stage only files you changed, by explicit path.
 - Touched files are brought fully into compliance, pre-existing debt included. A file you edited is
   a file you own. Untouched files are accepted debt, not a template.
