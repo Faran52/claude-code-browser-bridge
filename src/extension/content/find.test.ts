@@ -14,6 +14,11 @@ const render = (html: string): void => {
   document.body.innerHTML = html;
 };
 
+const firstMatch = (query: string): string | undefined => {
+  const output = present(find(document, query).output);
+  return output.split('\n')[2];
+};
+
 beforeEach(() => {
   resetRefs();
 
@@ -88,9 +93,102 @@ describe('find', () => {
     expect(lines[0]).toContain('Add to cart');
   });
 
-  it('says which terms matched', () => {
-    render('<button>Log in</button>');
-    expect(find(document, 'log in').output).toContain('- matches log');
+  it('ranks the words in the order asked for above the same words scattered', () => {
+    render('<button>Cart: add</button><button>Add cart</button>');
+    const named = firstMatch('add cart');
+    expect(named).toContain('"Add cart"');
+
+    render('<button aria-label="One" title="Cart: add"></button><button aria-label="Two" title="Add cart"></button>');
+    const titled = firstMatch('add cart');
+    expect(titled).toContain('"Two"');
+  });
+
+  it('reads a phrase the page splits between two attributes', () => {
+    render('<button aria-label="One" title="Add cart">x</button>'
+      + '<button aria-label="Three" title="Cart" alt="add">x</button>'
+      + '<button aria-label="Two" title="Add" alt="cart">x</button>');
+
+    const names = present(find(document, 'add cart').output).match(/"\w+"/g);
+
+    expect(names).toEqual([
+      '"One"',
+      '"Two"',
+      '"Three"',
+    ]);
+  });
+
+  it('describes each match in full, with only the words it matched', () => {
+    render('<button>Log in</button><input type="email" placeholder="Log address">'
+      + '<h2>Log  of\n\n changes</h2>');
+
+    const output = present(find(document, 'log address wombat').output).replace(/ref_\d+/g, 'ref');
+
+    const lines = output.split('\n');
+
+    expect(lines).toEqual([
+      'Found 3 matching elements',
+      '',
+      '- ref: textbox "Log address" (email) - matches log, address',
+      '- ref: button "Log in" - matches log',
+      '- ref: heading "Log of changes" - matches log',
+    ]);
+  });
+
+  it('cuts a long name short', () => {
+    const long = 'x'.repeat(150);
+    render(`<button aria-label="${long}">Save</button>`);
+    const shown = 'x'.repeat(100);
+    const match = firstMatch('button');
+    expect(match).toContain(` "${shown}" `);
+  });
+
+  it('finds an element by a description its name leaves out', () => {
+    const described = [
+      '<input aria-label="Email" placeholder="wombat">',
+      '<button aria-label="Save" title="wombat"></button>',
+      '<img title="Logo" alt="wombat">',
+      '<select aria-label="wombat"><option>France</option></select>',
+    ];
+
+    for (const html of described) {
+      render(`${html}<button>Other</button>`);
+      const { output } = find(document, 'wombat');
+      expect(output).toMatch(/^Found 1 matching element\n/);
+      expect(output).not.toContain('"wombat"');
+    }
+  });
+
+  it('searches for the words that carry meaning and leaves out the rest', () => {
+    const filler = [
+      'a',
+      'an',
+      'and',
+      'at',
+      'button',
+      'element',
+      'field',
+      'for',
+      'in',
+      'my',
+      'of',
+      'on',
+      'or',
+      'that',
+      'the',
+      'to',
+      'with',
+    ];
+
+    for (const word of filler) {
+      render(`<a href="#">${word} kettle</a>`);
+      const match = firstMatch(`${word} kettle`);
+      expect(match).toMatch(/- matches kettle$/);
+    }
+  });
+
+  it('leaves out a container that has nothing to be known by', () => {
+    render('<form></form><form title="Sign up"></form>');
+    expect(find(document, 'form').output).toContain('Found 1 matching element\n');
   });
 
   it('caps at twenty and says there are more', () => {
@@ -143,6 +241,25 @@ describe('what find refuses to look at', () => {
     expect(find(document, 'wombat').error).toBe('No matching elements found');
   });
 
+  it('never reads what a page keeps for the browser, even when its stylesheet puts it on show', () => {
+    const tags = [
+      'script',
+      'style',
+      'meta',
+      'link',
+      'title',
+      'noscript',
+    ];
+
+    for (const tag of tags) {
+      const element = document.createElement(tag);
+      element.setAttribute('aria-label', 'wombat');
+      element.style.display = 'block';
+      document.body.replaceChildren(element);
+      expect(find(document, 'wombat').error).toBe('No matching elements found');
+    }
+  });
+
   it('copes with a document that has no body', () => {
     const empty = document.implementation.createHTMLDocument('');
     empty.documentElement.replaceChildren();
@@ -166,5 +283,12 @@ describe('sensitive fields', () => {
 
     expect(find(document, '4111').error).toBe('No matching elements found');
     expect(find(document, 'card').error).toBe('No matching elements found');
+  });
+
+  it('are never matched by their label either', () => {
+    render('<input type="password" placeholder="Passphrase">');
+
+    expect(find(document, 'passphrase').error).toBe('No matching elements found');
+    expect(find(document, 'textbox').error).toBe('No matching elements found');
   });
 });

@@ -54,7 +54,7 @@ const STOPWORDS = new Set([
 const tokenise = (text: string): string[] => {
   return text
     .toLowerCase()
-    .split(/[^a-z0-9]+/i)
+    .split(/[^a-z0-9]/)
     .filter((token) => {
       return token !== '';
     });
@@ -80,9 +80,9 @@ const DESCRIBING_ATTRIBUTES = [
 const describedBy = (element: Element): string => {
   return DESCRIBING_ATTRIBUTES
     .map((attribute) => {
-      return element.getAttribute(attribute) ?? '';
+      return element.getAttribute(attribute);
     })
-    .join(' ');
+    .join('');
 };
 
 const SKIP = new Set([
@@ -92,7 +92,6 @@ const SKIP = new Set([
   'link',
   'title',
   'noscript',
-  'head',
 ]);
 
 const collect = (doc: Document): Candidate[] => {
@@ -145,7 +144,7 @@ const INTERACTIVE_BONUS = 2;
 const squash = (text: string): string => {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
+    .replace(/[^a-z0-9]/g, '');
 };
 
 const score = (candidate: Candidate, tokens: string[], phrase: string): Scored => {
@@ -178,7 +177,7 @@ const score = (candidate: Candidate, tokens: string[], phrase: string): Scored =
   }
 
   // The whole query appearing verbatim beats any amount of incidental token overlap.
-  if (total > 0 && phrase !== '' && (name.includes(phrase) || attributes.includes(phrase))) {
+  if (name.includes(phrase) || attributes.includes(phrase)) {
     total += PHRASE_HIT;
   }
 
