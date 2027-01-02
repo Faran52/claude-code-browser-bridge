@@ -232,14 +232,12 @@ describe('handle', () => {
       expiresAt: Date.now() + 60_000,
       id: 'r1',
       sessionId: 'session-1',
-      tool: 'tabs_context_mcp',
+      tool: 'tabs_create_mcp',
     });
     await handle(command, SETTINGS);
-    vi.mocked(browser.tabs.query).mockClear();
-
     await handle(command, SETTINGS);
 
-    expect(browser.tabs.query).not.toHaveBeenCalled();
+    expect(browser.tabs.create).toHaveBeenCalledTimes(1);
     expect(posted).toHaveLength(2);
     expect(posted[1]?.body).toEqual(posted[0]?.body);
   });
@@ -256,6 +254,44 @@ describe('handle', () => {
 
     await handle(command, SETTINGS);
     expect(posted).toHaveLength(0);
+  });
+
+  it('runs a command up to the very moment its caller stops waiting', async () => {
+    vi.useFakeTimers();
+    const { handle } = await load();
+
+    await handle(JSON.stringify({
+      args: {},
+      expiresAt: Date.now(),
+      id: 'r6',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    }), SETTINGS);
+
+    expect(posted).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it('proves who it is with the token when it posts a result', async () => {
+    const { handle } = await load();
+
+    await handle(JSON.stringify({
+      args: {},
+      expiresAt: Date.now() + 60_000,
+      id: 'r7',
+      sessionId: 'session-1',
+      tool: 'tabs_context_mcp',
+    }), SETTINGS);
+
+    const posting = vi.mocked(fetch).mock.calls[0]?.[1];
+
+    expect(posting).toMatchObject({
+      headers: {
+        'Authorization': 'Bearer tok',
+        'Content-Type': 'application/json',
+      },
+      method: 'POST',
+    });
   });
 
   it('does not retry a result the server failed to accept', async () => {
@@ -288,7 +324,10 @@ describe('handle', () => {
     expect(posted).toHaveLength(2);
 
     expect(posted[1]?.body).toMatchObject({
-      error: { code: 'SCRIPT_ERROR' },
+      error: {
+        code: 'SCRIPT_ERROR',
+        message: 'The server rejected this result with HTTP 413. It may be too large to deliver.',
+      },
       id: 'r4',
       ok: false,
     });
@@ -337,6 +376,15 @@ describe('loadSettings', () => {
       port: 9100,
       token: 'stored',
     });
+  });
+
+  it('accepts the highest port there is', async () => {
+    browserFake.local.set('token', 'stored');
+    browserFake.local.set('port', 65_535);
+    const { loadSettings } = await load();
+
+    const settings = loadSettings();
+    await expect(settings).resolves.toMatchObject({ port: 65_535 });
   });
 
   it.each([
@@ -421,6 +469,8 @@ describe('ensureConnected', () => {
     const portGetResult = browserFake.local.get('port');
     expect(portGetResult).toBe(9200);
     expect(streams[0]?.url).toContain('9200');
+    const setupState = browserFake.local.get('setupState');
+    expect(setupState).toBe('paired');
   });
 
   it('shows the unpaired badge when there is no token and no host', async () => {
@@ -429,6 +479,8 @@ describe('ensureConnected', () => {
 
     await ensureConnected();
 
+    const setupState = browserFake.local.get('setupState');
+    expect(setupState).toBe('no-host');
     expect(browser.action.setBadgeText).toHaveBeenCalledWith({ text: '?' });
     expect(browser.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#8a6d00' });
     const isLinked = isConnected();
@@ -486,6 +538,19 @@ describe('ensureConnected', () => {
 
     expect(browser.runtime.connectNative).not.toHaveBeenCalled();
     expect(streams).toHaveLength(1);
+  });
+
+  it.each(['open', 'error'])('still trusts the stored token when a stream ends after its %s event', async (event) => {
+    browserFake.local.set('token', 'stored');
+    const { ensureConnected } = await load();
+    await ensureConnected();
+    streams[0]?.emit(event);
+    streams[0]?.close();
+
+    await ensureConnected();
+
+    expect(browser.runtime.connectNative).not.toHaveBeenCalled();
+    expect(streams[1]?.url).toContain('token=stored');
   });
 
   it('releases the single-flight latch even when the attempt throws', async () => {

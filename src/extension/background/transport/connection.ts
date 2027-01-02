@@ -80,21 +80,21 @@ export const connect = (settings: Settings): void => {
 };
 
 // A stream line may be truncated or not JSON at all, and `null` spares every caller its own try.
-const parseOrNull = (raw: string): JsonValue | null => {
+const parseOrNull = (raw: string): JsonValue => {
+  let parsed: JsonValue = null;
+
   try {
-    return JSON.parse(raw) as JsonValue;
+    parsed = JSON.parse(raw) as JsonValue;
   }
   catch {
-    return null;
+    // Left as null, which is no command.
   }
+
+  return parsed;
 };
 
 export const handle = async (raw: string, settings: Settings): Promise<void> => {
   const parsed = parseOrNull(raw);
-
-  if (parsed === null) {
-    return;
-  }
 
   if (!isCommand(parsed)) {
     return;
@@ -171,8 +171,8 @@ export const loadSettings = async (): Promise<Settings | null> => {
 };
 
 // A corrupt stored port would build `http://127.0.0.1:NaN/` and fail forever, unrecoverably.
-const validPort = (value: number | undefined): number => {
-  const isPort = value !== undefined && Number.isInteger(value) && value > 0 && value <= MAX_PORT;
+const validPort = (value = DEFAULT_PORT): number => {
+  const isPort = Number.isInteger(value) && value > 0 && value <= MAX_PORT;
   return isPort ? value : DEFAULT_PORT;
 };
 
@@ -199,7 +199,6 @@ const attempt = async (): Promise<void> => {
   const settings = stored ?? await adoptFromHost();
 
   if (settings === null) {
-    disconnect();
     await setBadge('?', '#8a6d00');
     return;
   }

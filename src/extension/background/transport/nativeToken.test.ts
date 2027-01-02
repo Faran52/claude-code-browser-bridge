@@ -10,7 +10,6 @@ import {
 import {
   type Controls,
   installBrowserFake,
-  present,
   uninstallBrowserFake,
 } from '@mocks/index';
 
@@ -48,19 +47,18 @@ describe('tokenFromHost', () => {
     expect(browser.runtime.connectNative).toHaveBeenCalledWith('claude_code_browser_bridge');
   });
 
-  it('drops the port after the single round trip, since holding it keeps nothing alive', async () => {
-    let port: browser.runtime.Port | undefined;
-
-    vi.mocked(browser.runtime.connectNative)
-      .mockImplementationOnce((name: string) => {
-        const real = present(vi.mocked(browser.runtime.connectNative).getMockImplementation());
-        port = real(name);
-        return port;
-      });
+  it('asks once, then drops the port and the timer, since holding them keeps nothing alive', async () => {
+    vi.useFakeTimers();
+    browserFake.nativeThenDisconnects = true;
+    const port = browser.runtime.connectNative('host');
+    vi.mocked(browser.runtime.connectNative).mockReturnValueOnce(port);
 
     await tokenFromHost();
 
-    expect(port?.disconnect).toHaveBeenCalled();
+    expect(port.postMessage).toHaveBeenCalledWith({ type: 'get-connection' });
+    expect(port.disconnect).toHaveBeenCalledTimes(1);
+    const waiting = vi.getTimerCount();
+    expect(waiting).toBe(0);
   });
 
   it('reports no-host when the host is not installed at all', async () => {
@@ -74,7 +72,8 @@ describe('tokenFromHost', () => {
     });
   });
 
-  it('reports no-host when the host disconnects without answering', async () => {
+  it('reports no-host at once when the host disconnects without answering', async () => {
+    vi.useFakeTimers();
     browserFake.nativeReply = null;
 
     const hostToken = tokenFromHost();

@@ -1,6 +1,7 @@
 import {
   fail,
   fieldOf,
+  isJsonObject,
   isResult,
   type JsonObject,
   type JsonValue,
@@ -29,22 +30,14 @@ export interface Ledger {
 
 // Every stored result, not just the shape holding them: `recall` hands one straight back to the server.
 const isHandled = (value: JsonValue): value is Handled => {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
   const order = fieldOf(value, 'order');
-  const results = fieldOf(value, 'results');
+  const results = fieldOf(value, 'results') ?? null;
 
   if (!Array.isArray(order) || !order.every(isString)) {
     return false;
   }
 
-  if (typeof results !== 'object' || results === null) {
-    return false;
-  }
-
-  return Object.values(results).every(isResult);
+  return isJsonObject(results) && Object.values(results).every(isResult);
 };
 
 const KEY = 'handled';

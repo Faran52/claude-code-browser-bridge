@@ -63,10 +63,12 @@ describe('the replay invariant', () => {
     const revived = afterPageDeath();
     const recalled = revived.recall('c2');
 
-    await expect(recalled).resolves.toMatchObject({
-      error: { code: 'SCRIPT_ERROR' },
-      ok: false,
-    });
+    await expect(recalled).resolves.toEqual(fail(
+      'c2',
+      'SCRIPT_ERROR',
+      'Firefox stopped the extension while this was running, so it may or may not have happened. '
+      + 'Look at the page before repeating it.',
+    ));
   });
 
   it('recalls nothing for an id it has never seen', async () => {
@@ -90,9 +92,25 @@ describe('the replay invariant', () => {
         results: { c9: ok('c9', null) },
       },
       {
+        order: ['c9', 7],
+        results: { c9: ok('c9', null) },
+      },
+      {
+        order: ['c9', 'c8'],
+        results: {
+          c8: 'junk',
+          c9: ok('c9', null),
+        },
+      },
+      {
         order: ['c9'],
         results: 'not an object',
       },
+      {
+        order: ['c9'],
+        results: null,
+      },
+      'not an object',
     ];
 
     for (const corrupt of items) {
@@ -155,10 +173,21 @@ describe('record', () => {
 
     const recalled = ledger.recall('big');
 
-    await expect(recalled).resolves.toMatchObject({
-      error: { code: 'SCRIPT_ERROR' },
-      ok: false,
-    });
+    await expect(recalled).resolves.toEqual(fail(
+      'big',
+      'SCRIPT_ERROR',
+      'This finished, but its answer was lost on the way. Ask for it again.',
+    ));
+  });
+
+  it('keeps an answer of exactly the size allowed', async () => {
+    const ledger = createLedger();
+    const { length } = JSON.stringify(ok('full', ''));
+    const answer = ok('full', 'x'.repeat(100_000 - length));
+    await ledger.record(answer);
+
+    const recalled = ledger.recall('full');
+    await expect(recalled).resolves.toEqual(answer);
   });
 
   it('carries on when storage is full, because the answer in hand still counts', async () => {
