@@ -129,6 +129,21 @@ describe('members', () => {
     await expect(SESSIONMembersResult).resolves.toEqual([]);
   });
 
+  it.each([
+    'junk',
+    null,
+    { tabIds: [2] },
+    { sessionId: OTHER_SESSION },
+  ])('trusts nothing stored beside a %j', async (junk) => {
+    browserFake.session.set('groupTabs', [{
+      sessionId: SESSION,
+      tabIds: [1],
+    }, junk]);
+
+    const tabIds = members(SESSION);
+    await expect(tabIds).resolves.toEqual([]);
+  });
+
   it('never sees another session\'s tabs', async () => {
     browserFake.tabs.push(fakeTab({
       active: false,
@@ -195,8 +210,14 @@ describe('context', () => {
     expect(nextStoredTabIds).toEqual([200]);
   });
 
-  it('falls back to a plain tab when the new window arrives without one', async () => {
-    vi.spyOn(browser.windows, 'create').mockResolvedValueOnce({ id: 20 } as browser.windows.Window);
+  it.each([undefined, []])('falls back to a plain tab when the new window arrives with %j for tabs', async (tabs) => {
+    vi.spyOn(browser.windows, 'create').mockResolvedValueOnce({
+      alwaysOnTop: false,
+      focused: true,
+      id: 20,
+      incognito: false,
+      tabs,
+    });
 
     const result = await context(SESSION, true);
 
@@ -209,8 +230,20 @@ describe('createTab', () => {
   it('opens a tab and remembers it', async () => {
     const tab = createTab(SESSION);
     await expect(tab).resolves.toBe(99);
+    expect(browser.tabs.create).toHaveBeenCalledWith({ active: true });
     const nextStoredTabIds = storedTabIds();
     expect(nextStoredTabIds).toEqual([99]);
+  });
+
+  it('leaves a list the next read trusts, holding this session alone', async () => {
+    await createTab(SESSION);
+
+    const storedResult = stored();
+
+    expect(storedResult).toEqual([{
+      sessionId: SESSION,
+      tabIds: [99],
+    }]);
   });
 
   it('does not record the same tab twice', async () => {
@@ -237,7 +270,7 @@ describe('createTab', () => {
     vi.spyOn(browser.tabs, 'create').mockResolvedValueOnce(fakeTab({ id: undefined }));
 
     const tab = createTab(SESSION);
-    await expect(tab).rejects.toThrow(CommandFailure);
+    await expect(tab).rejects.toThrow(new CommandFailure('TAB_GONE', 'The new tab has no id.'));
   });
 
   it('puts the tabs of one window in a tab group', async () => {
@@ -353,6 +386,15 @@ describe('forget', () => {
     expect(nextStoredTabIds).toEqual([2]);
   });
 
+  it('leaves nothing behind once a session has no tab', async () => {
+    remembered(1);
+
+    await forget(SESSION, 1);
+
+    const storedResult = stored();
+    expect(storedResult).toEqual([]);
+  });
+
   it('leaves other sessions untouched', async () => {
     browserFake.session.set('groupTabs', [
       {
@@ -384,7 +426,11 @@ describe('assertInGroup', () => {
 
   it('refuses one that is not, in words that say what to do next', async () => {
     const membership = assertInGroup(SESSION, 1);
-    await expect(membership).rejects.toThrow('Must be a tab in the current group');
+
+    await expect(membership).rejects.toThrow(
+      'Tab 1 is not in this session\'s tab group. '
+      + 'Must be a tab in the current group. Call tabs_context_mcp to see which tabs are.',
+    );
   });
 
   it('reports it as its own kind of refusal, not a permission problem', async () => {

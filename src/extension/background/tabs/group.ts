@@ -75,13 +75,17 @@ const tabIdsOf = (all: SessionTabs[], sessionId: string): number[] => {
 };
 
 const stillOpen = async (tabId: number): Promise<boolean> => {
+  let isOpen = false;
+
   try {
     await browser.tabs.get(tabId);
-    return true;
+    isOpen = true;
   }
   catch {
-    return false;
+    // The browser rejects for a tab that has closed.
   }
+
+  return isOpen;
 };
 
 // Reads this session's set, dropping ids the user has since closed.

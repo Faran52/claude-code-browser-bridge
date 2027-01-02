@@ -4,6 +4,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import { CommandFailure } from '@lib/protocol';
@@ -35,6 +36,12 @@ afterEach(() => {
   uninstallBrowserFake();
 });
 
+const readPage: ContentRequest = {
+  args: { tabId: 1 },
+  kind: 'command',
+  tool: 'read_page',
+};
+
 const allow = (origin: string): void => {
   browserFake.granted.add(`${origin}/*`);
   browserFake.local.set('originPolicy', { [origin]: 'allow' });
@@ -47,12 +54,12 @@ const inGroup = (...ids: number[]): void => {
   }]);
 };
 
-const codeOf = async <T>(run: Promise<T>): Promise<string> => {
+const failureOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
   }
   catch (error) {
-    return error instanceof CommandFailure ? error.code : String(error);
+    return error instanceof CommandFailure ? `${error.code} ${error.message}` : String(error);
   }
 
   throw new Error('expected a CommandFailure');
@@ -76,16 +83,25 @@ describe('resolveTab', () => {
     await expect(tab).resolves.toMatchObject({ id: 2 });
   });
 
+  it('asks for the active tab of the window in front', async () => {
+    await resolveTab();
+
+    expect(browser.tabs.query).toHaveBeenCalledWith({
+      active: true,
+      currentWindow: true,
+    });
+  });
+
   it('reports TAB_GONE for an id that no longer exists', async () => {
-    const tabCode = codeOf(resolveTab(404));
-    await expect(tabCode).resolves.toBe('TAB_GONE');
+    const failure = failureOf(resolveTab(404));
+    await expect(failure).resolves.toBe('TAB_GONE Tab 404 no longer exists.');
   });
 
   it('reports TAB_GONE when no window has an active tab', async () => {
     browserFake.tabs = [];
 
-    const tabCode = codeOf(resolveTab());
-    await expect(tabCode).resolves.toBe('TAB_GONE');
+    const failure = failureOf(resolveTab());
+    await expect(failure).resolves.toBe('TAB_GONE No active tab in the current window.');
   });
 });
 
@@ -113,11 +129,7 @@ describe('sendToContent', () => {
       ok: true,
     });
 
-    const data = await sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    });
+    const data = await sendToContent(SESSION, 1, readPage);
 
     expect(data).toEqual({ pageContent: 'button' });
     expect(browserFake.sent).toHaveLength(1);
@@ -127,14 +139,11 @@ describe('sendToContent', () => {
   it('refuses a tab that is not in this session\'s group, whatever its origin', async () => {
     allow('https://example.com');
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
 
-    await expect(contentCode)
-      .resolves.toBe('NOT_IN_GROUP');
+    await expect(failure)
+      .resolves.toBe('NOT_IN_GROUP Tab 1 is not in this session\'s tab group. Must be a tab in the current group. '
+        + 'Call tabs_context_mcp to see which tabs are.');
 
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -142,14 +151,11 @@ describe('sendToContent', () => {
   it('refuses a tab whose origin was never approved, even inside the group', async () => {
     inGroup(1);
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
 
-    await expect(contentCode)
-      .resolves.toBe('PERMISSION_REQUIRED');
+    await expect(failure)
+      .resolves.toBe('PERMISSION_REQUIRED https://example.com/page has not been approved. '
+        + 'The user can allow it from the extension, then retry.');
 
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -158,14 +164,11 @@ describe('sendToContent', () => {
     inGroup(1);
     browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
 
-    await expect(contentCode)
-      .resolves.toBe('PERMISSION_REQUIRED');
+    await expect(failure)
+      .resolves.toBe('PERMISSION_REQUIRED https://example.com/page has not been approved. '
+        + 'The user can allow it from the extension, then retry.');
 
     expect(browserFake.sent).toHaveLength(0);
   });
@@ -192,10 +195,10 @@ describe('sendToContent', () => {
       tool: 'computer',
     };
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, click));
+    const failure = failureOf(sendToContent(SESSION, 1, click));
 
-    await expect(contentCode)
-      .resolves.toBe('STALE_REF');
+    await expect(failure)
+      .resolves.toBe('STALE_REF ref_12 is gone');
   });
 
   it('reports SCRIPT_ERROR when no content script is listening', async () => {
@@ -203,48 +206,88 @@ describe('sendToContent', () => {
     allow('https://example.com');
     browserFake.contentThrows = true;
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
 
-    await expect(contentCode)
-      .resolves.toBe('SCRIPT_ERROR');
+    await expect(failure)
+      .resolves.toBe('SCRIPT_ERROR No content script in tab 1. Reload the page, or check the URL is not a '
+        + 'restricted one such as about: or addons.mozilla.org.');
   });
 
-  it('reports SCRIPT_ERROR when the content script answers with nothing', async () => {
+  it.each([
+    undefined,
+    null,
+    'ok',
+    { data: 1 },
+  ])('reports SCRIPT_ERROR when what answers is %j', async (reply) => {
     inGroup(1);
     allow('https://example.com');
-    browserFake.contentReplies.set('read_page', undefined);
+    vi.spyOn(browser.tabs, 'sendMessage').mockResolvedValueOnce(reply);
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
+    await expect(failure).resolves.toBe('SCRIPT_ERROR Content script returned nothing.');
+  });
 
-    await expect(contentCode)
-      .resolves.toBe('SCRIPT_ERROR');
+  it('speaks to the top frame only, and leaves no timer behind once it has answered', async () => {
+    vi.useFakeTimers();
+    inGroup(1);
+    allow('https://example.com');
+
+    await sendToContent(SESSION, 1, readPage);
+
+    expect(browser.tabs.sendMessage).toHaveBeenCalledWith(1, readPage, { frameId: 0 });
+    const waiting = vi.getTimerCount();
+    expect(waiting).toBe(0);
+    vi.useRealTimers();
   });
 
   it('reports TAB_GONE for a tab with no URL, such as about:blank', async () => {
     browserFake.tabs = [fakeTab({ url: undefined })];
     inGroup(1);
 
-    const contentCode = codeOf(sendToContent(SESSION, 1, {
-      args: { tabId: 1 },
-      kind: 'command',
-      tool: 'read_page',
-    }));
+    const failure = failureOf(sendToContent(SESSION, 1, readPage));
 
-    await expect(contentCode)
-      .resolves.toBe('TAB_GONE');
+    await expect(failure)
+      .resolves.toBe('TAB_GONE Tab has no URL.');
   });
 });
 
+const hold: ContentRequest = {
+  args: {
+    seconds: 5,
+    tabId: 1,
+    target: 'ref_1',
+  },
+  kind: 'command',
+  tool: 'browser_press_and_hold',
+};
+
+const wait: ContentRequest = {
+  args: {
+    action: 'wait',
+    duration: 2,
+    tabId: 1,
+  },
+  kind: 'command',
+  tool: 'computer',
+};
+
+const waitFor: ContentRequest = {
+  args: {
+    tabId: 1,
+    text: 'Done',
+    timeoutMs: 3000,
+  },
+  kind: 'command',
+  tool: 'wait_for',
+};
+
 describe('a page that never answers', () => {
-  it('is reported as a likely dialog, once the time the command asked for has passed too', async () => {
+  it.each([
+    [readPage, 10_000],
+    [hold, 15_000],
+    [wait, 12_000],
+    [waitFor, 13_000],
+  ])('is reported as a likely dialog, once the command has had the time it asked for', async (request, allowance) => {
     vi.useFakeTimers();
     allow('https://example.com');
     inGroup(1);
@@ -255,23 +298,21 @@ describe('a page that never answers', () => {
 
     let isSettled = false;
     const sent = (async () => {
-      const code = await codeOf(sendToContent(SESSION, 1, {
-        args: {
-          seconds: 5,
-          tabId: 1,
-          target: 'ref_1',
-        },
-        kind: 'command',
-        tool: 'browser_press_and_hold',
-      }));
+      const failure = await failureOf(sendToContent(SESSION, 1, request));
       isSettled = true;
-      return code;
+      return failure;
     })();
 
-    await vi.advanceTimersByTimeAsync(14_000);
+    await vi.advanceTimersByTimeAsync(allowance - 1);
     expect(isSettled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1000);
-    await expect(sent).resolves.toBe('TIMEOUT');
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(sent)
+      .resolves.toBe(
+        'TIMEOUT The page did not answer. It may be showing a dialog that only the user can close in Firefox. '
+        + 'The action may still have happened, so look at the page before repeating it.',
+      );
+
     vi.useRealTimers();
   });
 });
@@ -279,7 +320,7 @@ describe('a page that never answers', () => {
 describe('a tab without an id', () => {
   it('is reported as gone rather than acted on', async () => {
     browserFake.tabs = [fakeTab({ id: undefined })];
-    const tabCode = codeOf(resolveTab());
-    await expect(tabCode).resolves.toBe('TAB_GONE');
+    const failure = failureOf(resolveTab());
+    await expect(failure).resolves.toBe('TAB_GONE Tab has no id.');
   });
 });
