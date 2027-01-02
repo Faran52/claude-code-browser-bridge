@@ -21,20 +21,13 @@ export interface Pressed {
 
 // Chrome's `type` and `key` have no target: they go wherever focus already is, inside frames and shadow roots too.
 const focused = (): Element => {
-  let element = document.activeElement ?? document.body;
-  let inner = focusedWithin(element);
-
-  while (inner !== null) {
-    element = inner;
-    inner = focusedWithin(element);
-  }
-
-  return element;
+  return deepestFocus(document.activeElement ?? document.body);
 };
 
-const focusedWithin = (element: Element): Element | null => {
+const deepestFocus = (element: Element): Element => {
   const root = isIframe(element) ? element.contentDocument : element.shadowRoot;
-  return root?.activeElement ?? null;
+  const inner = root?.activeElement ?? null;
+  return inner === null ? element : deepestFocus(inner);
 };
 
 // The browser's own insertion, so formatting survives and the editor sees the events it expects.
@@ -117,8 +110,12 @@ export const pressKey = (args: PressKeyArgs): Pressed => {
       return entry !== '';
     });
 
-  for (let round = 0; round < (args.repeat ?? 1); round += 1) {
-    for (const spec of keys) {
+  const rounds = Array.from({ length: args.repeat ?? 1 }, () => {
+    return keys;
+  });
+
+  for (const round of rounds) {
+    for (const spec of round) {
       const { key, modifiers } = parseKey(spec);
       const init = {
         bubbles: true,
