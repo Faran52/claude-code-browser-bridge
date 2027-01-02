@@ -152,15 +152,11 @@ const route = async (command: ParsedCommand, sessionId: string): Promise<JsonVal
     }
 
     default: {
-      break;
+      return await sendToContent(sessionId, tabId, {
+        ...command,
+        kind: 'command',
+      });
     }
-  }
-
-  if (command.tool !== 'computer') {
-    return await sendToContent(sessionId, tabId, {
-      ...command,
-      kind: 'command',
-    });
   }
 
   const { tabId: target } = command.args;
@@ -347,8 +343,8 @@ const mapCoordinates = async (command: WireArgs<'computer'>, tabId: number): Pro
   const start = await mapPoint(tabId, command.start_coordinate);
   const wireArgs: WireArgs<'computer'> = {
     ...command,
-    ...coordinate === undefined ? {} : { coordinate },
-    ...start === undefined ? {} : { start_coordinate: start },
+    coordinate,
+    start_coordinate: start,
   };
   return wireArgs;
 };
@@ -505,7 +501,7 @@ const whileLoading = <T>(tabId: number, act: () => Promise<T>): Promise<boolean>
       catch (error) {
         stop();
         const reason = messageOf(error);
-        reject(error instanceof Error ? error : new Error(reason));
+        reject(new Error(reason));
       }
     })();
   });
