@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   afterEach,
@@ -64,7 +65,7 @@ vi.mock('node:url', async (importOriginal) => {
   return patched;
 });
 
-const copied = vi.hoisted((): string[] => {
+const copied = vi.hoisted((): string[][] => {
   return [];
 });
 
@@ -72,8 +73,8 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const patched = {
     ...actual,
-    copyFileSync: (_from: URL, to: string) => {
-      copied.push(to);
+    copyFileSync: (from: URL, to: string) => {
+      copied.push([from.href, to]);
     },
   };
   return patched;
@@ -135,6 +136,18 @@ const launcherPath = (path: string): string => {
   return launcher;
 };
 
+describe('EXTENSION_ID', () => {
+  it('is the id the add-on is published under, the only one Firefox hands the token to', () => {
+    const extension = manifest('public/manifest.json');
+
+    expect(extension).toMatchObject({
+      browser_specific_settings: {
+        gecko: { id: EXTENSION_ID },
+      },
+    });
+  });
+});
+
 describe('manifestDir', () => {
   it('uses the per-user location Firefox reads on macOS', () => {
     const directory = manifestDir('darwin');
@@ -180,10 +193,24 @@ describe('setup', () => {
     const nextOutput = setup();
     expect(nextOutput).toBe(0);
 
-    const output = printed.join('\n');
-    expect(output).toContain('claude mcp add claude-code-browser-bridge --');
-    expect(output).toContain(process.execPath);
-    expect(output).toContain('"mcpServers"');
+    const entry = fileURLToPath(new URL('index.js', import.meta.url));
+
+    const config = JSON.stringify({
+      mcpServers: {
+        'claude-code-browser-bridge': {
+          args: [entry],
+          command: process.execPath,
+        },
+      },
+    }, null, 2);
+
+    expect(printed).toEqual([
+      '[claude-code-browser-bridge] Register with Claude Code by running:\n\n'
+      + `  claude mcp add claude-code-browser-bridge -- ${process.execPath} ${entry}\n\n`
+      + `or add this to your MCP config by hand:\n\n${config}\n`,
+      `\n[claude-code-browser-bridge] Native messaging host installed:\n  ${manifestPath()}\n`
+      + '  The extension takes its token from there. Nothing to type.\n',
+    ]);
   });
 
   it('registers an installed package by name, so clearing the npx cache breaks nothing', () => {
@@ -193,8 +220,9 @@ describe('setup', () => {
     const output = printed.join('\n');
     expect(output).toContain('-- npx -y claude-code-browser-bridge\n');
     expect(output).not.toContain('_npx');
-    const kept = copied.at(-1);
-    expect(kept).toContain('.claude-code-browser-bridge/broker.mjs');
+    const [from, kept] = copied.at(-1) ?? [];
+    expect(from).toMatch(/\/broker\.js$/);
+    expect(kept).toBe(join(os.home, '.claude-code-browser-bridge', 'broker.mjs'));
   });
 
   it('quotes a checkout path with a space in it', () => {
@@ -202,7 +230,7 @@ describe('setup', () => {
     setup();
 
     const output = printed.join('\n');
-    expect(output).toContain('"/my code/dist-server/index.js"');
+    expect(output).toContain(`-- ${process.execPath} "/my code/dist-server/index.js"\n`);
   });
 
   it('writes a manifest naming exactly one allowed extension', () => {
@@ -210,9 +238,11 @@ describe('setup', () => {
 
     const manifestResult = manifest(manifestPath());
 
-    expect(manifestResult).toMatchObject({
+    expect(manifestResult).toEqual({
       allowed_extensions: [EXTENSION_ID],
+      description: 'Hands the claude-code-browser-bridge extension its connection token.',
       name: HOST_NAME,
+      path: join(os.home, '.claude-code-browser-bridge', 'broker.sh'),
       type: 'stdio',
     });
   });
@@ -280,9 +310,11 @@ describe('setup on Windows', () => {
 
     const manifestResult = manifest(manifestPath());
 
-    expect(manifestResult).toMatchObject({
+    expect(manifestResult).toEqual({
       allowed_extensions: [EXTENSION_ID],
+      description: 'Hands the claude-code-browser-bridge extension its connection token.',
       name: HOST_NAME,
+      path: join(os.home, 'Roaming', 'claude-code-browser-bridge', 'broker.bat'),
       type: 'stdio',
     });
   });
@@ -305,11 +337,13 @@ describe('setup on Windows', () => {
   it('prints the registry command for the user to run rather than running it', () => {
     setup();
 
-    const text = printed.join('\n');
+    const last = printed.at(-1);
 
-    expect(text).toContain(
-      `reg add "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}" `
-      + `/ve /t REG_SZ /d "${manifestPath()}" /f`,
+    expect(last).toBe(
+      '\n[claude-code-browser-bridge] Firefox finds native hosts through the registry on Windows, so run this\n'
+      + '  once yourself, because this tool will not write to your registry:\n\n'
+      + `  reg add "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}" `
+      + `/ve /t REG_SZ /d "${manifestPath()}" /f\n`,
     );
   });
 
@@ -351,7 +385,8 @@ describe('ensureHostInstalled', () => {
       ensureHostInstalled();
     }).not.toThrow();
 
-    const text = printed.join(' ');
-    expect(text).toContain('Could not install the native messaging host');
+    const [text] = printed;
+    expect(text).toMatch(/^\[claude-code-browser-bridge\] Could not install the native messaging host: E\w+/);
+    expect(text).toContain('\n  Run `npx -y claude-code-browser-bridge --setup` to see the full diagnosis.');
   });
 });

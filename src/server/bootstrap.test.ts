@@ -29,6 +29,7 @@ import { createHttpServer } from './httpServer';
 import { CommandQueue } from './queue';
 
 import type { Command } from '@lib/protocol';
+import type { Submit } from './facade';
 
 let dir: string;
 
@@ -67,6 +68,8 @@ describe('parsePort', () => {
     expect(port).toBe(4000);
     const nextPort = parsePort('0');
     expect(nextPort).toBe(0);
+    const highest = parsePort('65535');
+    expect(highest).toBe(65_535);
   });
 
   it('rejects anything that is not a valid port number', () => {
@@ -74,16 +77,28 @@ describe('parsePort', () => {
       parsePort('not-a-port');
     }).toThrow('BROWSER_BRIDGE_PORT');
 
-    expect(() => {
-      parsePort('99999');
-    }).toThrow('BROWSER_BRIDGE_PORT');
+    const unusable = [
+      '-1',
+      '65536',
+      '80.5',
+    ];
+
+    for (const outside of unusable) {
+      expect(() => {
+        parsePort(outside);
+      }).toThrow(`BROWSER_BRIDGE_PORT must be a port number, got "${outside}".`);
+    }
   });
 });
 
 describe('parseTimeout', () => {
   it('falls back when unset', () => {
-    const timeout = parseTimeout(undefined, 30_000);
-    expect(timeout).toBe(30_000);
+    const blanks = [undefined, ''];
+
+    for (const unset of blanks) {
+      const timeout = parseTimeout(unset, 30_000);
+      expect(timeout).toBe(30_000);
+    }
   });
 
   it('accepts an explicit positive whole number', () => {
@@ -109,8 +124,18 @@ describe('isAddressInUse', () => {
     expect(assignResultIsAddressInUse).toBe(true);
     const isAddressInUseResult = isAddressInUse(new Error('other'));
     expect(isAddressInUseResult).toBe(false);
-    const notAnErrorIsAddressInUse = isAddressInUse('not an error');
-    expect(notAnErrorIsAddressInUse).toBe(false);
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+
+    const others = [
+      'not an error',
+      { code: 'EADDRINUSE' },
+      denied,
+    ];
+
+    for (const unrelated of others) {
+      const isInUse = isAddressInUse(unrelated);
+      expect(isInUse).toBe(false);
+    }
   });
 });
 
@@ -418,7 +443,7 @@ describe('createSubmit', () => {
     });
 
     const submitted = submit('read_page', {});
-    await expect(submitted).rejects.toThrow('something other than a result');
+    await expect(submitted).rejects.toThrow('the leader answered /call with something other than a result');
 
     await new Promise<void>((resolve) => {
       stub
@@ -465,6 +490,176 @@ describe('createSubmit', () => {
 
     const submitted = submit('read_page', {});
     await expect(submitted).rejects.toThrow();
+  });
+});
+
+describe('a follower whose leader goes away', () => {
+  const lead = vi.fn();
+  const listen = vi.fn<Http['listen']>();
+  const fetched = vi.fn<typeof fetch>();
+
+  const taken = (): Error => {
+    const error = new Error('in use');
+    return Object.assign(error, { code: 'EADDRINUSE' });
+  };
+
+  const refused = (): TypeError => {
+    const reason = new Error('refused');
+    Object.assign(reason, { code: 'ECONNREFUSED' });
+    return new TypeError('fetch failed', { cause: reason });
+  };
+
+  const answered = (data: string): Response => {
+    const body = JSON.stringify({
+      data,
+      id: 'one',
+      ok: true,
+    });
+    return new Response(body);
+  };
+
+  const follow = async (): Promise<Submit> => {
+    const queue = new CommandQueue();
+
+    queue
+      .attach(({ id }) => {
+        queue.settle({
+          data: 'from its own browser',
+          id,
+          ok: true,
+        });
+      });
+
+    const { submit } = await createSubmit({
+      commandTimeoutMs: 500,
+      credential: new Credential(dir),
+      http: {
+        close: () => {
+          return Promise.resolve();
+        },
+        listen,
+      },
+      onLead: lead,
+      port: 4000,
+      queue,
+      sessionId: 'follower-session',
+    });
+    return submit;
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal('fetch', fetched);
+    listen.mockRejectedValueOnce(taken());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends the leader the call as JSON, with the token that proves who is asking', async () => {
+    fetched.mockResolvedValueOnce(answered('from the leader'));
+    const submit = await follow();
+
+    await submit('read_page', { tabId: 1 });
+
+    const { token } = new Credential(dir);
+
+    expect(fetched).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:4000/call', {
+      body: JSON.stringify({
+        args: { tabId: 1 },
+        sessionId: 'follower-session',
+        tool: 'read_page',
+      }),
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      method: 'POST',
+    });
+  });
+
+  it('answers from its own browser after taking over, the call that noticed included', async () => {
+    fetched.mockRejectedValueOnce(refused());
+    listen.mockResolvedValueOnce();
+    const submit = await follow();
+
+    const noticed = await submit('read_page', {});
+    const next = await submit('read_page', {});
+
+    expect(noticed).toMatchObject({ data: 'from its own browser' });
+    expect(next).toMatchObject({ data: 'from its own browser' });
+    expect(fetched).toHaveBeenCalledOnce();
+  });
+
+  it('answers a slower call itself when a quicker one has already taken over', async () => {
+    let refuseSlow = (): void => {
+      throw new Error('the slow call was never sent');
+    };
+
+    fetched
+      .mockImplementationOnce(() => {
+        return new Promise((_resolve, reject) => {
+          refuseSlow = () => {
+            reject(refused());
+          };
+        });
+      })
+      .mockRejectedValueOnce(refused());
+
+    listen.mockResolvedValueOnce();
+    const submit = await follow();
+
+    const slow = submit('read_page', {});
+    await submit('get_page_text', {});
+    refuseSlow();
+
+    await expect(slow).resolves.toMatchObject({ data: 'from its own browser' });
+    expect(fetched).toHaveBeenCalledTimes(2);
+    expect(lead).toHaveBeenCalledOnce();
+  });
+
+  it('asks the follower that won the port, and tries again when that one goes too', async () => {
+    const winner = answered('from the winner');
+    const winnerAgain = answered('from the winner again');
+    fetched.mockRejectedValueOnce(refused());
+    fetched.mockResolvedValueOnce(winner);
+    fetched.mockResolvedValueOnce(winnerAgain);
+    fetched.mockRejectedValueOnce(refused());
+
+    listen.mockRejectedValueOnce(taken());
+    listen.mockResolvedValueOnce();
+
+    const submit = await follow();
+
+    const first = await submit('read_page', {});
+    expect(first).toMatchObject({ data: 'from the winner' });
+    const second = await submit('read_page', {});
+    expect(second).toMatchObject({ data: 'from the winner again' });
+    const third = await submit('read_page', {});
+    expect(third).toMatchObject({ data: 'from its own browser' });
+  });
+
+  it('never repeats a call that failed in any other way', async () => {
+    const cause = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+    const failures = [
+      [
+        new TypeError('terminated'),
+        'The Claude Code session holding the browser connection ended during this action, which may have happened. '
+        + 'Look at the page before repeating it.',
+      ],
+      [new Error('not from the connection', { cause }), 'not from the connection'],
+    ] as const;
+    const submit = await follow();
+
+    for (const [failure, message] of failures) {
+      fetched.mockRejectedValueOnce(failure);
+      const submitted = submit('computer', {});
+      await expect(submitted).rejects.toThrow(new Error(message));
+    }
+
+    expect(fetched).toHaveBeenCalledTimes(2);
+    expect(listen).toHaveBeenCalledOnce();
   });
 });
 
