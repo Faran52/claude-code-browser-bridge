@@ -3,6 +3,7 @@
 import {
   CommandFailure,
   type ConsoleEntry,
+  fieldOf,
   type JsonObject,
   type JsonValue,
   type NetworkEntry,
@@ -84,18 +85,14 @@ const settle = (): void => {
 };
 
 const matchesShape = (value: JsonValue, shape: Record<string, string>): boolean => {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
   return Object.entries(shape)
     .every(([key, type]) => {
-      return typeof Reflect.get(value, key) === type;
+      return typeof fieldOf(value, key) === type;
     });
 };
 
 const isEnvelope = (value: JsonValue): value is Envelope => {
-  return typeof value === 'object' && value !== null && Reflect.get(value, 'type') === PAGE_BRIDGE;
+  return fieldOf(value, 'type') === PAGE_BRIDGE;
 };
 
 const isNetworkEntry = (value: JsonValue): value is NetworkEntry => {
