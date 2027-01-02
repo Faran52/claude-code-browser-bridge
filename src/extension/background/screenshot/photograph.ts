@@ -3,14 +3,14 @@ import { CommandFailure } from '@lib/protocol';
 import { assertAllowed } from '../tabs';
 
 interface TabInFront {
-  url: string;
+  url: string | undefined;
   windowId: number;
 }
 
 const assertInFront = async (tabId: number): Promise<TabInFront> => {
   const {
     active,
-    url = '',
+    url,
     windowId,
   } = await browser.tabs.get(tabId);
 

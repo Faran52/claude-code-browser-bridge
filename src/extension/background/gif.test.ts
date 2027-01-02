@@ -35,14 +35,19 @@ interface FakeTextMetrics {
   width: number;
 }
 
+interface FakeBitmap {
+  close: () => void;
+  height: number;
+  width: number;
+}
+
 interface FakeContext2D {
-  arc: (x: number, y: number, radius: number) => void;
+  arc: (x: number, y: number, radius: number, from: number, to: number) => void;
   beginPath: () => void;
-  clearRect: () => void;
-  drawImage: () => void;
-  fillRect: () => void;
+  drawImage: (bitmap: FakeBitmap, x: number, y: number, width: number, height: number) => void;
+  fillRect: (x: number, y: number, width: number, height: number) => void;
   fillStyle: string;
-  fillText: () => void;
+  fillText: (text: string, x: number, y: number) => void;
   font: string;
   getImageData: () => FakeImageData;
   lineTo: (x: number, y: number) => void;
@@ -60,14 +65,41 @@ const SESSION = 'session-1';
 let painted: string[];
 let arcs: number[][];
 let lines: number[][];
+let drawn: string[];
+let closed: number;
 let canvasSizes: number[][];
 
 const SIZE = 4;
+
+const note = (step: string, ...values: number[]): void => {
+  const rounded = values
+    .map((value) => {
+      return Math.round(value * 1000) / 1000;
+    });
+  drawn.push(`${step} ${rounded.join(' ')}`);
+};
+
+const answerMetrics = (viewportWidth: number, viewportHeight: number): void => {
+  browserFake.contentReplies.set('page_info', {
+    data: {
+      metrics: {
+        devicePixelRatio: 2,
+        scrollHeight: 20,
+        scrollY: 0,
+        viewportHeight,
+        viewportWidth,
+      },
+    },
+    ok: true,
+  });
+};
 
 const stubWorkerGraphics = (): void => {
   painted = [];
   arcs = [];
   lines = [];
+  drawn = [];
+  closed = 0;
   canvasSizes = [];
 
   class FakeOffscreenCanvas {
@@ -75,10 +107,12 @@ const stubWorkerGraphics = (): void => {
       canvasSizes.push([width, height]);
     }
 
-    getContext = (): FakeContext2D | null => {
-      const result: FakeContext2D | null = {
-        arc: vi.fn((x: number, y: number, radius: number) => {
+    getContext = (kind: string): FakeContext2D | null => {
+      const result: FakeContext2D = {
+        arc: vi.fn((x: number, y: number, radius: number, from: number, to: number) => {
           painted.push('arc');
+
+          note('arc', x, y, radius, from, to);
 
           arcs.push([
             x,
@@ -86,15 +120,22 @@ const stubWorkerGraphics = (): void => {
             radius,
           ]);
         }),
-        beginPath: vi.fn(),
-        clearRect: vi.fn(),
-        drawImage: vi.fn(),
-        fillRect: vi.fn(() => {
+        beginPath: vi.fn(() => {
+          drawn.push('beginPath');
+        }),
+        drawImage: vi.fn((_bitmap: FakeBitmap, x: number, y: number, width: number, height: number) => {
+          note('drawImage', x, y, width, height);
+        }),
+        fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
           painted.push('fillRect');
+
+          note(`fillRect ${result.fillStyle}`, x, y, width, height);
         }),
         fillStyle: '',
-        fillText: vi.fn(() => {
+        fillText: vi.fn((text: string, x: number, y: number) => {
           painted.push('fillText');
+
+          note(`fillText ${text} ${result.fillStyle} ${result.font}`, x, y);
         }),
         font: '',
         getImageData: vi.fn(() => {
@@ -102,6 +143,8 @@ const stubWorkerGraphics = (): void => {
           return outcome;
         }),
         lineTo: vi.fn((x: number, y: number) => {
+          note('lineTo', x, y);
+
           lines.push([x, y]);
         }),
         lineWidth: 0,
@@ -110,12 +153,16 @@ const stubWorkerGraphics = (): void => {
           return outcome;
         }),
         moveTo: vi.fn((x: number, y: number) => {
+          note('moveTo', x, y);
+
           lines.push([x, y]);
         }),
-        stroke: vi.fn(),
+        stroke: vi.fn(() => {
+          drawn.push(`stroke ${result.strokeStyle} ${String(result.lineWidth)}`);
+        }),
         strokeStyle: '',
       };
-      return result;
+      return kind === '2d' ? result : null;
     };
   }
 
@@ -123,7 +170,9 @@ const stubWorkerGraphics = (): void => {
 
   vi.stubGlobal('createImageBitmap', vi.fn(() => {
     return Promise.resolve({
-      close: vi.fn(),
+      close: () => {
+        closed += 1;
+      },
       height: SIZE,
       width: SIZE,
     });
@@ -170,7 +219,11 @@ afterEach(() => {
 
 describe('recording control', () => {
   it('starts a recording with no frames', async () => {
-    await gifCreator(SESSION, { action: 'start_recording' });
+    const result = await gifCreator(SESSION, { action: 'start_recording' });
+
+    expect(result).toEqual({
+      output: 'Recording started. Take a screenshot now to capture the opening frame.',
+    });
 
     const nextSession = session();
 
@@ -186,14 +239,19 @@ describe('recording control', () => {
 
     const result = await gifCreator(SESSION, { action: 'stop_recording' });
 
-    expect(result).toMatchObject({ frames: 1 });
+    expect(result).toEqual({
+      frames: 1,
+      output: 'Recording stopped with 1 frames.',
+    });
+
     expect(session()?.recording).toBe(false);
   });
 
   it('discards frames on clear', async () => {
     await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click');
-    await gifCreator(SESSION, { action: 'clear' });
+    const result = await gifCreator(SESSION, { action: 'clear' });
+    expect(result).toEqual({ output: 'Frames discarded.' });
 
     const nextSession = session();
 
@@ -205,27 +263,63 @@ describe('recording control', () => {
 
   it('refuses to export with nothing recorded', async () => {
     const gifReply = gifCreator(SESSION, { action: 'export' });
-    await expect(gifReply).rejects.toThrow(CommandFailure);
+    const nothing = new CommandFailure(
+      'NOT_FOUND',
+      'Nothing recorded yet. Call start_recording, act, then export.',
+    );
+    await expect(gifReply).rejects.toThrow(nothing);
+    await expect(gifReply).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('drops a stored recording whose frames are not objects', async () => {
-    browserFake.session.set('gif:session-1', {
-      frames: [null],
-      recording: true,
-    });
+  const whole = {
+    dataUrl: 'x',
+    label: 'old',
+    scale: 1,
+  };
 
-    const gifReply = gifCreator(SESSION, { action: 'export' });
-    await expect(gifReply).rejects.toThrow('Nothing recorded yet');
-  });
-
-  it('drops a recording stored before frames carried a scale, rather than drawing one at NaN', async () => {
-    browserFake.session.set('gif:session-1', {
-      frames: [{
-        dataUrl: 'x',
-        label: 'old',
-      }],
-      recording: true,
-    });
+  it.each([
+    ['is not a recording at all', 'text'],
+    ['does not say whether it is running', { frames: [whole] }],
+    ['has no list of frames', { recording: true }],
+    [
+      'holds something other than frames',
+      {
+        frames: [null],
+        recording: true,
+      },
+    ],
+    [
+      'holds a frame with no picture',
+      {
+        frames: [{
+          ...whole,
+          dataUrl: 1,
+        }],
+        recording: true,
+      },
+    ],
+    [
+      'holds a frame with no label',
+      {
+        frames: [{
+          ...whole,
+          label: null,
+        }],
+        recording: true,
+      },
+    ],
+    [
+      'predates the scale, which would draw at NaN',
+      {
+        frames: [{
+          dataUrl: 'x',
+          label: 'old',
+        }],
+        recording: true,
+      },
+    ],
+  ])('drops a stored recording that %s', async (_title, stored) => {
+    browserFake.session.set('gif:session-1', stored);
 
     const gifReply = gifCreator(SESSION, { action: 'export' });
     await expect(gifReply).rejects.toThrow('Nothing recorded yet');
@@ -243,9 +337,35 @@ describe('captureFrame', () => {
     await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click', [10, 20]);
 
-    expect(session()?.frames[0]).toMatchObject({
+    expect(session()?.frames[0]).toStrictEqual({
       click: [10, 20],
+      dataUrl: 'data:image/jpeg;base64,aGk=',
       label: 'left click',
+      scale: 1,
+    });
+  });
+
+  it('records neither a click nor a drag for an action that had none', async () => {
+    await gifCreator(SESSION, { action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'scroll');
+
+    expect(session()?.frames[0]).toStrictEqual({
+      dataUrl: 'data:image/jpeg;base64,aGk=',
+      label: 'scroll',
+      scale: 1,
+    });
+  });
+
+  it('photographs as a small jpeg, sized for the gif', async () => {
+    const capture = vi.spyOn(browser.tabs, 'captureVisibleTab');
+    answerMetrics(1000, 3200);
+    await gifCreator(SESSION, { action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'scroll');
+
+    expect(capture).toHaveBeenCalledWith(10, {
+      format: 'jpeg',
+      quality: 70,
+      scale: 0.25,
     });
   });
 
@@ -362,6 +482,37 @@ describe('export', () => {
     expect(result).toMatchObject({ frames: 2 });
     const startsWithResult = bytes.startsWith('GIF');
     expect(startsWithResult).toBe(true);
+    const endsWithTrailer = bytes.endsWith(';');
+    expect(endsWithTrailer).toBe(true);
+    expect(closed).toBe(3);
+  });
+
+  it('draws the click, the drag, the label and the progress, all at the size of the frame', async () => {
+    answerMetrics(1600, 1000);
+    await gifCreator(SESSION, { action: 'start_recording' });
+    await captureFrame(SESSION, 1, 'drag', [44, 64], [14, 24]);
+    await captureFrame(SESSION, 1, '');
+    await gifCreator(SESSION, { action: 'export' });
+
+    expect(drawn).toEqual([
+      'drawImage 0 0 4 4',
+      'beginPath',
+      'arc 22 32 11 0 6.283',
+      'stroke #d97757 2',
+      'beginPath',
+      'moveTo 7 12',
+      'lineTo 22 32',
+      'moveTo 22 32',
+      'lineTo 13.809 28.27',
+      'moveTo 22 32',
+      'lineTo 20.713 23.093',
+      'stroke #d97757 2',
+      'fillRect rgba(0,0,0,.75) 6 -19 50 14',
+      'fillText drag #fff 8px sans-serif 11 -9.5',
+      'fillRect #d97757 0 1.5 2 2.5',
+      'drawImage 0 0 4 4',
+      'fillRect #d97757 0 1.5 4 2.5',
+    ]);
   });
 
   it('draws a click indicator where the click was', async () => {
@@ -376,18 +527,7 @@ describe('export', () => {
   });
 
   it('scales the indicator to the frame, which is captured no larger than the gif', async () => {
-    browserFake.contentReplies.set('page_info', {
-      data: {
-        metrics: {
-          devicePixelRatio: 2,
-          scrollHeight: 20,
-          scrollY: 0,
-          viewportHeight: 1000,
-          viewportWidth: 1600,
-        },
-      },
-      ok: true,
-    });
+    answerMetrics(1600, 1000);
 
     await record(1, [5, 5]);
     await gifCreator(SESSION, { action: 'export' });
@@ -482,6 +622,10 @@ describe('export', () => {
     });
 
     const gifReply = gifCreator(SESSION, { action: 'export' });
-    await expect(gifReply).rejects.toThrow('Could not get a 2d context');
+
+    await expect(gifReply).rejects.toMatchObject({
+      code: 'SCRIPT_ERROR',
+      message: 'Could not get a 2d context to encode the recording.',
+    });
   });
 });

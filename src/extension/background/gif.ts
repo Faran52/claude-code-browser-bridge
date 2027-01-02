@@ -101,25 +101,17 @@ const LABEL_HEIGHT = 28;
 const LABEL_BASELINE = 27;
 const PROGRESS_HEIGHT = 5;
 
-const isFrame = (value: unknown): value is Frame => {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
-  return typeof Reflect.get(value, 'dataUrl') === 'string'
-    && typeof Reflect.get(value, 'label') === 'string'
-    && typeof Reflect.get(value, 'scale') === 'number';
+const isFrame = (value: JsonValue): value is Frame => {
+  return typeof fieldOf(value, 'dataUrl') === 'string'
+    && typeof fieldOf(value, 'label') === 'string'
+    && typeof fieldOf(value, 'scale') === 'number';
 };
 
 // Every frame, not just the array: one written before `scale` existed would draw its overlay at NaN.
 const isSession = (value: JsonValue): value is Session => {
-  if (typeof value !== 'object' || value === null || typeof Reflect.get(value, 'recording') !== 'boolean') {
-    return false;
-  }
-
   const frames = fieldOf(value, 'frames');
-
-  return Array.isArray(frames) && frames.every(isFrame);
+  const isRecordingKnown = typeof fieldOf(value, 'recording') === 'boolean';
+  return isRecordingKnown && Array.isArray(frames) && frames.every(isFrame);
 };
 
 const read = async (sessionId: string): Promise<Session> => {
@@ -162,7 +154,7 @@ export const captureFrame = async (
     }
 
     // First, because reaching a page nobody approved would otherwise open the question for the sake of a frame.
-    const { url = '' } = await browser.tabs.get(tabId);
+    const { url } = await browser.tabs.get(tabId);
     await assertAllowed(url);
 
     const scale = await frameScale(sessionId, tabId);
@@ -286,7 +278,6 @@ const encode = async (frames: [Frame, ...Frame[]], options: ExportOptions): Prom
     const nextResponse = await fetch(frame.dataUrl);
     const nextBlob = await nextResponse.blob();
     const bitmap = await createImageBitmap(nextBlob);
-    context.clearRect(0, 0, width, height);
     context.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
 

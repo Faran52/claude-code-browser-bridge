@@ -172,7 +172,8 @@ export const decide = async (url: string): Promise<Decision> => {
   return granted ? 'allow' : 'prompt';
 };
 
-export const assertAllowed = async (url: string): Promise<void> => {
+// Firefox leaves the address out of a tab this extension may not read, and no address is never allowed.
+export const assertAllowed = async (url = ''): Promise<void> => {
   const decision = await decide(url);
 
   if (decision === 'unsupported') {

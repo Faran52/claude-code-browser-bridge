@@ -326,6 +326,15 @@ describe('decide', () => {
 });
 
 describe('assertAllowed', () => {
+  it('refuses a tab that gives no address, even with every site allowed', async () => {
+    browserFake.local.set('originPolicy', { '<all_urls>': 'allow' });
+    browserFake.granted.add('<all_urls>');
+
+    const error = await rejection(assertAllowed());
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+    expect(error.message).toBe(' is not a site this extension can drive.');
+  });
+
   it('passes when the origin is allowed and the host permission is held', async () => {
     browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
     browserFake.granted.add('https://example.com/*');
