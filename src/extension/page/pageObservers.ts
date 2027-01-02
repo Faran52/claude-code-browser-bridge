@@ -186,7 +186,19 @@ const captureXhr = (): void => {
 
     // Before the call: a synchronous XHR completes inside send(), so a start posted after arrives behind its end.
     post({ kind: 'request-start' });
-    originalSend.call(this, body);
+
+    try {
+      originalSend.call(this, body);
+    }
+    catch (error) {
+      // No loadend follows a send the browser refused, or a synchronous one that failed.
+      post({
+        entry: null,
+        kind: 'request-end',
+      });
+
+      throw error;
+    }
   };
 };
 
