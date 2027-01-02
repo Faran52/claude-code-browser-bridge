@@ -319,7 +319,7 @@ describe('capture', () => {
   });
 
   it('steps the quality down until the bytes fit', async () => {
-    blobBytes = 2_000_000;
+    blobBytes = 1_048_576;
     await capture(SESSION, tabOf());
 
     expect(qualities).toEqual([
@@ -422,6 +422,27 @@ describe('capture', () => {
 
     expect(update).toHaveBeenNthCalledWith(1, 1, { active: true });
     expect(update).toHaveBeenLastCalledWith(2, { active: true });
+  });
+
+  it.each([
+    { active: false },
+    { windowId: undefined },
+  ])('takes no picture when the tab is no longer in front, as with %j', async (moved) => {
+    const shutter = vi.spyOn(browser.tabs, 'captureVisibleTab');
+
+    vi.spyOn(browser.tabs, 'get').mockResolvedValue(tabOf({
+      active: true,
+      ...moved,
+    }));
+
+    const tab = tabOf();
+    const problem = problemOf(capture(SESSION, tab));
+
+    await expect(problem).resolves.toBe(
+      'TAB_GONE Another tab was brought to the front during the screenshot. Try again.',
+    );
+
+    expect(shutter).not.toHaveBeenCalled();
   });
 
   it('reports a tab with no window rather than guessing one', async () => {

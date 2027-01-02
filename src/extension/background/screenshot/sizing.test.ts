@@ -61,4 +61,11 @@ describe('fit', () => {
     const fitted = fit(4000, 2);
     expect(fitted).toEqual([1568, 1]);
   });
+
+  it('gives a region thinner than a pixel one pixel', () => {
+    const line = fit(0, 600);
+    expect(line).toEqual([1, 600]);
+    const point = fit(0, 0);
+    expect(point).toEqual([1, 1]);
+  });
 });

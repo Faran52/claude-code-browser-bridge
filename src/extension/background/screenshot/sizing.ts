@@ -12,43 +12,26 @@ const tokensFor = (width: number, height: number): number => {
   return tiles(width) * tiles(height);
 };
 
-const withinBudget = (longEdge: number, shortEdge: number): boolean => {
-  return longEdge <= MAX_TARGET_PX && tokensFor(longEdge, shortEdge) <= MAX_TARGET_TOKENS;
-};
-
-// Largest size within both bounds, keeping the ratio. Never upscales.
+// Largest size within both bounds, keeping the ratio. Never upscales, and no edge goes under one pixel.
 export const fit = (width: number, height: number): [number, number] => {
-  // Search along the long edge, so the ratio drives the short one rather than the other way round.
-  if (height > width) {
-    const [fittedHeight, fittedWidth] = fit(height, width);
-    const items: [number, number] = [fittedWidth, fittedHeight];
-    return items;
-  }
+  const longest = Math.max(width, height, 1);
 
-  if (withinBudget(width, height)) {
-    const items: [number, number] = [width, height];
-    return items;
-  }
+  const scaled = (px: number, edge: number): number => {
+    const rounded = Math.round(px * edge / longest);
+    return Math.max(rounded, 1);
+  };
 
-  const ratio = width / height;
-  let low = 1;
-  let high = width;
+  const edges = Array.from({ length: Math.min(longest, MAX_TARGET_PX) }, (_, index) => {
+    return index + 1;
+  });
 
-  // `<` rather than `!==`: the two meet rather than cross, and a degenerate range must still terminate.
-  while (low + 1 < high) {
-    const candidate = Math.floor((low + high) / 2);
+  const withinBudget = edges
+    .filter((edge) => {
+      const tokens = tokensFor(scaled(width, edge), scaled(height, edge));
+      return tokens <= MAX_TARGET_TOKENS;
+    });
 
-    const fittedHeight = Math.max(Math.round(candidate / ratio), 1);
-
-    if (withinBudget(candidate, fittedHeight)) {
-      low = candidate;
-    }
-    else {
-      high = candidate;
-    }
-  }
-
-  const rounded = Math.round(low / ratio);
-  const result: [number, number] = [low, Math.max(rounded, 1)];
-  return result;
+  const edge = Math.max(...withinBudget);
+  const size: [number, number] = [scaled(width, edge), scaled(height, edge)];
+  return size;
 };

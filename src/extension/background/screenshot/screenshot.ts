@@ -39,10 +39,10 @@ interface Source {
 }
 
 // Chrome's numbers. JPEG because a page is a photograph, and the quality ladder keeps it under the limit.
-const MAX_BASE64_CHARS = 1_398_100;
+const MAX_JPEG_BYTES = 1_048_575; // 1,398,100 characters once in base64
 const INITIAL_QUALITY = 75;
 const QUALITY_STEP = 5;
-const MIN_QUALITY = 10;
+const STEPS_DOWN = 13;
 const PERCENT = 100;
 
 export const capture = async (
@@ -186,26 +186,30 @@ const clamp = (source: Source, bitmap: ImageBitmap): Source => {
   return result;
 };
 
-// Steps the quality down until it fits, exactly as Chrome does, rather than failing outright.
-const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
-  let quality = INITIAL_QUALITY;
-  const blob = await canvas.convertToBlob({
+const jpegAt = async (canvas: OffscreenCanvas, quality: number): Promise<Blob> => {
+  return await canvas.convertToBlob({
     quality: quality / PERCENT,
     type: 'image/jpeg',
   });
-  let encoded = await blobToBase64(blob);
+};
 
-  while (encoded.length > MAX_BASE64_CHARS && quality > MIN_QUALITY) {
-    quality -= QUALITY_STEP;
+// Steps the quality down until it fits, exactly as Chrome does, rather than failing outright.
+const toJpeg = async (canvas: OffscreenCanvas): Promise<string> => {
+  const lowerQualities = Array.from({ length: STEPS_DOWN }, (_, index) => {
+    return INITIAL_QUALITY - QUALITY_STEP * (index + 1);
+  });
 
-    const nextBlob = await canvas.convertToBlob({
-      quality: quality / PERCENT,
-      type: 'image/jpeg',
-    });
-    encoded = await blobToBase64(nextBlob);
+  let jpeg = await jpegAt(canvas, INITIAL_QUALITY);
+
+  for (const quality of lowerQualities) {
+    if (jpeg.size <= MAX_JPEG_BYTES) {
+      break;
+    }
+
+    jpeg = await jpegAt(canvas, quality);
   }
 
-  return encoded;
+  return await blobToBase64(jpeg);
 };
 
 const stitch = async (
