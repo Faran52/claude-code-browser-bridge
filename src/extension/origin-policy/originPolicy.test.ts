@@ -19,6 +19,7 @@ import {
   clearOriginPolicy,
   hostPattern,
   originOf,
+  readBlocklist,
   readOriginPolicy,
 } from './originPolicy';
 
@@ -64,6 +65,58 @@ describe('readOriginPolicy', () => {
     const policy = readOriginPolicy();
     await expect(policy).resolves.toEqual({ 'https://a.test': 'allow' });
   });
+
+  it.each([
+    5,
+    true,
+    '',
+    null,
+    ['https://a.test'],
+    { 'https://a.test': 'deny' },
+    {
+      'https://a.test': 'allow',
+      'https://b.test': 'deny',
+    },
+  ])('allows nothing when what was stored is %j', async (stored) => {
+    browserFake.local.set('originPolicy', stored);
+
+    const policy = readOriginPolicy();
+    await expect(policy).resolves.toEqual({});
+  });
+});
+
+describe('readBlocklist', () => {
+  it('blocks nothing when no administrator has set anything', async () => {
+    const unmanaged = readBlocklist();
+    await expect(unmanaged).resolves.toEqual([]);
+
+    browserFake.managed.set('another', true);
+    const unset = readBlocklist();
+    await expect(unset).resolves.toEqual([]);
+  });
+
+  it('keeps the patterns of the list, and drops what is not text', async () => {
+    browserFake.managed.set('blockedUrlPatterns', [
+      '*://a.test/*',
+      5,
+      null,
+    ]);
+
+    const blocklist = readBlocklist();
+    await expect(blocklist).resolves.toEqual(['*://a.test/*']);
+  });
+
+  it.each([
+    '*://a.test/*',
+    { pattern: '*://a.test/*' },
+    5,
+    false,
+  ])('says the setting is broken when it is %j and not a list', async (setting) => {
+    browserFake.managed.set('blockedUrlPatterns', setting);
+
+    const blocklist = readBlocklist();
+    await expect(blocklist).resolves.toBeNull();
+  });
 });
 
 describe('allowOrigin', () => {
@@ -105,8 +158,13 @@ describe('clearOriginPolicy', () => {
   it('leaves every other origin alone', async () => {
     await allowOrigin('https://a.test');
     await allowOrigin('https://b.test');
+    browserFake.granted.add('https://a.test/*');
+    browserFake.granted.add('https://b.test/*');
 
     await clearOriginPolicy('https://a.test');
+
+    const granted = [...browserFake.granted];
+    expect(granted).toEqual(['https://b.test/*']);
 
     const policy = readOriginPolicy();
     await expect(policy).resolves.toEqual({ 'https://b.test': 'allow' });

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -127,6 +128,52 @@ describe('Credential', () => {
     expect(credential.token).toBe(theirs);
     const left = readdirSync(dir);
     expect(left).toEqual(['token']);
+  });
+
+  it('reads a saved token from a folder it may not write to', () => {
+    const dir = scratch();
+    const { token } = new Credential(dir);
+
+    chmodSync(dir, 0o500);
+
+    try {
+      const credential = new Credential(dir);
+      expect(credential.token).toBe(token);
+    }
+    finally {
+      chmodSync(dir, 0o700);
+    }
+  });
+
+  it('writes the token in place, private to the user, on a disk that cannot link', () => {
+    const dir = scratch();
+    const file = join(dir, 'token');
+
+    race.before = () => {
+      throw new Error('EPERM: operation not permitted, link');
+    };
+
+    const credential = new Credential(dir);
+    const saved = tokenIn(dir);
+
+    expect(saved).toBe(credential.token);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('starts even when its draft is already gone', () => {
+    const dir = scratch();
+
+    race.before = () => {
+      const names = readdirSync(dir);
+
+      for (const name of names) {
+        rmSync(join(dir, name));
+      }
+    };
+
+    const credential = new Credential(dir);
+    const saved = tokenIn(dir);
+    expect(saved).toBe(credential.token);
   });
 
   it('rejects a wrong, absent or malformed token', () => {
