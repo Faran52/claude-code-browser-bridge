@@ -56,11 +56,15 @@ describe('redactUrl', () => {
     ['?to=https://u%3Ap%40b.test', '?to=https%3A%2F%2FREDACTED%40b.test'],
     ['?to=https%3A%2F%2Fb.test%3Ftoken%3Dx', '?to=https%3A%2F%2Fb.test%3Ftoken%3DREDACTED'],
     ['?to=%2Fb%3Ftoken%3Dx%26page%3D2&n=%20', '?to=%2Fb%3Ftoken%3DREDACTED%26page%3D2&n=%20'],
-    ['?to=%2Fb%3Ftoken%3Dx%26n%3D\uD800', '?to=%2Fb%3Ftoken%3DREDACTED%26n%3D%EF%BF%BD'],
     ['https://a.test/img/https%3A%2F%2Fu%3Ap%40b.test/w', 'https://a.test/img/https%3A%2F%2FREDACTED%40b.test/w'],
   ])('hides the credential of the encoded address inside %s', (url, expected) => {
     const redacted = redactUrl(url);
     expect(redacted).toBe(expected);
+  });
+
+  it('hides a credential beside half a character, which no address can encode', () => {
+    const redacted = redactUrl('?to=%2Fb%3Ftoken%3Dx%26n%3D\uD800');
+    expect(redacted).toBe('?to=%2Fb%3Ftoken%3DREDACTED%26n%3D%EF%BF%BD');
   });
 
   it('looks beneath three layers of encoding, and hides what is encoded deeper', () => {
