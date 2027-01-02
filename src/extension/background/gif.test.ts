@@ -373,16 +373,27 @@ describe('captureFrame', () => {
     await gifCreator(SESSION, { action: 'start_recording' });
     await captureFrame(SESSION, 1, 'left click');
 
-    const visibility = browserFake.sent
-      .filter((entry) => {
-        return entry.message.tool === 'indicator';
+    const messages = browserFake.sent
+      .map((entry) => {
+        return entry.message;
       })
-      .flatMap((entry) => {
-        const value = 'visible' in entry.message.args ? [entry.message.args.visible] : [];
-        return value;
+      .filter(({ tool }) => {
+        return tool === 'indicator';
       });
 
-    expect(visibility).toEqual([false, true]);
+    const overlay = [false, true]
+      .map((visible) => {
+        const message = {
+          args: {
+            tabId: 1,
+            visible,
+          },
+          kind: 'command',
+        };
+        return message;
+      });
+
+    expect(messages).toMatchObject(overlay);
   });
 
   it('stops collecting once it is full rather than growing without bound', async () => {

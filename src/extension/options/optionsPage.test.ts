@@ -143,6 +143,14 @@ describe('installOptionsPage', () => {
     );
   });
 
+  it('falls back to the usual port when the stored one is not a number', async () => {
+    setPaired();
+    browserFake.local.set('port', 'nonsense');
+    await installOptionsPage();
+
+    expect(element('#port', HTMLElement).textContent).toBe('8765');
+  });
+
   it('has the background look for a session while it waits, and stops once connected', async () => {
     await installOptionsPage();
 

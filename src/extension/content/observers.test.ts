@@ -1,9 +1,11 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import {
@@ -85,6 +87,7 @@ const send = (data: JsonValue, source: Window | null, origin = window.origin): v
   }));
 };
 
+let observed: PerformanceObserverInit | undefined;
 let injected: Element | null = null;
 const injectedInto = document.createElement('div');
 
@@ -123,8 +126,8 @@ beforeAll(() => {
       return undefined;
     }
 
-    observe(): void {
-      return undefined;
+    observe(options?: PerformanceObserverInit): void {
+      observed = options;
     }
 
     takeRecords(): PerformanceEntryList {
@@ -140,6 +143,10 @@ beforeAll(() => {
 
 afterAll(() => {
   uninstallBrowserFake();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('injection', () => {
@@ -257,14 +264,12 @@ describe('the page bridge', () => {
   });
 
   it('ignores a payload that is not an object at all', () => {
+    const before = readConsole({ limit: 500 });
     send('claude-code-browser-bridge/observer', window);
     send(null, window);
 
-    const someResult = readConsole({})
-      .some((entry) => {
-        return entry.text.includes('claude-code-browser-bridge/observer');
-      });
-    expect(someResult).toBe(false);
+    const logged = readConsole({ limit: 500 });
+    expect(logged).toEqual(before);
   });
 
   it('ignores a kind it does not know', () => {
@@ -313,6 +318,36 @@ describe('the page bridge', () => {
 });
 
 describe('in-flight accounting', () => {
+  it('has been quiet since the last request ended, not since one before it', () => {
+    vi.useFakeTimers({
+      now: 1000,
+      toFake: ['Date'],
+    });
+
+    const end: PageEvent = {
+      entry: null,
+      kind: 'request-end',
+    };
+
+    fromPage({ kind: 'request-start' });
+    fromPage({ kind: 'request-start' });
+    fromPage(end);
+    vi.setSystemTime(2000);
+    fromPage(end);
+
+    const quiet = quietSince();
+    expect(quiet).toBe(2000);
+
+    fromPage({ kind: 'request-start' });
+    fromPage({ kind: 'request-start' });
+    vi.setSystemTime(3000);
+    fromPage(end);
+
+    const stillQuiet = quietSince();
+    expect(stillQuiet).toBe(2000);
+    fromPage(end);
+  });
+
   it('counts a request from start to end', () => {
     fromPage({ kind: 'request-start' });
     const inFlight = inFlightCount();
@@ -382,6 +417,21 @@ describe('in-flight accounting', () => {
 });
 
 describe('resource timings', () => {
+  it('asks for the ones from before it was listening too', () => {
+    expect(observed).toEqual({
+      buffered: true,
+      type: 'resource',
+    });
+  });
+
+  it('lists nothing but resources', () => {
+    const page = resource('https://example.test/the-page', 'navigation');
+    flush([Object.assign(page, { entryType: 'navigation' })]);
+
+    const network = readNetwork({ urlPattern: 'the-page' });
+    expect(network).toEqual([]);
+  });
+
   it('records what the page loaded, in epoch time, with no method or status', () => {
     flush([resource('https://example.test/logo.png', 'img')]);
 
@@ -432,7 +482,12 @@ describe('page errors, which do reach the content script', () => {
     const eventValue = new Event('unhandledrejection');
     window.dispatchEvent(Object.assign(eventValue, { reason: 'a-reason' }));
 
-    expect(readConsole({ pattern: 'a-reason' })[0]?.text).toBe('Unhandled rejection: a-reason');
+    const logged = readConsole({ pattern: 'a-reason' });
+
+    expect(logged).toMatchObject([{
+      level: 'error',
+      text: 'Unhandled rejection: a-reason',
+    }]);
   });
 });
 

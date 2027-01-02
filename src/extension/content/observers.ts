@@ -222,13 +222,7 @@ export const installObservers = (): void => {
 };
 
 // Compiled once per call rather than once per entry, and a bad pattern is the caller's mistake.
-const matcher = (pattern: string | undefined): ((text: string) => boolean) => {
-  if (pattern === undefined) {
-    return () => {
-      return true;
-    };
-  }
-
+const matcher = (pattern = ''): ((text: string) => boolean) => {
   let expression: RegExp;
 
   try {

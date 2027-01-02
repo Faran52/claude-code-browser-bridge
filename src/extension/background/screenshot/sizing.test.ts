@@ -37,6 +37,20 @@ describe('fit', () => {
     expect(fitted).toEqual([784, 1568]);
   });
 
+  it('shrinks a sliver that is over the pixel cap on its long edge alone', () => {
+    const upright = fit(28, 2000);
+    expect(upright).toEqual([22, 1568]);
+    const lying = fit(2000, 28);
+    expect(lying).toEqual([1568, 22]);
+  });
+
+  it('gives a tall image the same size as the wide one it is on its side', () => {
+    const upright = fit(703, 1569);
+    expect(upright).toEqual([703, 1568]);
+    const lying = fit(1569, 703);
+    expect(lying).toEqual([1568, 703]);
+  });
+
   it('keeps the aspect ratio within a pixel', () => {
     const [width, height] = fit(3000, 2000);
     const absResult = Math.abs(width / height - 1.5);

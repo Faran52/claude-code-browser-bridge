@@ -12,21 +12,21 @@ const tokensFor = (width: number, height: number): number => {
   return tiles(width) * tiles(height);
 };
 
-const withinBudget = (width: number, height: number): boolean => {
-  return width <= MAX_TARGET_PX && height <= MAX_TARGET_PX && tokensFor(width, height) <= MAX_TARGET_TOKENS;
+const withinBudget = (longEdge: number, shortEdge: number): boolean => {
+  return longEdge <= MAX_TARGET_PX && tokensFor(longEdge, shortEdge) <= MAX_TARGET_TOKENS;
 };
 
 // Largest size within both bounds, keeping the ratio. Never upscales.
 export const fit = (width: number, height: number): [number, number] => {
-  if (withinBudget(width, height)) {
-    const items: [number, number] = [width, height];
-    return items;
-  }
-
   // Search along the long edge, so the ratio drives the short one rather than the other way round.
   if (height > width) {
     const [fittedHeight, fittedWidth] = fit(height, width);
     const items: [number, number] = [fittedWidth, fittedHeight];
+    return items;
+  }
+
+  if (withinBudget(width, height)) {
+    const items: [number, number] = [width, height];
     return items;
   }
 

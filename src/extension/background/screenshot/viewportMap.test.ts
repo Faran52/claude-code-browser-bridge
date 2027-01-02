@@ -127,27 +127,72 @@ describe('the stored mapping', () => {
     expect(recalled).toBeUndefined();
   });
 
-  it('tolerates an entry that is not an object', async () => {
+  it('is kept under a name the next version can find', async () => {
     const controls = installBrowserFake();
-    controls.session.set('viewportMaps', ['nonsense']);
-    const recalled = await recall(1);
-    expect(recalled).toBeUndefined();
+    await rememberViewport(1, map);
+    const stored = controls.session.get('viewportMaps');
+
+    expect(stored).toEqual([{
+      map,
+      tabId: 1,
+    }]);
   });
 
-  it('tolerates an entry whose map is missing or the wrong shape', async () => {
-    const controls = installBrowserFake();
+  it('is replaced by the next capture of the same tab', async () => {
+    await rememberViewport(1, map);
 
-    controls.session.set('viewportMaps', [{
-      map: null,
-      tabId: 1,
-    }, {
-      map: { viewportWidth: 800 },
-      tabId: 2,
-    }]);
+    await rememberViewport(1, {
+      ...map,
+      screenshotWidth: 360,
+    });
 
     const recalled = await recall(1);
-    expect(recalled).toBeUndefined();
-    const nextRecalled = await recall(2);
-    expect(nextRecalled).toBeUndefined();
+    expect(recalled?.screenshotWidth).toBe(360);
+  });
+
+  it('trusts nothing in a store that holds one bad entry', async () => {
+    const controls = installBrowserFake();
+    const good = {
+      map,
+      tabId: 1,
+    };
+    const bad = [
+      null,
+      'nonsense',
+      { map },
+      {
+        map,
+        tabId: '2',
+      },
+      {
+        map: null,
+        tabId: 2,
+      },
+      {
+        map: 'nonsense',
+        tabId: 2,
+      },
+      {
+        map: { viewportWidth: 800 },
+        tabId: 2,
+      },
+      {
+        map: {
+          ...map,
+          viewportWidth: '800',
+        },
+        tabId: 2,
+      },
+    ];
+
+    for (const entry of bad) {
+      controls.session.set('viewportMaps', [good, entry]);
+      const recalled = await recall(1);
+      expect(recalled).toBeUndefined();
+    }
+
+    controls.session.set('viewportMaps', [good]);
+    const trusted = await recall(1);
+    expect(trusted).toEqual(map);
   });
 });

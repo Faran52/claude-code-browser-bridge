@@ -67,6 +67,10 @@ interface ViewFilter {
   type?: string;
 }
 
+interface ScriptFilter extends JsonObject {
+  ids?: string[] | undefined;
+}
+
 interface OriginList extends JsonObject {
   origins: string[];
 }
@@ -340,8 +344,11 @@ export const installBrowserFake = (): Controls => {
     },
 
     scripting: {
-      getRegisteredContentScripts: asyncFake(() => {
-        return controls.contentScripts;
+      getRegisteredContentScripts: asyncFake(({ ids }: ScriptFilter) => {
+        return controls.contentScripts
+          .filter(({ id }) => {
+            return ids === undefined || ids.includes(id);
+          });
       }),
       registerContentScripts: vi.fn(async (scripts: browser.scripting.RegisteredContentScript[]) => {
         controls.contentScripts.push(...scripts);

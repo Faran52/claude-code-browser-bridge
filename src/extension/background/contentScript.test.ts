@@ -29,11 +29,28 @@ describe('registerContentScript', () => {
     await registerContentScript();
     await registerContentScript();
 
-    expect(browserFake.contentScripts).toHaveLength(1);
-
-    expect(browserFake.contentScripts[0]).toMatchObject({
+    expect(browserFake.contentScripts).toEqual([{
       allFrames: true,
+      id: 'content',
       js: ['content.js'],
+      matches: ['<all_urls>'],
+      runAt: 'document_idle',
+    }]);
+  });
+
+  it('is not put off by another script that is already registered', async () => {
+    browserFake.contentScripts.push({
+      id: 'other',
+      js: ['other.js'],
     });
+
+    await registerContentScript();
+
+    const ids = browserFake.contentScripts
+      .map(({ id }) => {
+        return id;
+      });
+
+    expect(ids).toEqual(['other', 'content']);
   });
 });
