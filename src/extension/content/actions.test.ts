@@ -19,6 +19,9 @@ import {
   modifierFlags,
   place,
 } from './actions';
+import { pointAt, ripple } from './indicator';
+
+vi.mock('./indicator', { spy: true });
 
 const render = (html: string): void => {
   document.body.innerHTML = html;
@@ -67,8 +70,68 @@ const record = (element: Element, names: string[]): string[] => {
   return seen;
 };
 
+const POINTER_EVENTS = [
+  'pointerover',
+  'pointerenter',
+  'pointermove',
+  'pointerdown',
+  'pointerup',
+];
+
+const MOUSE_EVENTS = [
+  'mouseover',
+  'mouseenter',
+  'mousemove',
+  'mousedown',
+  'mouseup',
+  'click',
+  'contextmenu',
+  'dblclick',
+];
+
+const trace = (element: Element): string[] => {
+  const seen: string[] = [];
+
+  const note = (event: Event): void => {
+    if (!(event instanceof MouseEvent)) {
+      return;
+    }
+
+    const at = `${String(event.clientX)},${String(event.clientY)}`;
+    const press = `button ${String(event.button)} detail ${String(event.detail)}`;
+    const source = event instanceof PointerEvent ? `pointer ${event.pointerType}` : 'mouse';
+    const reach = event.bubbles ? 'bubbles' : 'stays';
+    const say = event.cancelable ? 'cancelable' : 'final';
+    seen.push(`${event.type} ${at} ${press} ${source} ${reach} ${say}`);
+  };
+
+  const names = [...POINTER_EVENTS, ...MOUSE_EVENTS];
+
+  for (const name of names) {
+    element.addEventListener(name, note);
+  }
+
+  return seen;
+};
+
+const clock = (element: Element, names: string[]): string[] => {
+  const started = Date.now();
+  const seen: string[] = [];
+
+  for (const name of names) {
+    element
+      .addEventListener(name, () => {
+        const elapsed = Date.now() - started;
+        seen.push(`${name} ${String(elapsed)}`);
+      });
+  }
+
+  return seen;
+};
+
 beforeEach(() => {
   resetRefs();
+  vi.clearAllMocks();
 
   Element.prototype.getBoundingClientRect = function rect(this: Element): DOMRect {
     const style = this.ownerDocument.defaultView?.getComputedStyle(this);
@@ -103,6 +166,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const ARRIVAL = [
+  'pointerover 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+  'pointerenter 30,50 button 0 detail 0 pointer mouse stays cancelable',
+  'mouseover 30,50 button 0 detail 0 mouse bubbles cancelable',
+  'mouseenter 30,50 button 0 detail 0 mouse stays cancelable',
+  'pointermove 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+  'mousemove 30,50 button 0 detail 0 mouse bubbles cancelable',
+];
+
 describe('modifierFlags', () => {
   it('parses Chrome\'s "+"-joined spelling', () => {
     const modifierFlagsResult = modifierFlags('ctrl+shift');
@@ -116,11 +188,14 @@ describe('modifierFlags', () => {
     expect(cmdModifierFlagsResult).toEqual({ metaKey: true });
     const altModifierFlagsResult = modifierFlags('Alt');
     expect(altModifierFlagsResult).toEqual({ altKey: true });
+    const controlFlags = modifierFlags('control');
+    expect(controlFlags).toEqual({ ctrlKey: true });
   });
 
   it('treats every name for the platform key as the same key', () => {
     const items = [
       'meta',
+      'cmd',
       'command',
       'win',
       'windows',
@@ -130,6 +205,15 @@ describe('modifierFlags', () => {
       const modifierFlagsResult = modifierFlags(name);
       expect(modifierFlagsResult).toEqual({ metaKey: true });
     }
+  });
+
+  it('allows spaces around the plus', () => {
+    const flags = modifierFlags('ctrl + shift');
+
+    expect(flags).toEqual({
+      ctrlKey: true,
+      shiftKey: true,
+    });
   });
 
   it('ignores nonsense and an absent value', () => {
@@ -175,10 +259,105 @@ describe('place', () => {
   it('refuses to guess with neither', async () => {
     const placement = place({});
     await expect(placement).rejects.toThrow(CommandFailure);
+
+    await expect(placement).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      message: 'Either ref or coordinate parameter is required for this action.',
+    });
+  });
+
+  it('brings a ref to the middle of the screen at once, so its centre is where the click lands', async () => {
+    render('<button>Save</button>');
+    const button = present(document.querySelector('button'));
+    const scroll = vi.fn();
+    button.scrollIntoView = scroll;
+
+    await place({ ref: refOf('button') });
+
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({
+      behavior: 'instant',
+      block: 'center',
+      inline: 'center',
+    });
   });
 });
 
 describe('click', () => {
+  it('sends a page everything a real double click does', async () => {
+    render('<button>Save</button>');
+    const button = present(document.querySelector('button'));
+    boxAt(button, 20, 40);
+    const seen = trace(button);
+
+    await click({
+      clickCount: 2,
+      ref: refOf('button'),
+    });
+
+    expect(seen).toEqual([
+      ...ARRIVAL,
+      'pointerdown 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousedown 30,50 button 0 detail 1 mouse bubbles cancelable',
+      'pointerup 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mouseup 30,50 button 0 detail 1 mouse bubbles cancelable',
+      'click 30,50 button 0 detail 1 mouse bubbles cancelable',
+      'pointerdown 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousedown 30,50 button 0 detail 2 mouse bubbles cancelable',
+      'pointerup 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mouseup 30,50 button 0 detail 2 mouse bubbles cancelable',
+      'click 30,50 button 0 detail 2 mouse bubbles cancelable',
+      'dblclick 30,50 button 0 detail 2 mouse bubbles cancelable',
+    ]);
+
+    expect(ripple).toHaveBeenCalledExactlyOnceWith(30, 50);
+  });
+
+  it('holds each press and rests between two, but waits for nobody in a hidden tab', async () => {
+    vi.useFakeTimers();
+    render('<button>Save</button>');
+    const button = present(document.querySelector('button'));
+    const seen = clock(button, ['mousedown', 'mouseup']);
+    const started = Date.now();
+
+    let finished = 0;
+
+    const run = async (): Promise<void> => {
+      await click({
+        clickCount: 2,
+        ref: refOf('button'),
+      });
+
+      finished = Date.now() - started;
+    };
+
+    const pending = run();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(seen).toEqual([
+      'mousedown 0',
+      'mouseup 12',
+      'mousedown 112',
+      'mouseup 124',
+    ]);
+
+    await pending;
+    expect(finished).toBe(124);
+  });
+
+  it('never turns two right clicks into a double click', async () => {
+    render('<button>Save</button>');
+    const button = present(document.querySelector('button'));
+    const seen = record(button, ['contextmenu', 'dblclick']);
+
+    await click({
+      button: 'right',
+      clickCount: 2,
+      ref: refOf('button'),
+    });
+
+    expect(seen).toEqual(['contextmenu', 'contextmenu']);
+  });
+
   it('fires the full pointer and mouse sequence', async () => {
     render('<button>Save</button>');
     const button = present(document.querySelector('button'));
@@ -321,7 +500,11 @@ describe('click', () => {
   it('refuses a ref whose element is not visible', async () => {
     render('<button style="display:none">Hidden</button>');
     const clickResult = click({ ref: refOf('button') });
-    await expect(clickResult).rejects.toThrow('not visible');
+
+    await expect(clickResult).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'Element is present but not visible.',
+    });
   });
 
   it('does not apply the visibility check to a coordinate, which came from a picture', async () => {
@@ -356,6 +539,23 @@ describe('click', () => {
 });
 
 describe('hover', () => {
+  it('sends a page everything a real arrival does, and says where it went', async () => {
+    render('<div id="menu">Menu</div>');
+    const menu = present(document.querySelector('#menu'));
+    boxAt(menu, 20, 40);
+    const seen = trace(menu);
+
+    const result = await hover({ ref: refOf('#menu') });
+
+    expect(seen).toEqual(ARRIVAL);
+
+    expect(result).toEqual({
+      hovered: true,
+      x: 30,
+      y: 50,
+    });
+  });
+
   it('moves the pointer over an element without pressing', async () => {
     render('<div id="menu">Menu</div>');
     const menu = present(document.querySelector('#menu'));
@@ -397,6 +597,58 @@ describe('hover', () => {
 });
 
 describe('drag', () => {
+  it('sends a page everything a real drag does, along both axes', async () => {
+    render('<div id="handle">Handle</div>');
+    const handle = present(document.querySelector('#handle'));
+    placeAt(new Map([['10,20', handle], ['60,120', handle]]));
+    const seen = trace(handle);
+
+    const result = await drag([10, 20], [60, 120]);
+
+    expect(seen).toEqual([
+      'mousemove 10,20 button 0 detail 0 mouse bubbles cancelable',
+      'pointerdown 10,20 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousedown 10,20 button 0 detail 0 mouse bubbles cancelable',
+      'pointermove 20,40 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousemove 20,40 button 0 detail 0 mouse bubbles cancelable',
+      'pointermove 30,60 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousemove 30,60 button 0 detail 0 mouse bubbles cancelable',
+      'pointermove 40,80 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousemove 40,80 button 0 detail 0 mouse bubbles cancelable',
+      'pointermove 50,100 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousemove 50,100 button 0 detail 0 mouse bubbles cancelable',
+      'pointermove 60,120 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousemove 60,120 button 0 detail 0 mouse bubbles cancelable',
+      'pointerup 60,120 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mouseup 60,120 button 0 detail 0 mouse bubbles cancelable',
+    ]);
+
+    expect(result).toEqual({ dragged: true });
+  });
+
+  it('shows the pointer at the start, then travelling to the end', async () => {
+    render('<div id="handle">Handle</div>');
+    const handle = present(document.querySelector('#handle'));
+    placeAt(new Map([['10,20', handle], ['60,120', handle]]));
+
+    await drag([10, 20], [60, 120]);
+
+    expect(vi.mocked(pointAt).mock.calls).toEqual([
+      [
+        {
+          x: 10,
+          y: 20,
+        },
+      ],
+      [
+        {
+          x: 60,
+          y: 120,
+        },
+      ],
+    ]);
+  });
+
   it('interpolates moves between press and release', async () => {
     render('<div id="handle">Handle</div>');
     const handle = present(document.querySelector('#handle'));
@@ -475,6 +727,34 @@ describe('what a real press does besides clicking', () => {
     caretAt.mockReturnValueOnce(null);
     await click({ ref: refOf('b') });
     expect(selection?.anchorOffset).toBe(2);
+  });
+
+  it('still clicks in an editor whose frame has no selection to move', async () => {
+    render('<div id="editor" contenteditable="true">text</div>');
+    const editor = present(document.querySelector<HTMLElement>('#editor'));
+    Object.defineProperty(editor, 'isContentEditable', { value: true });
+
+    const caretAt = vi.fn();
+
+    caretAt.mockReturnValue({
+      offset: 0,
+      offsetNode: editor,
+    });
+
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: caretAt,
+    });
+
+    const selection = vi.spyOn(window, 'getSelection');
+    const nothing = null;
+    selection.mockReturnValue(nothing);
+
+    const result = click({ ref: refOf('#editor') });
+
+    await expect(result).resolves.toMatchObject({ clicked: true });
+    expect(selection).toHaveBeenCalled();
+    selection.mockRestore();
   });
 
   it('fires dblclick once, on the second click', async () => {

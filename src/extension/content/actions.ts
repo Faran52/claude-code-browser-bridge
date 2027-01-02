@@ -106,7 +106,11 @@ const MODIFIER_FLAGS: Record<string, ModifierFlag> = {
 export const modifierFlags = (modifiers: string | undefined): Partial<Record<ModifierFlag, boolean>> => {
   const flags: Partial<Record<ModifierFlag, boolean>> = {};
 
-  for (const part of (modifiers ?? '')
+  if (modifiers === undefined) {
+    return flags;
+  }
+
+  for (const part of modifiers
     .toLowerCase()
     .split('+')) {
     const flag = MODIFIER_FLAGS[part.trim()];
