@@ -1,6 +1,6 @@
 name: audit
 
-# Breaks the code on purpose and lists every break no test notices. Hours long, so it runs by hand only.
+# Breaks the code on purpose and lists every break no test notices. Runs by hand only.
 
 on:
   workflow_dispatch:
@@ -14,8 +14,15 @@ concurrency:
 
 jobs:
   mutants:
+    name: mutants, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      STRYKER_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
 
@@ -40,7 +47,7 @@ jobs:
           ' reports/mutation/mutation.json > unkilled.txt
           count=$(wc -l < unkilled.txt)
           {
-            echo "### $count not killed"
+            echo "### Shard $STRYKER_SHARD: $count not killed"
             echo '```'
             head --lines 2000 unkilled.txt
             echo '```'
@@ -51,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: '!cancelled()'
         with:
-          name: audit
+          name: audit-${{ matrix.shard }}
           path: |
             unkilled.txt
             reports/mutation/mutation.json
