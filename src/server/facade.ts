@@ -56,8 +56,6 @@ type Images = ReturnType<typeof createImageStore>;
 
 const MS_PER_SECOND = 1000;
 
-const MAX_WAIT_SECONDS = 10;
-
 const sleep = (ms: number): Promise<void> => {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -238,14 +236,14 @@ const batch = async (args: ToolArgs<'browser_batch'>, run: Run): Promise<Result[
     }
 
     const results = await run(action.name, action.input);
-    collected.push(...results);
 
     // Stops on the first error, so a batch never carries on acting against a page it misread.
-    if (results
-      .some((result) => {
-        return !result.ok;
-      })) {
-      return collected;
+    for (const result of results) {
+      collected.push(result);
+
+      if (!result.ok) {
+        return collected;
+      }
     }
   }
 
@@ -299,7 +297,7 @@ const computer = async (args: ToolArgs<'computer'>, images: Images, submit: Subm
   if (args.action === 'wait') {
     const duration = args.duration ?? 0;
 
-    if (duration <= 0 || duration > MAX_WAIT_SECONDS) {
+    if (duration <= 0) {
       const results: Result[] = [fail('wait', 'INVALID_ARGS', 'Duration parameter is required and must be positive')];
       return results;
     }
@@ -315,7 +313,7 @@ const computer = async (args: ToolArgs<'computer'>, images: Images, submit: Subm
 
   const result = await submit('computer', args);
 
-  if (result.ok && (args.action === 'screenshot' || args.action === 'zoom')) {
+  if (args.action === 'screenshot' || args.action === 'zoom') {
     const results: Result[] = [images.remember(result, args.save_to_disk === true)];
     return results;
   }

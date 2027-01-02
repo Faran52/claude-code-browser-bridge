@@ -28,10 +28,6 @@ interface ImageKind {
 const CAPACITY = 10;
 const OWNER_CHARS = 8;
 
-const partsOf = (data: JsonValue): Part[] => {
-  return Array.isArray(data) ? data.filter(isPart) : [];
-};
-
 const imageOf = (parts: Part[]): Part & ImageKind | undefined => {
   return parts
     .find((part): part is Part & ImageKind => {
@@ -64,11 +60,13 @@ export const createImageStore = () => {
 
   // Files a capture and names its id, and its path when asked, in the text beside the image.
   const remember = (result: Result, saveToDisk: boolean): Result => {
-    if (!result.ok) {
+    const { data } = result;
+
+    if (!Array.isArray(data)) {
       return result;
     }
 
-    const found = partsOf(result.data);
+    const found = data.filter(isPart);
     const image = imageOf(found);
 
     if (image === undefined) {
@@ -167,17 +165,14 @@ export const gifFile = (data: JsonValue, filename: string | undefined): UploadFi
 
 // A path the model can read beats the download tray, and avoids the downloads permission.
 export const writeGif = (result: Result, filename: string | undefined): Result => {
-  if (!result.ok) {
-    return result;
-  }
-
-  const encoded = fieldOf(result.data, 'base64');
+  const data = result.data ?? null;
+  const encoded = fieldOf(data, 'base64');
 
   if (typeof encoded !== 'string') {
     return result;
   }
 
-  const frames = fieldOf(result.data, 'frames');
+  const frames = fieldOf(data, 'frames');
   const count = typeof frames === 'number' ? frames : 0;
   const directory = outputDir();
   const gifName = gifNameFor(filename);

@@ -31,18 +31,23 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 const real = (path: string): string | undefined => {
+  let resolved: string | undefined;
+
   try {
-    return realpathSync(path);
+    resolved = realpathSync(path);
   }
   catch {
-    return undefined;
+    // A path that leads nowhere stays undefined, and each caller says what that means.
   }
+
+  return resolved;
 };
 
 // The session's working directory, plus whatever the user explicitly opened up.
 const allowedRoots = (): string[] => {
   const configured = process.env.BROWSER_BRIDGE_UPLOAD_ROOT;
-  const matches: string[] = [process.cwd(), ...configured === undefined || configured === '' ? [] : [configured]]
+  const wanted = configured ? [process.cwd(), configured] : [process.cwd()];
+  const matches: string[] = wanted
     .map(real)
     .filter((root): root is string => {
       return root !== undefined;

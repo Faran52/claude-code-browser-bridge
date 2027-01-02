@@ -1,8 +1,10 @@
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -76,9 +78,55 @@ describe('readFiles', () => {
   });
 
   it('names the type by extension, falling back to octet-stream', () => {
-    expect(readFiles([write(root, 'a.png')])[0]?.mimeType).toBe('image/png');
-    expect(readFiles([write(root, 'a.pdf')])[0]?.mimeType).toBe('application/pdf');
-    expect(readFiles([write(root, 'a.weird')])[0]?.mimeType).toBe('application/octet-stream');
+    const types = [
+      ['a.csv', 'text/csv'],
+      ['a.gif', 'image/gif'],
+      ['a.htm', 'text/html'],
+      ['a.html', 'text/html'],
+      ['a.jpeg', 'image/jpeg'],
+      ['a.jpg', 'image/jpeg'],
+      ['a.json', 'application/json'],
+      ['a.md', 'text/markdown'],
+      ['a.pdf', 'application/pdf'],
+      ['a.PNG', 'image/png'],
+      ['a.svg', 'image/svg+xml'],
+      ['a.txt', 'text/plain'],
+      ['a.webp', 'image/webp'],
+      ['a.weird', 'application/octet-stream'],
+    ] as const;
+
+    for (const [name, mimeType] of types) {
+      const path = write(root, name);
+      expect(readFiles([path])[0]?.mimeType).toBe(mimeType);
+    }
+  });
+
+  it('refuses a folder whose name merely starts like an allowed one', () => {
+    const sibling = `${root}-evil`;
+    mkdirSync(sibling);
+
+    try {
+      const path = write(sibling, 'secret.txt');
+
+      expect(() => {
+        return readFiles([path]);
+      }).toThrow('resolves outside the allowed directories');
+    }
+    finally {
+      rmSync(sibling, { recursive: true });
+    }
+  });
+
+  it('knows the allowed directory itself, and says it is not a file', () => {
+    expect(() => {
+      return readFiles([root]);
+    }).toThrow('Not a file');
+  });
+
+  it('takes files that fill the cap exactly', () => {
+    const path = write(root, 'full.bin');
+    truncateSync(path, 10 * 1024 * 1024);
+    expect(readFiles([path])[0]?.name).toBe('full.bin');
   });
 
   it('reads a file under a directory the user opened up explicitly', () => {
@@ -139,10 +187,30 @@ describe('readFiles', () => {
 
   it('names the allowed directories in its refusal, so the fix is obvious', () => {
     const path = write(outside, 'secret.txt');
+    const allowed = realpathSync(root);
+    const refusal = new Error(
+      `Refusing to upload ${path}: it resolves outside the allowed directories `
+      + `(${allowed}). Set BROWSER_BRIDGE_UPLOAD_ROOT to widen this.`,
+    );
+
+    const missing = join(outside, 'not-there');
+    const settings = ['', missing];
+
+    for (const setting of settings) {
+      process.env.BROWSER_BRIDGE_UPLOAD_ROOT = setting;
+
+      expect(() => {
+        return readFiles([path]);
+      }).toThrow(refusal);
+    }
+
+    const opened = join(allowed, 'opened');
+    mkdirSync(opened);
+    process.env.BROWSER_BRIDGE_UPLOAD_ROOT = opened;
 
     expect(() => {
       return readFiles([path]);
-    }).toThrow('BROWSER_BRIDGE_UPLOAD_ROOT');
+    }).toThrow(`(${allowed}, ${opened})`);
   });
 
   it('ignores an upload root that does not exist rather than failing every upload', () => {

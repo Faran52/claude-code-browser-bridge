@@ -1,4 +1,9 @@
-import { readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -75,6 +80,20 @@ describe('remember', () => {
     });
   });
 
+  it('hands back only content the model can be shown', () => {
+    const result = remember({
+      data: [5, {
+        base64: PNG,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+      }],
+      id: 'c1',
+      ok: true,
+    }, false);
+
+    expect(result.data).toHaveLength(1);
+  });
+
   it('numbers each capture in turn', () => {
     remember(shot(), false);
     const second = remember(shot(), false);
@@ -99,6 +118,19 @@ describe('remember', () => {
   it('passes a result carrying no image straight through', () => {
     const plain: Result = {
       data: { output: 'Clicked' },
+      id: 'c1',
+      ok: true,
+    };
+    const rememberResult = remember(plain, false);
+    expect(rememberResult).toBe(plain);
+  });
+
+  it('passes a result of text alone straight through', () => {
+    const plain: Result = {
+      data: [{
+        kind: 'text',
+        text: 'No picture',
+      }],
       id: 'c1',
       ok: true,
     };
@@ -139,6 +171,47 @@ describe('remember', () => {
   });
 });
 
+describe('a saved file', () => {
+  const PRIVATE = 0o600;
+
+  const modeOf = (path: string): number => {
+    return statSync(path).mode & 0o777;
+  };
+
+  it('is readable by its owner alone', () => {
+    const result = remember(shot(), true);
+    const text = JSON.stringify(result);
+    const path = /Saved to (\S+\.jpg)/.exec(text)?.[1] ?? '';
+    const shotMode = modeOf(path);
+    expect(shotMode).toBe(PRIVATE);
+
+    writeGif({
+      data: { base64: PNG },
+      id: 'g1',
+      ok: true,
+    }, 'mode.gif');
+
+    const gifPath = join(screenshotDir, 'mode.gif');
+    const gifMode = modeOf(gifPath);
+    expect(gifMode).toBe(PRIVATE);
+  });
+
+  it('is named after the picture, its id first', () => {
+    const result = remember(shot(), true);
+    const [caption] = result.ok && Array.isArray(result.data) ? result.data : [];
+    const text = fieldOf(caption ?? null, 'text');
+    expect(text).toMatch(/^Screenshot 800x600\. Screenshot id: ss_1\. Saved to \S+\.jpg$/);
+  });
+
+  it('is not written unless asked for', () => {
+    const result = remember(shot(), false);
+    const json = JSON.stringify(result);
+    expect(json).not.toContain('Saved to');
+    const isWritten = existsSync(screenshotDir);
+    expect(isWritten).toBe(false);
+  });
+});
+
 describe('resolve', () => {
   it('finds a capture by the id it was given', () => {
     remember(shot(), false);
@@ -167,6 +240,20 @@ describe('resolve', () => {
     expect(() => {
       return resolve('ss_404', undefined);
     }).toThrow('Take a screenshot first');
+  });
+
+  it('keeps the last ten captures', () => {
+    for (let i = 0; i < 10; i += 1) {
+      remember(shot(), false);
+    }
+
+    expect(resolve('ss_1', undefined).base64).toBe(PNG);
+    remember(shot(), false);
+    expect(resolve('ss_2', undefined).base64).toBe(PNG);
+
+    expect(() => {
+      return resolve('ss_1', undefined);
+    }).toThrow('No stored image');
   });
 
   it('forgets the oldest once past its capacity', () => {
