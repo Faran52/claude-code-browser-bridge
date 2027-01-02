@@ -32,10 +32,15 @@ const release = (element: Element, base: MouseEventInit): void => {
     pointerType: 'mouse',
   }));
 
-  landing.dispatchEvent(new MouseEvent('mouseup', base));
+  const counted = {
+    ...base,
+    detail: 1,
+  };
+
+  landing.dispatchEvent(new MouseEvent('mouseup', counted));
 
   if (isAttached) {
-    element.dispatchEvent(new MouseEvent('click', base));
+    element.dispatchEvent(new MouseEvent('click', counted));
   }
 };
 
@@ -58,7 +63,6 @@ export const pressAndHold = async (args: HoldArgs): Promise<Held> => {
     cancelable: true,
     clientX: x,
     clientY: y,
-    detail: 1,
   };
   const pressed = {
     ...base,
@@ -73,7 +77,11 @@ export const pressAndHold = async (args: HoldArgs): Promise<Held> => {
     pointerType: 'mouse',
   }));
 
-  element.dispatchEvent(new MouseEvent('mousedown', pressed));
+  element.dispatchEvent(new MouseEvent('mousedown', {
+    ...pressed,
+    detail: 1,
+  }));
+
   focus(element);
 
   await pause(args.seconds * MS_PER_SECOND);

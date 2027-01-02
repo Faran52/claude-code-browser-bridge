@@ -20,6 +20,7 @@ import {
   place,
 } from './actions';
 import { pointAt, ripple } from './indicator';
+import { pressAndHold } from './pressAndHold';
 
 vi.mock('./indicator', { spy: true });
 
@@ -535,6 +536,67 @@ describe('click', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await pending;
     expect(seen).toEqual(['mousemove', 'click']);
+  });
+});
+
+describe('pressAndHold', () => {
+  it('sends a page everything a real long press does, the button down until it lets go', async () => {
+    render('<button>Hold</button>');
+    const button = present(document.querySelector('button'));
+    boxAt(button, 20, 40);
+    const seen = trace(button);
+    const down: string[] = [];
+
+    const names = [
+      'pointerdown',
+      'mousedown',
+      'pointerup',
+      'mouseup',
+    ];
+
+    for (const name of names) {
+      button
+        .addEventListener(name, (event) => {
+          const buttons = event instanceof MouseEvent ? event.buttons : -1;
+          down.push(`${name} ${String(buttons)}`);
+        });
+    }
+
+    await pressAndHold({
+      seconds: 0.01,
+      target: refOf('button'),
+    });
+
+    expect(seen).toEqual([
+      ...ARRIVAL,
+      'pointerdown 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mousedown 30,50 button 0 detail 1 mouse bubbles cancelable',
+      'pointerup 30,50 button 0 detail 0 pointer mouse bubbles cancelable',
+      'mouseup 30,50 button 0 detail 1 mouse bubbles cancelable',
+      'click 30,50 button 0 detail 1 mouse bubbles cancelable',
+    ]);
+
+    expect(down).toEqual([
+      'pointerdown 1',
+      'mousedown 1',
+      'pointerup 0',
+      'mouseup 0',
+    ]);
+
+    expect(document.activeElement).toBe(button);
+    expect(ripple).toHaveBeenCalledExactlyOnceWith(30, 50);
+  });
+
+  it('refuses an element that is not visible', async () => {
+    render('<button style="visibility:hidden">Hold</button>');
+
+    const pending = pressAndHold({
+      seconds: 0.01,
+      target: refOf('button'),
+    });
+
+    await expect(pending).rejects
+      .toThrow(new CommandFailure('NOT_FOUND', 'Element is present but not visible.'));
   });
 });
 
