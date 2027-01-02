@@ -12,7 +12,7 @@ export const MAX_MESSAGE_BYTES = 1_048_576;
 const HEADER_BYTES = 4;
 
 export const encode = (value: JsonValue): Buffer => {
-  const body = Buffer.from(JSON.stringify(value), 'utf8');
+  const body = Buffer.from(JSON.stringify(value));
   const header = Buffer.alloc(HEADER_BYTES);
   header.writeUInt32LE(body.length, 0);
   return Buffer.concat([header, body]);

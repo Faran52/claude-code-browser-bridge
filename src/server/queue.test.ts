@@ -49,9 +49,23 @@ describe('CommandQueue', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.command.tool).toBe('browser_snapshot');
     expect(seen[0]?.command.sessionId).toBe('session-1');
+    const waiting = vi.getTimerCount();
+    expect(waiting).toBe(1);
 
     queue.settle(ok(present(seen[0]).command.id, { snapshot: '- document' }));
     await expect(pending).resolves.toMatchObject({ ok: true });
+    const left = vi.getTimerCount();
+    expect(left).toBe(0);
+  });
+
+  it('tells the browser when the caller stops waiting', () => {
+    const queue = new CommandQueue();
+    const seen = collect(queue);
+    const now = Date.now();
+
+    void queue.submit('session-1', 'browser_tabs', {}, 1000);
+
+    expect(present(seen[0]).command.expiresAt).toBe(now + 1000);
   });
 
   it('fails with EXTENSION_UNREACHABLE when nothing is attached', async () => {
@@ -61,7 +75,10 @@ describe('CommandQueue', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await expect(pending).resolves.toMatchObject({
-      error: { code: 'EXTENSION_UNREACHABLE' },
+      error: {
+        code: 'EXTENSION_UNREACHABLE',
+        message: 'No extension is connected. Is Firefox open with it loaded?',
+      },
       ok: false,
     });
   });
@@ -74,7 +91,10 @@ describe('CommandQueue', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await expect(pending).resolves.toMatchObject({
-      error: { code: 'TIMEOUT' },
+      error: {
+        code: 'TIMEOUT',
+        message: 'browser_tabs did not answer within 1000ms.',
+      },
       ok: false,
     });
   });
@@ -177,10 +197,15 @@ describe('CommandQueue', () => {
     queue.drain();
 
     await expect(pending).resolves.toMatchObject({
-      error: { code: 'EXTENSION_UNREACHABLE' },
+      error: {
+        code: 'EXTENSION_UNREACHABLE',
+        message: 'Server shutting down.',
+      },
       ok: false,
     });
 
     expect(queue.depth).toBe(0);
+    const left = vi.getTimerCount();
+    expect(left).toBe(0);
   });
 });

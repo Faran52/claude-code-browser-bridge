@@ -112,7 +112,7 @@ export const getPageText = (doc: Document, maxChars = DEFAULT_MAX_CHARS): PageTe
   const boundary = text.lastIndexOf('\n', maxChars);
   const result: PageText = {
     ...base,
-    text: `${text.slice(0, boundary <= 0 ? maxChars : boundary)}\n\n`
+    text: `${text.slice(0, boundary === -1 ? maxChars : boundary)}\n\n`
       + `[output truncated at ${String(maxChars)} of ${String(text.length)} characters. `
       + 'Pass a larger max_chars to see more.]',
   };

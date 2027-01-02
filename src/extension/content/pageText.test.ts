@@ -46,6 +46,26 @@ describe('getPageText', () => {
     expect(getPageText(document).text).toBe('one two\n\nthree');
   });
 
+  it('trims each line and the whole text', () => {
+    document.body.innerHTML = '<article></article>';
+    const article = present(document.querySelector('article'));
+
+    Object.defineProperty(article, 'innerText', {
+      configurable: true,
+      value: '  first line \nsecond line\n third line  ',
+    });
+
+    expect(getPageText(document).text).toBe('first line\nsecond line\nthird line');
+  });
+
+  it('reads a page of ten characters, and returns a text of exactly the limit whole', () => {
+    document.body.innerHTML = '<article>ten chars.</article>';
+    const result = getPageText(document, 10);
+
+    expect(result.text).toBe('ten chars.');
+    expect(result.source).toBe('article');
+  });
+
   it('reports a page with nothing readable rather than returning an empty string', () => {
     document.body.innerHTML = '<article>hi</article>';
     const result = getPageText(document);
@@ -79,7 +99,11 @@ describe('getPageText', () => {
     document.body.innerHTML = `<article>${'x'.repeat(500)}</article>`;
     const result = getPageText(document, 100);
 
-    expect(result.text).toContain('[output truncated at 100 of 500 characters');
+    const shown = 'x'.repeat(100);
+
+    expect(result.text).toBe(
+      `${shown}\n\n[output truncated at 100 of 500 characters. Pass a larger max_chars to see more.]`,
+    );
   });
 });
 
@@ -87,6 +111,19 @@ describe('choosing between candidates', () => {
   it('keeps the first when a later match is shorter', () => {
     document.body.innerHTML = '<article>The long one, with plenty of words in it.</article><article>Tiny</article>';
     expect(getPageText(document).text).toContain('plenty of words');
+  });
+
+  it('keeps the first of two as long as each other', () => {
+    document.body.innerHTML = '<article>The first article.</article><article>The other article.</article>';
+    expect(getPageText(document).text).toBe('The first article.');
+  });
+
+  it('passes over a drawing that carries the name of a container', () => {
+    document.body.innerHTML = '<svg class="content"></svg><p>The words around the drawing.</p>';
+    const result = getPageText(document);
+
+    expect(result.source).toBe('body');
+    expect(result.text).toBe('The words around the drawing.');
   });
 
   it('reports an empty url for a document with no window', () => {

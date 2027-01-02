@@ -64,7 +64,9 @@ export class CommandQueue {
   // Neither a command that will not serialise nor a stream already gone may reject the caller.
   private send(command: Command): void {
     try {
-      this.emitters.at(-1)?.(command);
+      for (const emit of this.emitters.slice(-1)) {
+        emit(command);
+      }
     }
     catch {
       // The waiting entry stays, so its timeout answers the caller and a reconnect replays it.

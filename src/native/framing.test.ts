@@ -22,11 +22,11 @@ describe('encode', () => {
   });
 
   it('counts bytes rather than characters', () => {
-    const frame = encode('é');
+    const frame = encode('née');
     const uInt32LE = frame.readUInt32LE(0);
-    const json = JSON.stringify('é');
+    const json = JSON.stringify('née');
     expect(uInt32LE).toBe(Buffer.byteLength(json));
-    expect(decode(frame).messages).toEqual(['é']);
+    expect(decode(frame).messages).toEqual(['née']);
   });
 });
 
@@ -88,6 +88,15 @@ describe('decode', () => {
     expect(() => {
       return decode(header);
     }).toThrow(/exceeds the limit/);
+  });
+
+  it('waits for a message of exactly the largest size allowed', () => {
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(MAX_MESSAGE_BYTES, 0);
+
+    const { messages, rest } = decode(header);
+    expect(messages).toEqual([]);
+    expect(rest).toHaveLength(4);
   });
 
   it('returns nothing for an empty buffer', () => {

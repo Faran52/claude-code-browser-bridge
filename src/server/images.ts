@@ -16,7 +16,6 @@ import { stateDir } from './stateDir';
 
 interface Stored {
   base64: string;
-  id: string;
   mimeType: string;
 }
 
@@ -33,6 +32,10 @@ const imageOf = (parts: Part[]): Part & ImageKind | undefined => {
     .find((part): part is Part & ImageKind => {
       return part.kind === 'image';
     });
+};
+
+const idOf = (count: number): string => {
+  return `ss_${String(count)}`;
 };
 
 const extensionFor = (mimeType: string): string => {
@@ -52,7 +55,7 @@ const outputDir = (): string => {
 
 // One store per server: module-level state would leak between the tests that exercise it.
 export const createImageStore = () => {
-  const kept: Stored[] = [];
+  const kept = new Map<string, Stored>();
   let counter = 0;
 
   // Every session counts from one into the same folder, so a file also carries whose it is.
@@ -74,17 +77,14 @@ export const createImageStore = () => {
     }
 
     counter += 1;
-    const id = `ss_${String(counter)}`;
+    const id = idOf(counter);
 
-    kept.push({
+    kept.set(id, {
       base64: image.base64,
-      id,
       mimeType: image.mimeType,
     });
 
-    while (kept.length > CAPACITY) {
-      kept.shift();
-    }
+    kept.delete(idOf(counter - CAPACITY));
 
     const notes = [`Screenshot id: ${id}`];
 
@@ -112,10 +112,7 @@ export const createImageStore = () => {
   };
 
   const resolve = (imageId: string, filename: string | undefined): UploadFile => {
-    const found = kept
-      .find((entry) => {
-        return entry.id === imageId;
-      });
+    const found = kept.get(imageId);
 
     if (found === undefined) {
       throw new Error(
