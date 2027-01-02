@@ -52,6 +52,17 @@ const outputOf = (result: CommandResult): string => {
   return 'output' in result && typeof result.output === 'string' ? result.output : '';
 };
 
+const failureOf = async <T>(run: Promise<T>): Promise<CommandFailure> => {
+  const outcome = await Promise.allSettled([run]);
+  const [settled] = outcome;
+
+  if (settled.status === 'rejected' && settled.reason instanceof CommandFailure) {
+    return settled.reason;
+  }
+
+  throw new Error('expected the command to be refused');
+};
+
 const errorOf = async <T>(run: Promise<T>): Promise<string> => {
   try {
     await run;
@@ -151,6 +162,15 @@ describe('the tools that read', () => {
     await expect(readNetworkRequestsRunResult).resolves.toEqual([]);
   });
 
+  it('searches the console by the pattern it was given', async () => {
+    const failure = errorOf(run('read_console_messages', {
+      pattern: '[',
+      tabId: 1,
+    }));
+
+    await expect(failure).resolves.toBe('[ is not a valid regular expression.');
+  });
+
   it('waits for a condition', async () => {
     render('<p>ready</p>');
 
@@ -211,14 +231,56 @@ describe('computer', () => {
     expect(tripleOutput).toContain('Triple-clicked');
   });
 
+  it.each([
+    ['left_click', ['click']],
+    ['double_click', [
+      'click',
+      'click',
+      'dblclick',
+    ]],
+    ['triple_click', [
+      'click',
+      'click',
+      'dblclick',
+      'click',
+    ]],
+  ])('gives the page the events of a %s', async (action, expected) => {
+    render('<button>Save</button>');
+    const button = present(document.querySelector('button'));
+    const seen: string[] = [];
+
+    const names = [
+      'click',
+      'contextmenu',
+      'dblclick',
+    ];
+
+    for (const name of names) {
+      button
+        .addEventListener(name, () => {
+          seen.push(name);
+        });
+    }
+
+    await run('computer', {
+      action,
+      ref: refOf('button'),
+      tabId: 1,
+    });
+
+    expect(seen).toEqual(expected);
+  });
+
   it('requires a target for a click, in Chrome\'s words', async () => {
-    const failure = errorOf(run('computer', {
+    const failure = failureOf(run('computer', {
       action: 'left_click',
       tabId: 1,
     }));
 
-    await expect(failure)
-      .resolves.toBe('Either ref or coordinate parameter is required for click action');
+    await expect(failure).resolves.toMatchObject({
+      code: 'INVALID_ARGS',
+      message: 'Either ref or coordinate parameter is required for click action',
+    });
   });
 
   it('hovers', async () => {
@@ -252,19 +314,28 @@ describe('computer', () => {
   });
 
   it('requires text to type', async () => {
-    const failure = errorOf(run('computer', {
+    const failure = failureOf(run('computer', {
       action: 'type',
       tabId: 1,
     }));
 
-    await expect(failure)
-      .resolves.toBe('Text parameter is required for type action');
+    await expect(failure).resolves.toMatchObject({
+      code: 'INVALID_ARGS',
+      message: 'Text parameter is required for type action',
+    });
   });
 
   it('presses keys and reports a repeat', async () => {
     render('<input>');
     const inputElement = document.querySelector('input');
-    present(inputElement).focus();
+    const field = present(inputElement);
+    field.focus();
+    const pressed: string[] = [];
+
+    field
+      .addEventListener('keydown', (event) => {
+        pressed.push(event.key);
+      });
 
     const once = await run('computer', {
       action: 'key',
@@ -281,7 +352,14 @@ describe('computer', () => {
     const onceOutput = outputOf(once);
     expect(onceOutput).toBe('Pressed keys: Enter');
     const manyOutput = outputOf(many);
-    expect(manyOutput).toContain('(repeated 3 times)');
+    expect(manyOutput).toBe('Pressed keys: ArrowDown (repeated 3 times)');
+
+    expect(pressed).toEqual([
+      'Enter',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowDown',
+    ]);
   });
 
   it('requires text for a key press', async () => {
@@ -310,6 +388,28 @@ describe('computer', () => {
     await expect(results).resolves.toEqual({
       scrollX: 0,
       scrollY: 0,
+    });
+  });
+
+  it('scrolls as far and as the way it was told', async () => {
+    render('<p>flat</p>');
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    const paragraph = present(document.querySelector('p'));
+    placeAt(new Map([['5,5', paragraph]]));
+
+    await run('computer', {
+      action: 'scroll',
+      coordinate: [5, 5],
+      scroll_amount: 2,
+      scroll_direction: 'up',
+      tabId: 1,
+    });
+
+    expect(scrollBy).toHaveBeenCalledWith({
+      behavior: 'instant',
+      left: 0,
+      top: -200,
     });
   });
 
@@ -391,13 +491,15 @@ describe('computer', () => {
   });
 
   it('refuses the actions the background owns', async () => {
-    const failure = errorOf(run('computer', {
+    const failure = failureOf(run('computer', {
       action: 'screenshot',
       tabId: 1,
     }));
 
-    await expect(failure)
-      .resolves.toBe('screenshot is not a page action.');
+    await expect(failure).resolves.toMatchObject({
+      code: 'INVALID_ARGS',
+      message: 'screenshot is not a page action.',
+    });
   });
 });
 
@@ -545,7 +647,8 @@ describe('discarding unsaved changes', () => {
 
     window.addEventListener('beforeunload', hold);
 
-    await run('discard_changes', { tabId: 1 });
+    const discarded = await run('discard_changes', { tabId: 1 });
+    expect(discarded).toEqual({ discarding: true });
     const first = askToLeave();
     const second = askToLeave();
     expect([first, second]).toEqual([false, true]);
@@ -592,13 +695,15 @@ describe('a right click', () => {
         });
     }
 
-    await run('computer', {
+    const result = await run('computer', {
       action: 'right_click',
       ref: refOf('button'),
       tabId: 1,
     });
 
     expect(seen).toEqual(['contextmenu']);
+    const output = outputOf(result);
+    expect(output).toMatch(/^Clicked on element ref_\d+$/);
   });
 });
 
@@ -643,6 +748,41 @@ describe('respond', () => {
         data: { text: 'Something worth reading here.' },
         ok: true,
       });
+  });
+
+  it('names the step on the page, and takes the overlay away once nothing follows', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const attachShadow = vi.spyOn(Element.prototype, 'attachShadow');
+    const fresh = await import('./dispatch');
+    render('<article>Something worth reading here.</article>');
+    const parsed = parseCommand('get_page_text', { tabId: 1 });
+
+    if (!parsed.ok) {
+      throw new Error(parsed.issues);
+    }
+
+    await fresh.respond(parsed.command);
+
+    const [attached] = attachShadow.mock.results;
+
+    if (attached?.type !== 'return') {
+      throw new Error('the overlay never attached a shadow root');
+    }
+
+    const overlay = attached.value;
+    const glow = present(overlay.querySelector('.glow'));
+    const label = present(overlay.querySelector('.tag span'));
+    expect(label.textContent).toBe('Reading the page');
+    const isShown = glow.classList.contains('on');
+    expect(isShown).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(6000);
+    const isStillShown = glow.classList.contains('on');
+    expect(isStillShown).toBe(false);
+
+    attachShadow.mockRestore();
+    vi.useRealTimers();
   });
 
   it('turns a refusal into a coded response rather than a rejected promise', async () => {

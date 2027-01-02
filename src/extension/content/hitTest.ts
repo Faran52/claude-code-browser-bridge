@@ -34,8 +34,7 @@ const descend = (
   if (shadowRoot !== null) {
     const inner = descend(shadowRoot, x, y, seen);
 
-    // A shadow root that reports its own host back is the end of the line, not a step down.
-    if (inner !== null && inner.element !== found) {
+    if (inner !== null) {
       return inner;
     }
   }

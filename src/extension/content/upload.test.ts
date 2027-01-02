@@ -13,7 +13,7 @@ import { present } from '@mocks/present';
 import { readPage, resetRefs } from './accessibilityTree';
 import { upload } from './upload';
 
-interface DragInit {
+interface DragInit extends EventInit {
   dataTransfer?: DataTransfer;
 }
 
@@ -63,14 +63,15 @@ beforeEach(() => {
 
 describe('upload', () => {
   it('puts the file on a file input and tells the page', () => {
-    render('<input type="file" aria-label="marker-a" data-marker="marker-a">');
+    render('<form><input type="file" aria-label="marker-a" data-marker="marker-a"></form>');
     const input = present(document.querySelector('input'));
+    const form = present(document.querySelector('form'));
     const events: string[] = [];
 
     const items = ['input', 'change'];
 
     for (const name of items) {
-      input
+      form
         .addEventListener(name, () => {
           events.push(name);
         });
@@ -113,13 +114,17 @@ describe('upload', () => {
 
   it('refuses an element that is not a file input', () => {
     render('<button aria-label="marker-d" data-marker="marker-d">Upload</button>');
+    const refusal = new CommandFailure(
+      'INVALID_ARGS',
+      'button is not a file input. Use read_page or find to locate one.',
+    );
 
     expect(() => {
       return upload({
         files: [FILE],
         ref: refFor('button'),
       });
-    }).toThrow(CommandFailure);
+    }).toThrow(refusal);
   });
 
   it('refuses a text input', () => {
@@ -138,11 +143,7 @@ describe('upload', () => {
       readonly dataTransfer: DataTransfer | null;
 
       constructor(type: string, init: DragInit = {}) {
-        super(type, {
-          bubbles: true,
-          cancelable: true,
-        });
-
+        super(type, init);
         this.dataTransfer = init.dataTransfer ?? null;
       }
     }
@@ -164,9 +165,10 @@ describe('upload', () => {
     ];
 
     for (const name of items) {
-      zone
+      document.body
         .addEventListener(name, (event) => {
           seen.push(name);
+          expect(event.cancelable).toBe(true);
           expect(event instanceof DragEvent && event.dataTransfer?.files).toHaveLength(1);
         });
     }
@@ -186,9 +188,11 @@ describe('upload', () => {
   });
 
   it('refuses to guess when given neither a ref nor a coordinate', () => {
+    const refusal = new CommandFailure('INVALID_ARGS', 'Provide either ref or coordinate.');
+
     expect(() => {
       return upload({ files: [FILE] });
-    }).toThrow('Provide either ref or coordinate');
+    }).toThrow(refusal);
   });
 
   it('decodes the bytes rather than passing base64 through', async () => {
@@ -201,6 +205,7 @@ describe('upload', () => {
 
     const inputElement = document.querySelector('input');
     const stored = present(present((present(inputElement)).files)[0]);
+    expect(stored.size).toBe(5);
     const textResult = await stored.text();
     expect(textResult).toBe('hello');
   });

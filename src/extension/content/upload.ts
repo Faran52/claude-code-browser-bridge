@@ -24,13 +24,9 @@ interface UploadArgs {
 
 const bytesOf = (base64: string): Uint8Array<ArrayBuffer> => {
   const binary = atob(base64);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-
-  return bytes;
+  return Uint8Array.from(binary, (character) => {
+    return character.charCodeAt(0);
+  });
 };
 
 const transferFor = (files: UploadFile[]): DataTransfer => {

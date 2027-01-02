@@ -39,13 +39,11 @@ describe('elementAt', () => {
   it('fails with the coordinate named when nothing is there', () => {
     placeAt(document, new Map());
 
-    expect(() => {
-      return elementAt(document, 5, 6);
-    }).toThrow(CommandFailure);
+    const refusal = new CommandFailure('NOT_FOUND', 'Nothing is at (5, 6).');
 
     expect(() => {
       return elementAt(document, 5, 6);
-    }).toThrow('(5, 6)');
+    }).toThrow(refusal);
   });
 
   it('descends into an open shadow root rather than stopping at the host', () => {
@@ -67,7 +65,17 @@ describe('elementAt', () => {
     const shadow = host.attachShadow({ mode: 'open' });
 
     placeAt(document, new Map([['1,1', host]]));
-    placeAt(shadow, new Map([['1,1', host]]));
+    let asked = 0;
+
+    shadow.elementFromPoint = () => {
+      asked += 1;
+
+      if (asked > 1) {
+        throw new Error('the same shadow root was asked twice');
+      }
+
+      return host;
+    };
 
     expect(elementAt(document, 1, 1).element).toBe(host);
   });

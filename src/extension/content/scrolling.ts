@@ -45,13 +45,10 @@ const DIRECTIONS: Record<Direction, [number, number]> = {
 
 export const scroll = (args: ScrollArgs): ScrollResult => {
   const distance = (args.amount ?? DEFAULT_TICKS) * TICK_PX;
-  const [x, y] = args.point ?? [];
 
   // A coordinate scroll targets whatever scrollable box sits under the pointer; without one, the page itself scrolls.
   const [stepX, stepY] = DIRECTIONS[args.direction ?? 'down'];
-  const container = x === undefined || y === undefined
-    ? null
-    : scrollableFrom(elementAt(document, x, y).element, stepX !== 0);
+  const container = args.point === undefined ? null : scrollableAt(args.point, stepX !== 0);
 
   const deltaX = stepX * distance;
   const deltaY = stepY * distance;
@@ -79,16 +76,22 @@ export const scroll = (args: ScrollArgs): ScrollResult => {
   return result;
 };
 
+const scrollableAt = (point: number[], sideways: boolean): Element | null => {
+  const [x = 0, y = 0] = point;
+  const { element } = elementAt(document, x, y);
+  return scrollableFrom(element, sideways);
+};
+
 // The nearest ancestor that can actually move, so a scroll over an inner pane does not move the page.
 const scrollableFrom = (element: Element, sideways: boolean): Element | null => {
-  let node: Element | null = element;
-
-  while (node !== null && node !== document.documentElement) {
+  for (
+    let node: Element | null = element;
+    node !== null && node !== document.documentElement;
+    node = node.parentElement
+  ) {
     if (canScroll(node, sideways)) {
       return node;
     }
-
-    node = node.parentElement;
   }
 
   return null;

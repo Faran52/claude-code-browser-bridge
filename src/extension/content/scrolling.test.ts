@@ -152,6 +152,57 @@ describe('scroll', () => {
     expect(by).toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      'down',
+      'Height',
+      'scrollTop',
+    ],
+    [
+      'right',
+      'Width',
+      'scrollLeft',
+    ],
+  ] as const)('passes over a box with nothing more to show when scrolling %s', (direction, side, moved) => {
+    render(`
+      <div id="outer" style="overflow-x: auto; overflow-y: auto">
+        <div id="inner" style="overflow-x: auto; overflow-y: auto"></div>
+      </div>
+    `);
+
+    const outer = present(document.querySelector('#outer'));
+    const inner = present(document.querySelector('#inner'));
+    sizeOf(outer, side, 900, 100);
+    sizeOf(inner, side, 100, 100);
+    placeAt(new Map([['10,10', inner]]));
+
+    scroll({
+      direction,
+      point: [10, 10],
+    });
+
+    expect(inner[moved]).toBe(0);
+    expect(outer[moved]).toBe(300);
+  });
+
+  it.each([['body'], ['html']])('moves the window, not the %s that hands its overflow to it', (selector) => {
+    render('<p>tall</p>');
+    const by = vi.fn();
+    window.scrollBy = by;
+    const box = present(document.querySelector<HTMLElement>(selector));
+    box.style.overflowY = 'auto';
+    sizeOf(box, 'Height', 900, 100);
+    const paragraph = present(document.querySelector('p'));
+    placeAt(new Map([['10,10', paragraph]]));
+
+    scroll({ point: [10, 10] });
+
+    expect(by).toHaveBeenCalledOnce();
+    expect(box.scrollTop).toBe(0);
+    box.style.overflowY = '';
+    sizeOf(box, 'Height', 0, 0);
+  });
+
   it('scrolls the page inside a frame', () => {
     render('<iframe srcdoc=""></iframe>');
     const frame = present(document.querySelector('iframe'));
@@ -165,6 +216,22 @@ describe('scroll', () => {
 
     const outcome = scroll({ point: [10, 10] });
     expect(outcome).toMatchObject({ scrollTop: 300 });
+  });
+
+  it('falls back to the page when nothing inside a frame can scroll', () => {
+    render('<iframe srcdoc=""></iframe>');
+    const by = vi.fn();
+    window.scrollBy = by;
+    const frame = present(document.querySelector('iframe'));
+    const inner = present(frame.contentDocument);
+    placeAt(new Map([['10,10', frame]]));
+
+    inner.elementFromPoint = () => {
+      return inner.body;
+    };
+
+    scroll({ point: [10, 10] });
+    expect(by).toHaveBeenCalledOnce();
   });
 
   it('falls back to the page when nothing under the point can scroll', () => {
