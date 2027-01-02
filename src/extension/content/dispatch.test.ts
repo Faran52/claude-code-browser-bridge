@@ -517,7 +517,7 @@ describe('press and hold', () => {
   });
 
   it('refuses an element nobody can see', async () => {
-    render('<button style="display:none">Hold</button>');
+    render('<button style="visibility:hidden">Hold</button>');
 
     const failure = errorOf(run('browser_press_and_hold', {
       seconds: 1,

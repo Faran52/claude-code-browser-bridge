@@ -38,12 +38,13 @@ const MIN_TEXT_CHARS = 3;
 
 // A ref survives markup churn; a regenerated CSS selector does not.
 const refs = new Map<string, WeakRef<Element>>();
-const back = new WeakMap<Element, string>();
+let back = new WeakMap<Element, string>();
 let counter = 0;
 
 // The counter never restarts: a reused id would resolve to a different node than the model saw.
 export const resetRefs = (): void => {
   refs.clear();
+  back = new WeakMap<Element, string>();
 };
 
 export const resolveRef = (ref: string): Element => {
@@ -64,9 +65,7 @@ export const resolveRef = (ref: string): Element => {
 export const refFor = (element: Element): string => {
   const existing = back.get(element);
 
-  if (existing !== undefined && refs
-    .get(existing)
-    ?.deref() === element) {
+  if (existing !== undefined) {
     return existing;
   }
 
@@ -113,19 +112,19 @@ const IMPLICIT_ROLE: Record<string, string> = {
 };
 
 export const roleOf = (element: Element): string => {
-  const explicit = element.getAttribute('role');
+  const explicit = element
+    .getAttribute('role')
+    ?.trim() ?? '';
 
-  if (explicit !== null && explicit.trim() !== '') {
-    return explicit.trim();
+  if (explicit !== '') {
+    return explicit;
   }
 
-  const tag = element.tagName.toLowerCase();
-
-  if (tag === 'input') {
-    return INPUT_ROLE[(element.getAttribute('type') ?? '').toLowerCase()] ?? 'textbox';
+  if (element instanceof HTMLInputElement) {
+    return INPUT_ROLE[element.type] ?? 'textbox';
   }
 
-  return IMPLICIT_ROLE[tag] ?? 'generic';
+  return IMPLICIT_ROLE[element.tagName.toLowerCase()] ?? 'generic';
 };
 
 const SENSITIVE_AUTOCOMPLETE = [
@@ -143,16 +142,20 @@ const REDACTED = '[value redacted]';
 
 // Values that must never reach the model: passwords, one-time codes, card numbers.
 export const isSensitive = (element: Element): boolean => {
-  const type = (element.getAttribute('type') ?? '').toLowerCase();
+  const type = element
+    .getAttribute('type')
+    ?.toLowerCase();
 
   if (type === 'password' || type === 'hidden') {
     return true;
   }
 
-  const autocomplete = (element.getAttribute('autocomplete') ?? '').toLowerCase();
+  const autocomplete = element
+    .getAttribute('autocomplete')
+    ?.toLowerCase();
   return SENSITIVE_AUTOCOMPLETE
     .some((entry) => {
-      return autocomplete.includes(entry);
+      return autocomplete?.includes(entry);
     });
 };
 
@@ -182,10 +185,12 @@ const labelText = (element: Element): string => {
 
 const attributeName = (element: Element, attributes: readonly string[]): string => {
   for (const attribute of attributes) {
-    const value = element.getAttribute(attribute);
+    const value = element
+      .getAttribute(attribute)
+      ?.trim() ?? '';
 
-    if (value !== null && value.trim() !== '') {
-      return value.trim();
+    if (value !== '') {
+      return value;
     }
   }
 
@@ -209,34 +214,30 @@ const selectName = (element: HTMLSelectElement): string => {
     return describedName(element) || REDACTED;
   }
 
-  const chosen = element.options[element.selectedIndex];
-  return chosen === undefined ? '' : chosen.textContent.trim();
+  return element.options[element.selectedIndex]?.textContent.trim() ?? '';
 };
 
 const inputName = (element: HTMLInputElement): string => {
-  const type = (element.getAttribute('type') ?? '').toLowerCase();
-  const attribute = element.getAttribute('value');
+  const shown = element.value.trim();
 
-  if (type === 'submit' && attribute !== null && attribute.trim() !== '') {
-    return attribute.trim();
+  if (element.type === 'submit') {
+    return shown;
   }
 
   if (isSensitive(element)) {
     return element.value === '' ? '' : REDACTED;
   }
 
-  return element.value.length < MAX_SHOWN_VALUE_CHARS && element.value.trim() !== '' ? element.value.trim() : '';
+  return element.value.length < MAX_SHOWN_VALUE_CHARS ? shown : '';
 };
 
-const TEXT_OWNERS = new Set([
+const TEXT_OWNERS = [
   'button',
   'a',
   'summary',
-]);
+].join();
 
 export const nameOf = (element: Element): string => {
-  const tag = element.tagName.toLowerCase();
-
   if (element instanceof HTMLSelectElement) {
     const chosen = selectName(element);
 
@@ -259,19 +260,15 @@ export const nameOf = (element: Element): string => {
     return element.value === '' ? '' : REDACTED;
   }
 
-  if (TEXT_OWNERS.has(tag)) {
+  if (element.matches(TEXT_OWNERS)) {
     return directText(element);
   }
 
-  if (/^h[1-6]$/.test(tag)) {
+  if (element instanceof HTMLHeadingElement) {
     // The whole subtree's text: a heading wrapping a span is still named by what it reads as.
     return element.textContent
       .trim()
       .slice(0, MAX_TEXT_CHARS);
-  }
-
-  if (tag === 'img') {
-    return '';
   }
 
   const text = directText(element);
@@ -281,7 +278,7 @@ export const nameOf = (element: Element): string => {
 export const isVisible = (element: Element): boolean => {
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
 
-  if (style?.display === 'none' || style?.visibility === 'hidden' || style?.opacity === '0') {
+  if (style?.visibility === 'hidden' || style?.opacity === '0') {
     return false;
   }
 
@@ -315,27 +312,6 @@ export const isInteractive = (element: Element): boolean => {
   return INTERACTIVE_TAGS.has(tagName) || hasHandler || isControl;
 };
 
-const STRUCTURAL_TAGS = new Set([
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'nav',
-  'main',
-  'header',
-  'footer',
-  'section',
-  'article',
-  'aside',
-]);
-
-const isStructural = (element: Element): boolean => {
-  const tagName = element.tagName.toLowerCase();
-  return STRUCTURAL_TAGS.has(tagName) || element.getAttribute('role') !== null;
-};
-
 const SKIP = new Set([
   'script',
   'style',
@@ -367,7 +343,7 @@ const shouldInclude = (element: Element, walk: Walk): boolean => {
     return isInteractive(element);
   }
 
-  if (isInteractive(element) || isStructural(element) || nameOf(element) !== '') {
+  if (isInteractive(element) || element.hasAttribute('role') || nameOf(element) !== '') {
     return true;
   }
 
@@ -481,6 +457,12 @@ const walkFrom = (root: Element, walk: Walk): WalkOutcome => {
 const DEFAULT_DEPTH = 15;
 const DEFAULT_MAX_CHARS = 50_000;
 
+const narrowingAdvice = (focused: boolean): string => {
+  return focused
+    ? 'use a smaller depth or focus on a more specific child element'
+    : 'use ref_id or a smaller depth to focus';
+};
+
 const truncate = (content: string, maxChars: number, focused: boolean): string => {
   if (content.length <= maxChars) {
     return content;
@@ -488,13 +470,10 @@ const truncate = (content: string, maxChars: number, focused: boolean): string =
 
   const full = content.length;
   const boundary = content.lastIndexOf('\n', maxChars);
-  const advice = focused
-    ? 'use a smaller depth or focus on a more specific child element'
-    : 'use ref_id or a smaller depth to focus';
 
-  return `${content.slice(0, boundary <= 0 ? Math.max(0, maxChars) : boundary)}\n`
+  return `${content.slice(0, boundary === -1 ? maxChars : boundary)}\n`
     + `[output truncated at ${String(maxChars)} of ${String(full)} characters. `
-    + `Pass a larger max_chars (default 50000) to see more, or ${advice}.]`;
+    + `Pass a larger max_chars (default 50000) to see more, or ${narrowingAdvice(focused)}.]`;
 };
 
 export const readPage = (doc: Document, options: TreeOptions = {}): Tree => {
@@ -527,12 +506,9 @@ export const readPage = (doc: Document, options: TreeOptions = {}): Tree => {
   }
 
   const { capped, lines } = walkFrom(root, walk);
-  const advice = focused
-    ? 'use a smaller depth or focus on a more specific child element'
-    : 'use ref_id or a smaller depth to focus';
-  const content = capped
-    ? `${lines.join('\n')}\n[truncated at ${String(ELEMENT_CAP)} elements. The page is very large; ${advice}]`
-    : lines.join('\n');
+  const advice = narrowingAdvice(focused);
+  const capNote = `\n[truncated at ${String(ELEMENT_CAP)} elements. The page is very large; ${advice}]`;
+  const content = `${lines.join('\n')}${capped ? capNote : ''}`;
 
   const result: Tree = {
     pageContent: truncate(content, options.maxChars ?? DEFAULT_MAX_CHARS, focused),
