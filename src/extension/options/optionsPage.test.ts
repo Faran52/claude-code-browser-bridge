@@ -57,6 +57,10 @@ const stubHealth = (body: object | string | null): void => {
   }));
 };
 
+const refuseEarlier = (): void => {
+  element('#message', HTMLElement).textContent = 'All sites was not granted.';
+};
+
 const click = (selector: string): void => {
   element(selector, HTMLButtonElement).click();
 };
@@ -107,6 +111,38 @@ describe('installOptionsPage', () => {
     expect(element('#windowsNote', HTMLElement).hidden).toBe(false);
   });
 
+  it('offers a reset only where there is a connection to reset', async () => {
+    await installOptionsPage();
+    expect(element('#unpairRow', HTMLElement).hidden).toBe(true);
+    expect(element('#status', HTMLElement).dataset.state).toBe('wait');
+
+    setPaired();
+    await installOptionsPage();
+    expect(element('#unpairRow', HTMLElement).hidden).toBe(false);
+  });
+
+  it('takes an empty token for none, and sends the server nothing', async () => {
+    setPaired();
+    browserFake.local.set('token', '');
+
+    await installOptionsPage();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(element('#setup', HTMLElement).hidden).toBe(false);
+    expect(element('#current', HTMLElement).hidden).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('asks the server on this machine, with the token it was given', async () => {
+    setPaired();
+    await installOptionsPage();
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:9123/health',
+      { headers: { Authorization: 'Bearer secret' } },
+    );
+  });
+
   it('has the background look for a session while it waits, and stops once connected', async () => {
     await installOptionsPage();
 
@@ -138,8 +174,20 @@ describe('installOptionsPage', () => {
     await installOptionsPage();
 
     expect(element('#approvedTitle', HTMLElement).textContent).toBe('Other allowed sites');
+    expect(element('#approved', HTMLElement).hidden).toBe(false);
     expect(element('#origins', HTMLElement).textContent).toContain('https://other.example');
     expect(element('#origins', HTMLElement).textContent).not.toContain('https://example.com');
+  });
+
+  it('lists every allowed site in the popup when no site is in front', async () => {
+    browserFake.isPopup = true;
+    browserFake.tabs = [];
+    setPaired();
+
+    await installOptionsPage();
+
+    expect(element('#approvedTitle', HTMLElement).textContent).toBe('Allowed sites');
+    expect(element('#approved', HTMLElement).hidden).toBe(false);
   });
 
   it('drops the list from the popup when there are no other sites', async () => {
@@ -159,10 +207,27 @@ describe('installOptionsPage', () => {
     expect(element('#status', HTMLElement).textContent).toBe('Connected.');
     expect(element('#status', HTMLElement).dataset.state).toBe('on');
     expect(element('#port', HTMLElement).textContent).toBe('9123');
+    expect(element('#current', HTMLElement).hidden).toBe(false);
     expect(element('#currentOrigin', HTMLElement).textContent).toBe('https://example.com');
-    expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Allow');
-    expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
+    expect(element('#allowCurrent[aria-label="Allow https://example.com"]', HTMLButtonElement).textContent).toBe('Allow');
+    expect(element('#allowCurrent', HTMLButtonElement).className).toBe('');
+    expect(element('#origins .empty', HTMLElement).textContent).toContain('None yet.');
+    expect(element('#approvedTitle', HTMLElement).textContent).toBe('Allowed sites');
     expect(element('#approved', HTMLElement).hidden).toBe(false);
+
+    expect(browser.tabs.query).toHaveBeenCalledWith({
+      active: true,
+      currentWindow: true,
+    });
+  });
+
+  it('goes by how the address in front starts, not by what it mentions later', async () => {
+    setPaired();
+    browserFake.tabs = [fakeTab({ url: 'https://example.com/?about=moz-extension://' })];
+
+    await installOptionsPage();
+
+    expect(element('#currentOrigin', HTMLElement).textContent).toBe('https://example.com');
   });
 
   it('reports a server whose browser stream is not attached', async () => {
@@ -195,6 +260,7 @@ describe('installOptionsPage', () => {
     await installOptionsPage();
 
     expect(element('#status', HTMLElement).textContent).toContain('not running');
+    expect(element('#status', HTMLElement).dataset.state).toBe('off');
   });
 
   it.each([
@@ -218,7 +284,8 @@ describe('installOptionsPage', () => {
     browserFake.granted.add('https://example.com/*');
 
     await installOptionsPage();
-    expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Remove');
+    expect(element('#allowCurrent[aria-label="Remove https://example.com"]', HTMLButtonElement).textContent).toBe('Remove');
+    expect(element('#allowCurrent', HTMLButtonElement).className).toBe('secondary');
     click('#allowCurrent');
 
     await vi.waitFor(() => {
@@ -246,7 +313,10 @@ describe('installOptionsPage', () => {
       });
     expect(labels).toEqual(['https://a.test', 'https://z.test']);
 
-    click('[aria-label="Remove https://a.test"]');
+    const remove = element('[aria-label="Remove https://a.test"]', HTMLButtonElement);
+    expect(remove.textContent).toBe('Remove');
+    expect(remove.className).toBe('quiet danger');
+    remove.click();
 
     await vi.waitFor(() => {
       expect(element('#origins', HTMLElement).textContent).not.toContain('https://a.test');
@@ -271,9 +341,10 @@ describe('installOptionsPage', () => {
     setPaired();
 
     await installOptionsPage();
+    refuseEarlier();
     click('#allowCurrent');
 
-    expect(browser.permissions.request).toHaveBeenCalledOnce();
+    expect(browser.permissions.request).toHaveBeenCalledExactlyOnceWith({ origins: ['https://example.com/*'] });
 
     await vi.waitFor(() => {
       expect(element('#allowCurrent', HTMLButtonElement).textContent).toBe('Remove');
@@ -281,6 +352,15 @@ describe('installOptionsPage', () => {
 
     const found = browserFake.local.get('originPolicy');
     expect(found).toEqual({ 'https://example.com': 'allow' });
+    expect(element('#message', HTMLElement).textContent).toBe('');
+  });
+
+  it('requests all sites even where the click comes before the page has read anything', async () => {
+    const installed = installOptionsPage();
+    click('#allowAllSites');
+
+    expect(browser.permissions.request).toHaveBeenCalledExactlyOnceWith({ origins: ['<all_urls>'] });
+    await installed;
   });
 
   it('requests all sites inside the click and shows the grant once made', async () => {
@@ -288,6 +368,7 @@ describe('installOptionsPage', () => {
 
     await installOptionsPage();
     expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Allow all sites');
+    refuseEarlier();
     click('#allowAllSites');
 
     expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
@@ -297,6 +378,7 @@ describe('installOptionsPage', () => {
     });
 
     expect(element('#origins', HTMLElement).textContent).toBe('All sites');
+    expect(element('#message', HTMLElement).textContent).toBe('');
   });
 
   it('shows All sites in the approved list instead of the individual sites it makes redundant', async () => {
@@ -341,8 +423,10 @@ describe('installOptionsPage', () => {
     const [listener] = added.mock.calls[0] ?? [];
     setPaired();
 
+    const read = vi.spyOn(browser.storage.local, 'get').mockClear();
+
     listener?.({ port: { newValue: 9123 } }, 'local');
-    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
     expect(element('#setup', HTMLElement).hidden).toBe(false);
 
     listener?.({ token: { newValue: 'secret' } }, 'local');
@@ -386,6 +470,7 @@ describe('installOptionsPage', () => {
 
     await installOptionsPage();
     expect(element('#allowAllSites', HTMLButtonElement).textContent).toBe('Revoke all sites');
+    refuseEarlier();
     click('#allowAllSites');
 
     await vi.waitFor(() => {
@@ -399,6 +484,7 @@ describe('installOptionsPage', () => {
     const found = browserFake.local.get('originPolicy');
     expect(found).toEqual({});
     expect(element('#origins', HTMLElement).textContent).toContain('None yet.');
+    expect(element('#message', HTMLElement).textContent).toBe('');
   });
 
   it('revokes all sites when the connection is reset', async () => {
@@ -554,6 +640,8 @@ describe('installOptionsPage', () => {
     await vi.waitFor(() => {
       expect(element('#origins', HTMLElement).textContent).toContain('https://a.test');
     });
+
+    expect(element('#status', HTMLElement).textContent).toBe('Checking…');
   });
 
   it('changes the list inside a view transition where Firefox has them', async () => {
@@ -585,7 +673,7 @@ describe('installOptionsPage', () => {
   it('clears a refusal once the next change goes through', async () => {
     setPaired({ 'https://a.test': 'allow' });
     await installOptionsPage();
-    element('#message', HTMLElement).textContent = 'All sites was not granted.';
+    refuseEarlier();
     click('#origins button');
 
     await vi.waitFor(() => {
@@ -634,6 +722,8 @@ describe('the standalone grant popup', () => {
 
     expect(element('#prompt', HTMLElement).hidden).toBe(false);
     expect(element('#promptOrigin', HTMLElement).textContent).toBe(ORIGIN);
+    expect(element('#promptAllow', HTMLElement).textContent).toBe('Allow this site');
+    expect(element('#masthead', HTMLElement).hidden).toBe(true);
     expect(element('#setup', HTMLElement).hidden).toBe(true);
   });
 
@@ -730,6 +820,8 @@ describe('the standalone grant popup', () => {
     });
 
     expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['<all_urls>'] });
+    const stored = browserFake.local.get('originPolicy');
+    expect(stored).toEqual({ '<all_urls>': 'allow' });
 
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: true,
@@ -766,6 +858,9 @@ describe('the standalone grant popup', () => {
     await vi.waitFor(() => {
       expect(close).toHaveBeenCalledOnce();
     });
+
+    const isStored = browserFake.local.has('originPolicy');
+    expect(isStored).toBe(false);
 
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
       allowed: false,

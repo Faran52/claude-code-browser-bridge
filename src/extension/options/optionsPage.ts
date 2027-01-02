@@ -182,7 +182,7 @@ export const installOptionsPage = async (): Promise<void> => {
     const tokenLocal = await readLocal('token', isString);
     const result: Settings = {
       port: local ?? DEFAULT_PORT,
-      token: tokenLocal,
+      token: tokenLocal === '' ? undefined : tokenLocal,
     };
     return result;
   };
@@ -226,12 +226,12 @@ export const installOptionsPage = async (): Promise<void> => {
     const { port, token } = await settings();
     portValue.textContent = String(port);
 
-    paired = token !== undefined && token !== '';
+    paired = token !== undefined;
     await renderSetup(paired);
     // Before the connection, whose answer can be slow to come.
     await renderSites();
 
-    if (token !== undefined && paired) {
+    if (token !== undefined) {
       await renderConnection(port, token);
     }
   };
@@ -363,9 +363,9 @@ export const installOptionsPage = async (): Promise<void> => {
   };
 
   // Resolved during render: permissions.request() dies outside the gesture's task, and any await ends it.
-  let paired = false;
+  let paired: boolean;
   let shownOrigin: string | null = null;
-  let shownAllowed = false;
+  let shownAllowed: boolean;
   let shownAllSites = false;
 
   const requestCurrent = (): void => {
@@ -482,7 +482,7 @@ export const installOptionsPage = async (): Promise<void> => {
     await browser.runtime.sendMessage({ type: CONNECT_NOW });
     const { port, token } = await settings();
 
-    if (token !== undefined && token !== '') {
+    if (token !== undefined) {
       await renderConnection(port, token);
     }
   };
