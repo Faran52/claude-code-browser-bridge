@@ -155,7 +155,8 @@ automatically the next time the connection is reset; revoking it by hand also fo
 individually approved site, since leaving those granted would otherwise go on allowing them.
 
 Administrators can block origins with the managed-storage key `blockedUrlPatterns`; the managed
-list overrides any user approval. Firefox reads managed storage from enterprise policy rather than
+list overrides any user approval. If the value is not a list, no site can be used until it is
+corrected, and the options page says so. Firefox reads managed storage from enterprise policy rather than
 a bundled schema file, so the shape is:
 
 ```json

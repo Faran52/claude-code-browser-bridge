@@ -113,6 +113,18 @@ section {
   box-shadow: var(--shadow);
 }
 
+.notice {
+  padding: 0.9rem 1rem;
+  font-size: 0.9rem;
+  color: var(--bad);
+  background: var(--bad-fill);
+  border-radius: 12px;
+}
+
+.notice h2 {
+  color: inherit;
+}
+
 .hint {
   margin-top: 0.15rem;
   font-size: 0.83rem;

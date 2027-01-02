@@ -17,6 +17,7 @@ import {
   hostPattern,
   originOf,
   type OriginPolicy,
+  readBlocklist,
   readOriginPolicy,
 } from '../origin-policy';
 import {
@@ -147,6 +148,7 @@ export const installOptionsPage = async (): Promise<void> => {
 
   const status = $('#status', HTMLElement);
   const message = $('#message', HTMLElement);
+  const blocklistNotice = $('#blocklistNotice', HTMLElement);
   const setupSection = $('#setup', HTMLElement);
   const installStep = $('#stepInstall', HTMLElement);
   const installDone = $('#installDone', HTMLElement);
@@ -237,6 +239,9 @@ export const installOptionsPage = async (): Promise<void> => {
   };
 
   const renderSites = async (): Promise<void> => {
+    const blocklist = await readBlocklist();
+    blocklistNotice.hidden = blocklist !== null;
+
     const policy = await readOriginPolicy();
     // First, because both lists below read differently once every site is allowed.
     renderAllSites(policy);

@@ -436,6 +436,27 @@ describe('decide', () => {
     await expect(decision).resolves.toBe('managed-deny');
   });
 
+  it.each([
+    ['text', 'bank.test'],
+    ['an empty text', ''],
+    ['an object', { 0: 'bank.test' }],
+    ['a switch', false],
+  ])('allows no site while the managed blocklist is %s and not a list', async (_, value) => {
+    browserFake.local.set('originPolicy', { 'https://example.com': 'allow' });
+    browserFake.granted.add('https://example.com/*');
+    browserFake.managed.set('blockedUrlPatterns', value);
+
+    const decision = decide('https://example.com/x');
+    await expect(decision).resolves.toBe('managed-unreadable');
+  });
+
+  it('blocks nothing when the policy names no blocklist', async () => {
+    browserFake.managed.set('other', 'bank.test');
+
+    const decision = decide('https://bank.test/accounts');
+    await expect(decision).resolves.toBe('prompt');
+  });
+
   it('still answers when the managed blocklist is not a list of patterns', async () => {
     browserFake.managed.set('blockedUrlPatterns', [5]);
     const numbers = decide('https://example.com/x');
@@ -478,6 +499,18 @@ describe('assertAllowed', () => {
     const error = await rejection(assertAllowed('https://example.com/x'));
     expect(error.code).toBe('PERMISSION_REQUIRED');
     expect(error.message).toContain('administrator policy');
+  });
+
+  it('says what an administrator has to correct when the blocklist cannot be read', async () => {
+    browserFake.managed.set('blockedUrlPatterns', 'bank.test');
+
+    const error = await rejection(assertAllowed('https://example.com/x'));
+    expect(error.code).toBe('PERMISSION_REQUIRED');
+
+    expect(error.message).toBe(
+      'No site can be used: the administrator policy blockedUrlPatterns is not a list, so it cannot be read. '
+      + 'An administrator has to correct it.',
+    );
   });
 
   it('asks the user to approve an origin nobody has ruled on', async () => {
