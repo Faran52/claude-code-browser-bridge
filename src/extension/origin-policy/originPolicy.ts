@@ -58,8 +58,12 @@ const isSet = (value: JsonValue): value is NonNullable<JsonValue> => {
 export const readBlocklist = async (): Promise<string[] | null> => {
   try {
     const managed = await readManaged('blockedUrlPatterns', isSet);
-    const entries = managed ?? [];
-    return Array.isArray(entries) ? entries.filter(isString) : null;
+
+    if (managed === undefined) {
+      return [];
+    }
+
+    return Array.isArray(managed) ? managed.filter(isString) : null;
   }
   catch {
     // No managed storage configured is the normal case, and it throws rather than returning {}.

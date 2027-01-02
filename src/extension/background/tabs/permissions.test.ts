@@ -47,76 +47,84 @@ const rejection = async <T>(run: Promise<T>): Promise<CommandFailure> => {
   throw new Error('expected a CommandFailure');
 };
 
+const isMatched = (pattern: string, address: string): boolean => {
+  const url = new URL(address);
+  return matchesPattern(pattern, url);
+};
+
 describe('matchesPattern', () => {
   it('treats a bare domain as the whole domain', () => {
-    const isMatch = matchesPattern('example.com', 'https://example.com/');
+    const isMatch = isMatched('example.com', 'https://example.com/');
     expect(isMatch).toBe(true);
-    const exampleComMatchesPatternResult = matchesPattern('example.com', 'https://example.com/deep/path');
+    const exampleComMatchesPatternResult = isMatched('example.com', 'https://example.com/deep/path');
     expect(exampleComMatchesPatternResult).toBe(true);
-    const nextIsMatch = matchesPattern('example.com', 'https://other.com/');
+    const nextIsMatch = isMatched('example.com', 'https://other.com/');
     expect(nextIsMatch).toBe(false);
   });
 
   it('ignores scheme, www and case on both sides', () => {
-    const isMatch = matchesPattern('HTTPS://WWW.Example.com', 'http://example.com/x');
+    const isMatch = isMatched('HTTPS://WWW.Example.com', 'http://example.com/x');
     expect(isMatch).toBe(true);
-    const exampleComMatchesPatternResult = matchesPattern('example.com', 'https://www.EXAMPLE.com/X');
+    const exampleComMatchesPatternResult = isMatched('example.com', 'https://www.EXAMPLE.com/X');
     expect(exampleComMatchesPatternResult).toBe(true);
   });
 
   it('honours a path prefix', () => {
-    const isMatch = matchesPattern('github.com/myorg/*', 'https://github.com/myorg/repo');
+    const isMatch = isMatched('github.com/myorg/*', 'https://github.com/myorg/repo');
     expect(isMatch).toBe(true);
-    const githubComMyorgMatchesPatternResult = matchesPattern('github.com/myorg/*', 'https://github.com/other/repo');
+    const githubComMyorgMatchesPatternResult = isMatched('github.com/myorg/*', 'https://github.com/other/repo');
     expect(githubComMyorgMatchesPatternResult).toBe(false);
   });
 
   it('expands * to any run of characters', () => {
-    const isMatch = matchesPattern('*.internal.corp', 'https://wiki.internal.corp/page');
+    const isMatch = isMatched('*.internal.corp', 'https://wiki.internal.corp/page');
     expect(isMatch).toBe(true);
-    const nextIsMatch = matchesPattern('example.com/a*z', 'https://example.com/abcz');
+    const nextIsMatch = isMatched('example.com/a*z', 'https://example.com/abcz');
     expect(nextIsMatch).toBe(true);
-    const laterIsMatch = matchesPattern('example.com/a*z', 'https://example.com/abcy');
+    const laterIsMatch = isMatched('example.com/a*z', 'https://example.com/abcy');
     expect(laterIsMatch).toBe(false);
   });
 
   it('does not let a dot in the pattern act as a wildcard', () => {
-    const isMatch = matchesPattern('example.com', 'https://examplexcom.evil.tld/');
+    const isMatch = isMatched('example.com', 'https://examplexcom.evil.tld/');
     expect(isMatch).toBe(false);
   });
 
-  it('ignores query and hash', () => {
-    const isMatch = matchesPattern('example.com/page', 'https://example.com/page?q=1#frag');
+  it('blocks a path however the address spells its case', () => {
+    const isMatch = isMatched('example.com/Admin/*', 'https://example.com/ADMIN/users');
     expect(isMatch).toBe(true);
   });
 
-  it('rejects an unparseable url or an empty pattern', () => {
-    const isMatch = matchesPattern('example.com', 'not a url');
-    expect(isMatch).toBe(false);
-    const nextIsMatch = matchesPattern('   ', 'https://example.com/');
+  it('ignores query and hash', () => {
+    const isMatch = isMatched('example.com/page', 'https://example.com/page?q=1#frag');
+    expect(isMatch).toBe(true);
+  });
+
+  it('matches nothing with an empty pattern', () => {
+    const nextIsMatch = isMatched('   ', 'https://example.com/');
     expect(nextIsMatch).toBe(false);
-    const isHostlessMatch = matchesPattern('   ', 'file:///etc/passwd');
+    const isHostlessMatch = isMatched('   ', 'file:///etc/passwd');
     expect(isHostlessMatch).toBe(false);
   });
 
   it('ignores space around a pattern and the plain http scheme', () => {
-    const isMatch = matchesPattern('  http://example.com  ', 'https://example.com/page');
+    const isMatch = isMatched('  http://example.com  ', 'https://example.com/page');
     expect(isMatch).toBe(true);
   });
 
   it('strips a scheme or www only from the front', () => {
-    const isSubdomainMatch = matchesPattern('docs.www.example.com', 'https://docs.www.example.com/');
+    const isSubdomainMatch = isMatched('docs.www.example.com', 'https://docs.www.example.com/');
     expect(isSubdomainMatch).toBe(true);
-    const isParentMatch = matchesPattern('docs.example.com', 'https://docs.www.example.com/');
+    const isParentMatch = isMatched('docs.example.com', 'https://docs.www.example.com/');
     expect(isParentMatch).toBe(false);
-    const isLinkMatch = matchesPattern('example.com/go/https://other.com', 'https://example.com/go/https://other.com');
+    const isLinkMatch = isMatched('example.com/go/https://other.com', 'https://example.com/go/https://other.com');
     expect(isLinkMatch).toBe(true);
   });
 
   it('matches a page whether or not its address ends in a slash', () => {
-    const isMatch = matchesPattern('example.com/page', 'https://example.com/page/');
+    const isMatch = isMatched('example.com/page', 'https://example.com/page/');
     expect(isMatch).toBe(true);
-    const isRootMatch = matchesPattern('example.com/', 'https://example.com/');
+    const isRootMatch = isMatched('example.com/', 'https://example.com/');
     expect(isRootMatch).toBe(true);
   });
 });
@@ -416,6 +424,8 @@ describe('decide', () => {
   it('denies a scheme an extension has no business driving', async () => {
     const decision = decide('about:config');
     await expect(decision).resolves.toBe('unsupported');
+    const unparseable = decide('not a url');
+    await expect(unparseable).resolves.toBe('unsupported');
     const fileEtcPasswdDecideResult = decide('file:///etc/passwd');
     await expect(fileEtcPasswdDecideResult).resolves.toBe('unsupported');
   });

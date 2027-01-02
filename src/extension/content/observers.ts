@@ -14,8 +14,8 @@ import { redactUrl } from './redactUrl';
 // The page posts JSON through `window.postMessage`, and `entry` is checked against a shape before anything reads it.
 interface Envelope extends JsonObject {
   entry: JsonValue;
-  kind: string;
-  type: string;
+  kind: JsonValue;
+  type: typeof PAGE_BRIDGE;
 }
 
 interface ReadConsoleOptions {
@@ -38,10 +38,6 @@ const LIMIT = 500;
 // Initiators the page-world script reports itself, once it says it is listening.
 const BRIDGED_INITIATORS = new Set(['fetch', 'xmlhttprequest']);
 
-const ENVELOPE_SHAPE = {
-  kind: 'string',
-  type: 'string',
-};
 const CONSOLE_SHAPE = {
   at: 'number',
   level: 'string',
@@ -99,7 +95,7 @@ const matchesShape = (value: JsonValue, shape: Record<string, string>): boolean 
 };
 
 const isEnvelope = (value: JsonValue): value is Envelope => {
-  return matchesShape(value, ENVELOPE_SHAPE);
+  return typeof value === 'object' && value !== null && Reflect.get(value, 'type') === PAGE_BRIDGE;
 };
 
 const isNetworkEntry = (value: JsonValue): value is NetworkEntry => {
@@ -125,15 +121,7 @@ const onBridgeMessage = (event: MessageEvent<JsonValue>): void => {
     return;
   }
 
-  const {
-    entry,
-    kind,
-    type,
-  } = event.data;
-
-  if (type !== PAGE_BRIDGE) {
-    return;
-  }
+  const { entry, kind } = event.data;
 
   if (kind === 'ready') {
     bridged = true;

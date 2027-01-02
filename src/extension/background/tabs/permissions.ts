@@ -98,12 +98,8 @@ const closeOrphanedPrompt = async (windowId: number | undefined): Promise<void> 
 };
 
 // Matched against hostname plus path: * is any run, case-insensitive, scheme and trailing slash ignored.
-export const matchesPattern = (pattern: string, url: string): boolean => {
+export const matchesPattern = (pattern: string, url: URL): boolean => {
   const target = normalise(url);
-
-  if (target === null) {
-    return false;
-  }
 
   let cleaned = pattern
     .trim()
@@ -130,18 +126,10 @@ export const matchesPattern = (pattern: string, url: string): boolean => {
 };
 
 // The root keeps its slash: a bare pattern expands to domain/*, so stripping it would miss the origin root.
-const normalise = (url: string): string | null => {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname
-      .toLowerCase()
-      .replace(/^www\./, '');
-    const path = parsed.pathname.toLowerCase();
-    return `${host}${path.length > 1 ? path.replace(/\/$/, '') : path}`;
-  }
-  catch {
-    return null;
-  }
+const normalise = (url: URL): string => {
+  const host = url.hostname.replace(/^www\./, '');
+  const path = url.pathname.toLowerCase();
+  return `${host}${path.length > 1 ? path.replace(/\/$/, '') : path}`;
 };
 
 // The managed blocklist wins outright, then the user's own decision.
@@ -158,9 +146,11 @@ export const decide = async (url: string): Promise<Decision> => {
     return 'managed-unreadable';
   }
 
+  const target = new URL(url);
+
   if (blocked
     .some((pattern) => {
-      return matchesPattern(pattern, url);
+      return matchesPattern(pattern, target);
     })) {
     return 'managed-deny';
   }

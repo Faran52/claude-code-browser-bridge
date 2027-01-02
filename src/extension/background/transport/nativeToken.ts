@@ -21,6 +21,10 @@ export interface HostResult {
   settings: Settings | null;
 }
 
+const isInteger = (value: JsonValue | undefined): value is number => {
+  return Number.isInteger(value);
+};
+
 // The reply crosses a process boundary, so every field is checked rather than asserted.
 const paired = (raw: object): Settings | null => {
   const {
@@ -29,7 +33,7 @@ const paired = (raw: object): Settings | null => {
     token,
   } = raw as BrokerReply;
 
-  if (ok !== true || typeof port !== 'number' || !Number.isInteger(port) || typeof token !== 'string') {
+  if (ok !== true || !isInteger(port) || typeof token !== 'string') {
     return null;
   }
 
