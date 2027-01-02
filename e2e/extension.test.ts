@@ -194,6 +194,20 @@ describe('the add-on in Firefox', () => {
     tabId = Number(id);
   });
 
+  it('shows the tabs of one session as a tab group', async () => {
+    const reply = await call('tabs_create_mcp', {});
+    const second = Number(/tabId\D+(\d+)/.exec(reply)?.[1]);
+    const script = `
+      const { extension } = WebExtensionPolicy.getByID(arguments[0]);
+      return Array.from(new Set(arguments[1].map((id) => extension.tabManager.get(id).nativeTab.group?.id ?? null)));
+    `;
+    const groups = await firefox.driver.run('chrome', script, [ADDON_ID, [tabId, second]]);
+    await call('tabs_close_mcp', { tabId: second });
+
+    const listed = JSON.stringify(groups);
+    expect(groups, listed).toEqual([expect.any(String)]);
+  });
+
   it('refuses a tab it was not given', async () => {
     const script = `
       const { extension } = WebExtensionPolicy.getByID(arguments[0]);

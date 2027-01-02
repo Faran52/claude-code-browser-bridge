@@ -58,6 +58,23 @@ const storedTabIds = (sessionId: string = SESSION): number[] | undefined => {
     : undefined;
 };
 
+const remembered = (...tabIds: number[]): void => {
+  browserFake.session.set('groupTabs', [{
+    sessionId: SESSION,
+    tabIds,
+  }]);
+};
+
+const groupOf = (...tabIds: number[]): (number | undefined)[] => {
+  return tabIds
+    .map((tabId) => {
+      return browserFake.tabs
+        .find(({ id }) => {
+          return id === tabId;
+        })?.groupId;
+    });
+};
+
 beforeEach(() => {
   browserFake = installBrowserFake();
 });
@@ -223,24 +240,83 @@ describe('createTab', () => {
     await expect(tab).rejects.toThrow(CommandFailure);
   });
 
-  it('groups the tabs visually where the browser offers it', async () => {
-    const group = vi.fn(() => {
-      return Promise.resolve(1);
-    });
-    Reflect.set(browser, 'tabGroups', { group });
+  it('puts the tabs of one window in a tab group', async () => {
+    remembered(1);
 
     await createTab(SESSION);
 
-    expect(group).toHaveBeenCalledWith({ tabIds: [99] });
+    const groups = groupOf(1, 99);
+    expect(groups).toEqual([1, 1]);
+  });
+
+  it('adds a tab to the group its window already has, and moves no other tab', async () => {
+    browserFake.tabs.push(
+      fakeTab({ id: 2 }),
+      fakeTab({
+        groupId: 7,
+        id: 3,
+      }),
+    );
+
+    remembered(2, 3);
+
+    await createTab(SESSION);
+
+    const groups = groupOf(2, 3, 99);
+
+    expect(groups).toEqual([
+      -1,
+      7,
+      7,
+    ]);
+  });
+
+  it('leaves a tab in the window it is in, whether or not it is grouped there', async () => {
+    vi.spyOn(browser.tabs, 'create').mockResolvedValueOnce(fakeTab({ id: 99 }));
+
+    browserFake.tabs.push(
+      fakeTab({
+        id: 2,
+        windowId: 10,
+      }),
+      fakeTab({
+        groupId: 7,
+        id: 3,
+        windowId: 10,
+      }),
+      fakeTab({
+        id: 99,
+        windowId: 20,
+      }),
+    );
+
+    remembered(2, 3);
+
+    await createTab(SESSION);
+
+    const groups = groupOf(2, 3, 99);
+
+    expect(groups).toEqual([
+      -1,
+      7,
+      1,
+    ]);
+
+    const windows = browserFake.tabs
+      .map(({ windowId }) => {
+        return windowId;
+      });
+
+    expect(windows).toEqual([
+      10,
+      10,
+      10,
+      20,
+    ]);
   });
 
   it('carries on when grouping fails, because grouping is decoration', async () => {
-    Reflect.set(browser, 'tabGroups', {
-      group: vi.fn(() => {
-        const error = new Error('refused');
-        return Promise.reject(error);
-      }),
-    });
+    vi.spyOn(browser.tabs, 'group').mockRejectedValueOnce(new Error('refused'));
 
     const tab = createTab(SESSION);
     await expect(tab).resolves.toBe(99);
@@ -249,8 +325,7 @@ describe('createTab', () => {
   });
 
   it('carries on when the browser has no tab-group API at all', async () => {
-    const found = Reflect.get(browser, 'tabGroups');
-    expect(found).toBeUndefined();
+    Reflect.deleteProperty(browser.tabs, 'group');
 
     const tab = createTab(SESSION);
     await expect(tab).resolves.toBe(99);

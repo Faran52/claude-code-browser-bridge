@@ -1,4 +1,4 @@
-// Enforcement is a tab-id set in session storage, which works everywhere; tabs.group() is decoration on top.
+// Enforcement is a tab-id set in session storage, which works everywhere; browser.tabs.group() is decoration on top.
 import {
   CommandFailure,
   fieldOf,
@@ -20,16 +20,10 @@ interface SessionTabs extends JsonObject {
   tabIds: number[];
 }
 
-interface GroupOptions {
-  tabIds: number[];
-}
-
-// browser.tabGroups is absent from the type definitions, and from most Firefox builds.
-interface Groupable {
-  group: (options: GroupOptions) => Promise<number>;
-}
-
 const KEY = 'groupTabs';
+
+// What `tabs.Tab.groupId` holds outside any group. The constant for it needs the `tabGroups` permission.
+const NO_GROUP = -1;
 
 const isNumberArray = (value: JsonValue | undefined): value is number[] => {
   return Array.isArray(value) && value
@@ -132,24 +126,37 @@ export const forget = async (sessionId: string, tabId: number): Promise<void> =>
   await writeAll(withTabIds(all, sessionId, matches));
 };
 
-const isGroupable = (value: unknown): value is Groupable => {
-  return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'group') === 'function';
-};
-
 // Decoration for the tab strip, never what decides which tabs the agent may touch.
-const groupVisually = async (tabIds: number[]): Promise<void> => {
-  // Absent on Firefox, so this is a feature test rather than a payload read.
-  const api = Reflect.get(browser, 'tabGroups');
-
-  if (!isGroupable(api) || tabIds.length === 0) {
-    return;
-  }
-
+const groupVisually = async (tabId: number, tabIds: number[]): Promise<void> => {
   try {
-    await api.group({ tabIds });
+    const { windowId } = await browser.tabs.get(tabId);
+    const neighbours: number[] = [];
+
+    for (const id of tabIds) {
+      const { groupId = NO_GROUP, windowId: home } = await browser.tabs.get(id);
+
+      // Grouping a tab of another window would move it out of that window.
+      if (home === windowId) {
+        neighbours.push(id);
+
+        if (groupId !== NO_GROUP) {
+          await browser.tabs.group({
+            groupId,
+            tabIds: [tabId],
+          });
+
+          return;
+        }
+      }
+    }
+
+    await browser.tabs.group({
+      createProperties: { windowId },
+      tabIds: neighbours,
+    });
   }
   catch {
-    // A Firefox without the API, or one that refuses the grouping. Neither changes enforcement.
+    // Firefox for Android has no tab groups, and a tab can close meanwhile. Neither changes enforcement.
   }
 };
 
@@ -162,7 +169,7 @@ export const createTab = async (sessionId: string): Promise<number> => {
 
   await remember(sessionId, created.id);
   const tabIds = await members(sessionId);
-  await groupVisually(tabIds);
+  await groupVisually(created.id, tabIds);
   return created.id;
 };
 

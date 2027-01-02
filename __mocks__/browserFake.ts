@@ -81,6 +81,16 @@ interface TabQuery extends JsonObject {
   windowId?: number;
 }
 
+interface GroupCreation extends JsonObject {
+  windowId?: number;
+}
+
+interface GroupProps extends JsonObject {
+  createProperties?: GroupCreation;
+  groupId?: number;
+  tabIds: number[];
+}
+
 interface WindowProps extends JsonObject {
   url?: string;
 }
@@ -95,6 +105,7 @@ export const fakeTab = (props: Partial<browser.tabs.Tab> = {}): browser.tabs.Tab
     attention: false,
     audible: false,
     discarded: false,
+    groupId: -1,
     hidden: false,
     highlighted: false,
     id: 1,
@@ -293,6 +304,8 @@ export const installBrowserFake = (): Controls => {
     });
   };
 
+  let lastGroupId = 0;
+
   const resolvedResult = resolved(() => {
     return undefined;
   });
@@ -478,6 +491,38 @@ export const installBrowserFake = (): Controls => {
 
         return tab;
       }),
+      // As Firefox: the tabs move into the group's window, and a bad id rejects before anything moves.
+      group: asyncFake(({
+        createProperties,
+        groupId,
+        tabIds,
+      }: GroupProps) => {
+        const moving = controls.tabs
+          .filter(({ id }) => {
+            return id !== undefined && tabIds.includes(id);
+          });
+        const grouped = controls.tabs
+          .find((tab) => {
+            return tab.groupId === groupId;
+          });
+
+        if (tabIds.length === 0 || moving.length !== tabIds.length) {
+          throw new Error('Invalid tab ID');
+        }
+
+        if (groupId !== undefined && grouped === undefined) {
+          throw new Error(`No group with id: ${String(groupId)}`);
+        }
+
+        lastGroupId += 1;
+
+        for (const tab of moving) {
+          tab.groupId = groupId ?? lastGroupId;
+          tab.windowId = grouped?.windowId ?? createProperties?.windowId ?? 10;
+        }
+
+        return groupId ?? lastGroupId;
+      }),
       onUpdated: {
         addListener: vi.fn((fn: UpdatedListener) => {
           updatedListeners.add(fn);
@@ -591,7 +636,7 @@ export const installBrowserFake = (): Controls => {
       }),
     },
 
-    // No `tabGroups`: older Firefox lacks it and enforcement must not depend on it. A test that wants it assigns one.
+    // No `tabGroups`: Firefox only offers it to an extension that holds its permission, and this one does not.
   };
 
   // The fake models only what the code calls, so it is not assignable to the full API surface.
