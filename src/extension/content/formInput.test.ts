@@ -5,6 +5,8 @@ import {
   it,
 } from 'vitest';
 
+import { CommandFailure } from '@lib/protocol';
+
 import { present } from '@mocks/present';
 
 import { refFor, resetRefs } from './accessibilityTree';
@@ -50,6 +52,53 @@ describe('formInput', () => {
 
     expect(input.value).toBe('typed');
     expect(seen).toEqual(['input', 'change']);
+  });
+
+  it('focuses the field and lets a form around it hear the change', () => {
+    render('<form><input></form>');
+    const form = present(document.querySelector('form'));
+    const seen = record(form, ['input', 'change']);
+
+    formInput({
+      ref: refOf('input'),
+      value: 'typed',
+    });
+
+    expect(seen).toEqual(['input', 'change']);
+    expect(document.activeElement).toBe(document.querySelector('input'));
+  });
+
+  it('writes past a value property the page put on the field, as React does', () => {
+    render('<input>');
+    const input = present(document.querySelector('input'));
+    const noticed: string[] = [];
+
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      set: (value: string) => {
+        noticed.push(value);
+      },
+    });
+
+    formInput({
+      ref: refOf('input'),
+      value: 'typed',
+    });
+
+    Reflect.deleteProperty(input, 'value');
+    expect(noticed).toEqual([]);
+    expect(input.value).toBe('typed');
+  });
+
+  it('refuses an element that holds no text, naming it', () => {
+    render('<div></div>');
+
+    expect(() => {
+      return formInput({
+        ref: refOf('div'),
+        value: 'typed',
+      });
+    }).toThrow(new CommandFailure('INVALID_ARGS', 'div is not a text field.'));
   });
 
   it('sets a textarea, which has no input type', () => {
@@ -152,12 +201,63 @@ describe('formInput', () => {
     expect((present(selectElement)).value).toBe('b');
   });
 
+  it('says which option it chose and lets a form around the list hear it', () => {
+    render('<form><select><option value="a">Apple</option><option value="b">Banana</option></select></form>');
+    const form = present(document.querySelector('form'));
+    const seen = record(form, ['input', 'change']);
+
+    const outcome = formInput({
+      ref: refOf('select'),
+      value: 'b',
+    });
+
+    expect(outcome).toEqual({ selected: 'b' });
+    expect(seen).toEqual(['input', 'change']);
+  });
+
+  it('leaves one option chosen in a list that takes several', () => {
+    render('<select multiple><option value="a">Apple</option><option value="b">Banana</option></select>');
+    const select = present(document.querySelector('select'));
+    const ref = refOf('select');
+
+    formInput({
+      ref,
+      value: 'a',
+    });
+
+    formInput({
+      ref,
+      value: 'b',
+    });
+
+    const chosen = [...select.selectedOptions]
+      .map((option) => {
+        return option.value;
+      });
+
+    expect(chosen).toEqual(['b']);
+  });
+
+  it('clicks a radio button rather than writing text into it', () => {
+    render('<input type="radio" value="red">');
+    const radio = present(document.querySelector('input'));
+
+    const outcome = formInput({
+      ref: refOf('input'),
+      value: true,
+    });
+
+    expect(outcome).toEqual({ checked: true });
+    expect(radio.checked).toBe(true);
+    expect(radio.value).toBe('red');
+  });
+
   it('chooses an option by its label, which is what a tree shows', () => {
-    render('<select><option value="a">Apple</option><option value="b">Banana</option></select>');
+    render('<select><option value="a">Apple</option><option value="b">\n  Blood orange\n</option></select>');
 
     formInput({
       ref: refOf('select'),
-      value: 'Banana',
+      value: 'Blood orange',
     });
 
     const selectElement = document.querySelector('select');
@@ -191,7 +291,7 @@ describe('formInput', () => {
         ref: refOf('select'),
         value: 'Durian',
       });
-    }).toThrow('No option matches Durian');
+    }).toThrow(new CommandFailure('NOT_FOUND', 'No option matches Durian.'));
 
     const select = present(document.querySelector('select'));
     expect(select.value).toBe('a');

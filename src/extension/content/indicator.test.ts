@@ -37,7 +37,7 @@ const reducedMotion = (matches: boolean): void => {
       dispatchEvent: () => {
         return false;
       },
-      matches,
+      matches: matches && media === '(prefers-reduced-motion: reduce)',
       media,
       onchange: null,
       removeEventListener: () => {
@@ -97,6 +97,45 @@ describe('the overlay host', () => {
     expect(glowElement).not.toBeNull();
   });
 
+  it('covers the page without taking a click meant for it', async () => {
+    const { prime } = await load();
+
+    prime();
+
+    const host = document.querySelector<HTMLElement>('#claude-code-browser-bridge-indicator');
+    expect(host?.style.pointerEvents).toBe('none');
+    expect(host?.style.position).toBe('fixed');
+    expect(host?.style.zIndex).toBe('2147483647');
+  });
+
+  it('draws the cursor as an svg path, its tip at the origin', async () => {
+    const { prime } = await load();
+
+    prime();
+
+    const svg = shadow().querySelector('.cursor > svg');
+    expect(svg?.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(svg?.getAttribute('viewBox')).toBe('-2 -2 20 22');
+    const shape = svg?.firstElementChild;
+    expect(shape?.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(shape?.getAttribute('d')).toMatch(/^M0 0 L/);
+  });
+
+  it('keeps every part out of sight until a command starts', async () => {
+    const { begin, prime } = await load();
+
+    prime();
+    const cursor = shadow().querySelector('.cursor');
+
+    if (cursor === null) {
+      throw new Error('the overlay has no cursor');
+    }
+
+    expect(window.getComputedStyle(cursor).opacity).toBe('0');
+    begin();
+    expect(window.getComputedStyle(cursor).opacity).toBe('1');
+  });
+
   it('is built once and reused', async () => {
     const {
       begin,
@@ -114,16 +153,23 @@ describe('the overlay host', () => {
   });
 
   it('does nothing at all before there is a document to attach to', async () => {
+    vi.useFakeTimers();
     document.replaceChildren();
 
     const {
       begin,
+      conceal,
+      end,
       pointAt,
       ripple,
     } = await load();
 
-    begin();
+    begin('Typing');
+    end();
+    await vi.advanceTimersByTimeAsync(6000);
     ripple(1, 2);
+    const concealed = conceal(false);
+    expect(concealed).toEqual({ indicator: 'hidden' });
 
     await pointAt({
       x: 1,
@@ -174,8 +220,10 @@ describe('begin and end', () => {
     begin('Typing');
     begin();
 
-    expect(shadow().textContent).toContain('Claude Code is working here');
-    expect(shadow().textContent).toContain('Typing');
+    const title = shadow().querySelector('.tag > strong');
+    expect(title?.textContent).toBe('Claude Code is working here');
+    const step = shadow().querySelector('.tag > span');
+    expect(step?.textContent).toBe('Typing');
     const host = document.querySelector('#claude-code-browser-bridge-indicator');
     expect(host?.getAttribute('aria-hidden')).toBe('true');
   });
@@ -185,6 +233,23 @@ describe('begin and end', () => {
     const { begin, end } = await load();
 
     begin();
+    end();
+    await vi.advanceTimersByTimeAsync(5000);
+    const shown = partsShown();
+    expect(shown).toEqual(BOTH);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const later = partsShown();
+    expect(later).toEqual([]);
+  });
+
+  it('counts from the last command to end, not the first', async () => {
+    vi.useFakeTimers();
+    const { begin, end } = await load();
+
+    begin();
+    end();
+    await vi.advanceTimersByTimeAsync(5000);
     end();
     await vi.advanceTimersByTimeAsync(5000);
     const shown = partsShown();
@@ -278,5 +343,20 @@ describe('ripple', () => {
     await vi.advanceTimersByTimeAsync(500);
     const rippleElement = shadow().querySelector('.ripple');
     expect(rippleElement).toBeNull();
+  });
+});
+
+describe('conceal', () => {
+  it('hides the whole overlay for a screenshot, then shows it again', async () => {
+    const { conceal } = await load();
+
+    const hidden = conceal(false);
+    expect(hidden).toEqual({ indicator: 'hidden' });
+    const host = document.querySelector<HTMLElement>('#claude-code-browser-bridge-indicator');
+    expect(host?.style.visibility).toBe('hidden');
+
+    const visible = conceal(true);
+    expect(visible).toEqual({ indicator: 'visible' });
+    expect(host?.style.visibility).toBe('visible');
   });
 });
