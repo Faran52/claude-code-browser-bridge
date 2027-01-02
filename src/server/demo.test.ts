@@ -22,6 +22,8 @@ interface Call {
   tool: ToolName;
 }
 
+const MAX_SLEEPS = 1000;
+
 const GREETING = [
   'Demo mode. Load the extension in Firefox if you have not already; it connects on its own.',
   'Waiting for the browser to attach…',
@@ -94,6 +96,11 @@ const deps = (run: (tool: ToolName) => Result[], connected = true): Parameters<t
     },
     sleep: (ms) => {
       slept.push(ms);
+
+      if (slept.length > MAX_SLEEPS) {
+        throw new Error('The demo never stopped waiting.');
+      }
+
       return Promise.resolve();
     },
   };
