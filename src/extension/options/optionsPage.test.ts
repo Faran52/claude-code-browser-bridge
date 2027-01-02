@@ -703,6 +703,21 @@ describe('installOptionsPage', () => {
     expect(element('#status', HTMLElement).firstChild).toBe(written);
   });
 
+  it('says why no site can be used while the administrator blocklist cannot be read', async () => {
+    browserFake.managed.set('blockedUrlPatterns', 'bank.test');
+    await installOptionsPage();
+
+    const notice = element('#blocklistNotice', HTMLElement);
+
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain('No site can be used');
+
+    browserFake.managed.set('blockedUrlPatterns', ['bank.test']);
+    await installOptionsPage();
+
+    expect(notice.hidden).toBe(true);
+  });
+
   it('fails clearly when required markup is missing', async () => {
     element('#status', HTMLElement).remove();
 

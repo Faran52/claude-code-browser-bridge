@@ -1,18 +1,14 @@
-import {
-  CommandFailure,
-  type JsonValue,
-  type PermissionPromptResult,
-} from '@lib/protocol';
+import { CommandFailure, type PermissionPromptResult } from '@lib/protocol';
 
 import {
   ALL_SITES,
   hostPattern,
   originOf,
+  readBlocklist,
   readOriginPolicy,
 } from '../../origin-policy';
-import { isString, readManaged } from '../../storage';
 
-export type Decision = 'allow' | 'managed-deny' | 'prompt' | 'unsupported';
+export type Decision = 'allow' | 'managed-deny' | 'managed-unreadable' | 'prompt' | 'unsupported';
 
 // Matches Chrome's own 30s wait on its permission popup before it counts the call as declined.
 const PROMPT_TIMEOUT_MS = 30_000;
@@ -156,7 +152,11 @@ export const decide = async (url: string): Promise<Decision> => {
     return 'unsupported';
   }
 
-  const blocked = await managedBlocklist();
+  const blocked = await readBlocklist();
+
+  if (blocked === null) {
+    return 'managed-unreadable';
+  }
 
   if (blocked
     .some((pattern) => {
@@ -182,6 +182,14 @@ export const assertAllowed = async (url = ''): Promise<void> => {
 
   if (decision === 'unsupported') {
     throw new CommandFailure('PERMISSION_REQUIRED', `${url} is not a site this extension can drive.`);
+  }
+
+  if (decision === 'managed-unreadable') {
+    throw new CommandFailure(
+      'PERMISSION_REQUIRED',
+      'No site can be used: the administrator policy blockedUrlPatterns is not a list, so it cannot be read. '
+      + 'An administrator has to correct it.',
+    );
   }
 
   if (decision === 'managed-deny') {
@@ -225,21 +233,5 @@ export const assertCanCapture = async (): Promise<void> => {
       'Firefox only allows screenshots once the user turns them on, and they have not. '
       + 'read_page and get_page_text work without them.',
     );
-  }
-};
-
-const isList = (value: JsonValue): value is JsonValue[] => {
-  return Array.isArray(value);
-};
-
-const managedBlocklist = async (): Promise<string[]> => {
-  try {
-    const managed = await readManaged('blockedUrlPatterns', isList);
-    const entries = managed ?? [];
-    return entries.filter(isString);
-  }
-  catch {
-    // No managed storage configured is the normal case, and it throws rather than returning {}.
-    return [];
   }
 };

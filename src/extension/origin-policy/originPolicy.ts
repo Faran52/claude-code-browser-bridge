@@ -1,5 +1,11 @@
 // The per-origin allow/deny store, shared by the background's permission gate and the options page.
-import { readLocal } from '../storage';
+import {
+  isString,
+  readLocal,
+  readManaged,
+} from '../storage';
+
+import type { JsonValue } from '@lib/protocol';
 
 export type OriginPolicy = Record<string, 'allow'>;
 
@@ -42,6 +48,23 @@ const isOriginPolicy = (value: unknown): value is OriginPolicy => {
 export const readOriginPolicy = async (): Promise<OriginPolicy> => {
   const local = await readLocal(KEY, isOriginPolicy);
   return local ?? {};
+};
+
+const isSet = (value: JsonValue): value is NonNullable<JsonValue> => {
+  return value !== null;
+};
+
+// Null when the administrator set something else than a list, so that a typo cannot switch the blocking off.
+export const readBlocklist = async (): Promise<string[] | null> => {
+  try {
+    const managed = await readManaged('blockedUrlPatterns', isSet);
+    const entries = managed ?? [];
+    return Array.isArray(entries) ? entries.filter(isString) : null;
+  }
+  catch {
+    // No managed storage configured is the normal case, and it throws rather than returning {}.
+    return [];
+  }
 };
 
 export const allowOrigin = async (origin: string): Promise<void> => {

@@ -6,5 +6,6 @@ export {
   clearOriginPolicy,
   hostPattern,
   originOf,
+  readBlocklist,
   readOriginPolicy,
 } from './originPolicy';
